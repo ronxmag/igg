@@ -123,16 +123,32 @@ internal static partial class PostgresPetLevelUpgradeIntegrationChecks
     }
 
     private static IReadOnlyList<PetStatState> AdvanceStatsOneLevel(
-        IReadOnlyList<PetStatState> before) =>
+        IReadOnlyList<PetStatState> before,
+        decimal gain) =>
         before
-            .Select(static stat => stat with
+            .Select(stat => stat with
             {
+                InitialSavvy = stat.InitialSavvy + gain,
                 AddedSavvy =
                     (stat.BaseGrowthRate + stat.GrowthAcceleration) * 2,
                 Revision = stat.Revision + 1
             })
             .ToArray();
 
+    private static bool HasValidSavvyLevelUpDeltas(
+        IReadOnlyList<PetStatState> before,
+        IReadOnlyList<PetStatState> after) =>
+        before.Count == 6 && after.Count == 6 &&
+        before.Zip(after).All(pair =>
+            pair.First.StatCode == pair.Second.StatCode &&
+            pair.Second.InitialSavvy - pair.First.InitialSavvy is >= 1m and <= 6m &&
+            pair.Second.InitialSavvy - pair.First.InitialSavvy ==
+                decimal.Truncate(pair.Second.InitialSavvy - pair.First.InitialSavvy) &&
+            pair.Second.BirthInitialSavvy == pair.First.BirthInitialSavvy &&
+            pair.Second.RarityAddedSavvy == pair.First.RarityAddedSavvy &&
+            pair.Second.AddedSavvy ==
+                (pair.Second.BaseGrowthRate + pair.Second.GrowthAcceleration) * 2 &&
+            pair.Second.Revision == pair.First.Revision + 1);
     private static PetSavvy ToPetSavvy(
         IReadOnlyList<PetStatState> stats)
     {

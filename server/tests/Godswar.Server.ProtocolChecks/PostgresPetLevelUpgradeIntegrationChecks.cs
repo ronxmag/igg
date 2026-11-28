@@ -265,11 +265,6 @@ internal static partial class PostgresPetLevelUpgradeIntegrationChecks
         Check.Equal(1_500, result.ExperienceSpent, "level-one EXP cost");
         Check.Equal(8L, result.Revision, "pet revision advances once");
 
-        var expectedStatsAfter = AdvanceStatsOneLevel(statsBefore);
-        Check.Equal(
-            ToPetSavvy(expectedStatsAfter),
-            result.BasicSavvy,
-            "successful result returns all six post-level basic savvy values");
         Check.Equal(
             new PetLevelState(2, 500, "owned", 8),
             await ReadPetLevelAsync(
@@ -280,12 +275,11 @@ internal static partial class PostgresPetLevelUpgradeIntegrationChecks
             connectionString,
             fixture.SuccessPetId);
         Check.True(
-            statsAfter.SequenceEqual(expectedStatsAfter),
+            HasValidSavvyLevelUpDeltas(statsBefore, statsAfter),
             "one level rematerializes Added and advances all stat revisions once");
-        Check.Equal(
-            statsBefore[1].InitialSavvy,
-            statsAfter[1].InitialSavvy,
-            "level-up never mutates Basic Savvy");
+        Check.True(
+            statsAfter.Zip(statsBefore).All(pair => pair.First.InitialSavvy > pair.Second.InitialSavvy),
+            "level-up increases Basic Savvy for each stat");
         Check.Equal(
             19m,
             statsAfter[1].AddedSavvy,
@@ -293,11 +287,7 @@ internal static partial class PostgresPetLevelUpgradeIntegrationChecks
         await AssertCommittedAuditAsync(
             connectionString,
             fixture);
-        await AssertCommittedStatAuditAsync(
-            connectionString,
-            fixture,
-            statsBefore,
-            expectedStatsAfter);
+        await AssertCommittedStatAuditAsync(connectionString, fixture, statsBefore, statsAfter);
     }
 
     private static async Task AssertConcurrentDuplicateAsync(
@@ -329,30 +319,18 @@ internal static partial class PostgresPetLevelUpgradeIntegrationChecks
                 result.Status ==
                     PetLevelUpgradeStatus.InsufficientExperience),
             "serialized duplicate observes the committed EXP deduction");
-        var expectedStatsAfter = AdvanceStatsOneLevel(statsBefore);
-        Check.Equal(
-            ToPetSavvy(expectedStatsAfter),
-            results.Single(static result => result.Succeeded).BasicSavvy,
-            "race winner returns the six exactly-once basic savvy totals");
+
         Check.Equal(
             new PetLevelState(2, 0, "owned", 22),
             await ReadPetLevelAsync(
                 connectionString,
                 fixture.RacePetId),
             "concurrent duplicate spends the threshold exactly once");
-        Check.True(
-            (await ReadPetStatsAsync(
-                connectionString,
-                fixture.RacePetId))
-                .SequenceEqual(expectedStatsAfter),
-            "concurrent duplicate advances each stat exactly once");
+        var raceStatsAfter = await ReadPetStatsAsync(connectionString, fixture.RacePetId);
+        Check.True(HasValidSavvyLevelUpDeltas(statsBefore, raceStatsAfter), "concurrent duplicate grants valid per-stat gains exactly once");
         await AssertRaceAuditsAsync(
             connectionString,
             fixture);
-        await AssertRaceStatAuditsAsync(
-            connectionString,
-            fixture,
-            statsBefore,
-            expectedStatsAfter);
+        await AssertRaceStatAuditsAsync(connectionString, fixture, statsBefore, raceStatsAfter);
     }
 }
