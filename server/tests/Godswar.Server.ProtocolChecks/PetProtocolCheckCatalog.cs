@@ -244,6 +244,9 @@ internal static class PetProtocolCheckCatalog
             PetSoulContractProtocolChecks.CheckName,
             PetSoulContractProtocolChecks.RunAsync),
         (
+            "Random per-stat Savvy gain on pet level-up",
+            PetLevelSavvyGainPolicyChecks.RunAsync),
+        (
             "Native pet level-up curve and protocol",
             PetLevelUpgradeProtocolChecks.RunAsync),
         (
