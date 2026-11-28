@@ -65,10 +65,19 @@ internal sealed partial class PostgresPetDurableCommandExecutor
         }
 
         var nextLevel = checked((short)(pet.Level + 1));
+        var basicSavvyGain = PetLevelSavvyGainPolicy.Roll();
         await using (var stats = CreateCommand(
             """
             UPDATE public.character_pet_stat_values
-            SET added_savvy =
+            SET initial_savvy = initial_savvy + CASE stat_code
+                    WHEN 1 THEN @gain1
+                    WHEN 2 THEN @gain2
+                    WHEN 3 THEN @gain3
+                    WHEN 4 THEN @gain4
+                    WHEN 5 THEN @gain5
+                    WHEN 6 THEN @gain6
+                END,
+                added_savvy =
                     (base_growth_rate + growth_acceleration) * @level,
                 revision = revision + 1
             WHERE pet_id = @petId;
@@ -78,6 +87,12 @@ internal sealed partial class PostgresPetDurableCommandExecutor
         {
             stats.Parameters.AddWithValue("petId", pet.PetId);
             stats.Parameters.AddWithValue("level", nextLevel);
+            stats.Parameters.AddWithValue("gain1", basicSavvyGain.Agility);
+            stats.Parameters.AddWithValue("gain2", basicSavvyGain.Strength);
+            stats.Parameters.AddWithValue("gain3", basicSavvyGain.Accuracy);
+            stats.Parameters.AddWithValue("gain4", basicSavvyGain.Technique);
+            stats.Parameters.AddWithValue("gain5", basicSavvyGain.Wisdom);
+            stats.Parameters.AddWithValue("gain6", basicSavvyGain.Luck);
             if (await stats.ExecuteNonQueryAsync(cancellationToken) != 6)
             {
                 throw new InvalidDataException(
