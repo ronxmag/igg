@@ -1,3 +1,4 @@
+using Godswar.Server.Application.Pets;
 using Npgsql;
 
 namespace Godswar.Server.State;
@@ -53,10 +54,19 @@ internal sealed partial class PostgresGameStore
             short nextLevel,
             CancellationToken cancellationToken)
     {
+        var basicSavvyGain = PetLevelSavvyGainPolicy.Roll();
         await using var command = new NpgsqlCommand(
             """
             UPDATE character_pet_stat_values
-            SET added_savvy =
+            SET initial_savvy = initial_savvy + CASE stat_code
+                    WHEN 1 THEN @gain1
+                    WHEN 2 THEN @gain2
+                    WHEN 3 THEN @gain3
+                    WHEN 4 THEN @gain4
+                    WHEN 5 THEN @gain5
+                    WHEN 6 THEN @gain6
+                END,
+                added_savvy =
                     (base_growth_rate + growth_acceleration) * @level,
                 revision = revision + 1
             WHERE pet_id = @petId
@@ -74,6 +84,12 @@ internal sealed partial class PostgresGameStore
             transaction);
         command.Parameters.AddWithValue("petId", pet.PetId);
         command.Parameters.AddWithValue("level", nextLevel);
+        command.Parameters.AddWithValue("gain1", basicSavvyGain.Agility);
+        command.Parameters.AddWithValue("gain2", basicSavvyGain.Strength);
+        command.Parameters.AddWithValue("gain3", basicSavvyGain.Accuracy);
+        command.Parameters.AddWithValue("gain4", basicSavvyGain.Technique);
+        command.Parameters.AddWithValue("gain5", basicSavvyGain.Wisdom);
+        command.Parameters.AddWithValue("gain6", basicSavvyGain.Luck);
 
         var rows = new List<PetLevelStatRow>(PetLevelStatCount);
         await using var reader =
