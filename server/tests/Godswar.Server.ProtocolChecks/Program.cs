@@ -80,6 +80,8 @@ internal static partial class Program
             (PotionReceiptChecks.CheckName, PotionReceiptChecks.RunAsync),
             (PotionHandlerChecks.CheckName, PotionHandlerChecks.RunAsync),
             (CachedVitalsProjectionChecks.CheckName, CachedVitalsProjectionChecks.RunAsync),
+            (CharacterLevelUpVitalGrowthPolicyChecks.CheckName,
+                CharacterLevelUpVitalGrowthPolicyChecks.RunAsync),
             (TitleGrantCapabilityChecks.CheckName, TitleGrantCapabilityChecks.RunAsync),
             (TitleFortuneChecks.CheckName, TitleFortuneChecks.RunAsync), // TITLES
             (BuffAdminChecks.CheckName, BuffAdminChecks.RunAsync),
