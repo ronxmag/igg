@@ -2,12 +2,16 @@ namespace Godswar.Server.State;
 
 internal static partial class PostgresCharacterRuntimeItemProjectionSql
 {
-    private const string DonatorMaximumHealthSelects =
-        """
+    private static string DonatorMaximumHealthSelects =>
+        $$"""
             donator_stats.max_hp AS max_hp,
-            GREATEST(0, ROUND(cb."MaxMP" + COALESCE(stats.max_mp, 0)))::integer AS max_mp,
+            GREATEST(0, ROUND(cb."MaxMP" +
+                GREATEST(0, cb.fighter_job_lv - 1) * {{CharacterLevelUpVitalGrowthPolicy.MpPerLevel}} +
+                COALESCE(stats.max_mp, 0)))::integer AS max_mp,
             LEAST(GREATEST(cb."curHP", 0), donator_stats.max_hp) AS current_hp,
-            LEAST(GREATEST(cb."curMP", 0), GREATEST(0, ROUND(cb."MaxMP" + COALESCE(stats.max_mp, 0)))::integer) AS current_mp,
+            LEAST(GREATEST(cb."curMP", 0), GREATEST(0, ROUND(cb."MaxMP" +
+                GREATEST(0, cb.fighter_job_lv - 1) * {{CharacterLevelUpVitalGrowthPolicy.MpPerLevel}} +
+                COALESCE(stats.max_mp, 0)))::integer) AS current_mp,
         """;
 
     private const string DonatorPhysicalAttackSelect =
@@ -45,7 +49,9 @@ internal static partial class PostgresCharacterRuntimeItemProjectionSql
                     GREATEST(
                         1::numeric,
                         ROUND(
-                            (cb."MaxHP" + COALESCE(stats.max_hp, 0)) *
+                            (cb."MaxHP" +
+                                GREATEST(0, cb.fighter_job_lv - 1) * {{CharacterLevelUpVitalGrowthPolicy.HpPerLevel}} +
+                                COALESCE(stats.max_hp, 0)) *
                             (10000 + COALESCE(
                                 donator_benefit.maximum_health_bonus_basis_points,
                                 0)) / 10000
