@@ -271,41 +271,7 @@ internal sealed partial class GameClientHandler
         if (settlement.IsFirstCommit &&
             progression.LevelUps.Count > 0)
         {
-            try
-            {
-                var refreshedProjection =
-                    await _characterRuntimeProjections
-                        .ReadCalculatedStatsAsync(
-                            _account.Id,
-                            _character.Id,
-                            cancellationToken);
-                if (refreshedProjection is not null)
-                {
-                    var refreshedStats =
-                        CharacterLoadSnapshotHydrator.MapCalculatedStats(
-                            refreshedProjection);
-                    // The killing skill's MP cost is persisted after this reward
-                    // sequence. Refresh derived maxima without restoring the
-                    // older database vitals and accidentally refunding that cost.
-                    lock (_character.VitalsSync)
-                    {
-                        var currentHp = _character.CurrentHp;
-                        var currentMp = _character.CurrentMp;
-                        refreshedStats.ApplyTo(_character);
-                        ApplyElementalPassiveStats(
-                            _character,
-                            refreshedStats);
-                        _character.CurrentHp = Math.Clamp(currentHp, 0, _character.MaxHp);
-                        _character.CurrentMp = Math.Clamp(currentMp, 0, _character.MaxMp);
-                        _character.MarkVitalsChanged();
-                    }
-                }
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                Console.WriteLine(
-                    $"[reward] level-up stat refresh deferred character={_character.Name}: {ex.Message}");
-            }
+            await RefreshLevelUpStatsAsync(_character, cancellationToken);
         }
 
         _registry.UpdateCharacter(_session, _character, advanceWorldRevision: false);
