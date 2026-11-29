@@ -32,7 +32,7 @@ internal sealed partial class GameClientHandler
         // Always project the freshly read character. A replay must never restore historical EXP.
         if (firstCommit && evidence.NewLevel != evidence.PreviousLevel)
         {
-            await RefreshCalculatedStatsAfterExperienceItemAsync(token);
+            await RefreshLevelUpStatsAsync(_character, token);
             var maximum = PlayerExperienceCatalog.GetClientExperienceMaximum(_character.Level, _character.FighterLevelSealed);
             await _session.SendAsync(PacketBuilder.PlayerLevelUp(LocalPlayerObjectId, _character.Level,
                 maximum, _character.Experience, _character.MaxHp, _character.CurrentHp,
@@ -52,32 +52,5 @@ internal sealed partial class GameClientHandler
         if (firstCommit && evidence.NewLevel != evidence.PreviousLevel)
             await SendQuestLevelUpRefreshAsync(token);
         return true;
-    }
-
-    // Same refresh a monster-kill level-up does: new maxima, without restoring older database vitals.
-    private async Task RefreshCalculatedStatsAfterExperienceItemAsync(CancellationToken token)
-    {
-        if (_character is null || _account is null) return;
-        try
-        {
-            var projection = await _characterRuntimeProjections.ReadCalculatedStatsAsync(
-                _account.Id, _character.Id, token);
-            if (projection is null) return;
-            var stats = CharacterLoadSnapshotHydrator.MapCalculatedStats(projection);
-            lock (_character.VitalsSync)
-            {
-                var currentHp = _character.CurrentHp;
-                var currentMp = _character.CurrentMp;
-                stats.ApplyTo(_character);
-                ApplyElementalPassiveStats(_character, stats);
-                _character.CurrentHp = Math.Clamp(currentHp, 0, _character.MaxHp);
-                _character.CurrentMp = Math.Clamp(currentMp, 0, _character.MaxMp);
-                _character.MarkVitalsChanged();
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            Console.WriteLine($"[reward] EXP item stat refresh deferred character={_character.Name}: {ex.Message}");
-        }
     }
 }
