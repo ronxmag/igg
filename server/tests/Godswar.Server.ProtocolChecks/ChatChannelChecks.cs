@@ -52,6 +52,17 @@ internal static class ChatChannelChecks
             0x482,
             ChatAudience.World,
             "0x482 is the world channel, the word both world sends carried");
+        Check.True(
+            ChatChannelProtocol.RequiresGoldenIris(0x482) &&
+            !ChatChannelProtocol.RequiresGoldenIris(0x410) &&
+            !ChatChannelProtocol.RequiresGoldenIris(0x402) &&
+            !ChatChannelProtocol.RequiresGoldenIris(0x404) &&
+            !ChatChannelProtocol.RequiresGoldenIris(0x408),
+            "Golden Iris is required only for world chat");
+        Check.Equal(
+            4101,
+            ChatChannelProtocol.GoldenIrisItemId,
+            "Golden Iris Chattool1 item id");
         CheckAudience(
             0x40401,
             ChatAudience.Private,
