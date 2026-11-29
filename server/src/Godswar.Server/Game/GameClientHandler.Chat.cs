@@ -68,6 +68,11 @@ internal sealed partial class GameClientHandler
         switch (ChatChannelProtocol.ResolveAudience(audienceWord))
         {
             case ChatAudience.World:
+                if (ChatChannelProtocol.RequiresGoldenIris(audienceWord) &&
+                    !await ConsumeGoldenIrisForWorldChatAsync(cancellationToken))
+                {
+                    return;
+                }
                 await DeliverChannelChatAsync(
                     ChatAudience.World,
                     channelWord,
@@ -111,6 +116,64 @@ internal sealed partial class GameClientHandler
                 await BroadcastToCurrentMapAsync(packet, cancellationToken);
                 break;
         }
+    }
+
+    private async Task<bool> ConsumeGoldenIrisForWorldChatAsync(
+        CancellationToken cancellationToken)
+    {
+        if (_character is null)
+        {
+            return false;
+        }
+
+        bool consumed;
+        try
+        {
+            consumed = await RunEventsNpcAsync(
+                async transaction =>
+                {
+                    if (await transaction.ConsumeAsync(
+                            ChatChannelProtocol.GoldenIrisItemId,
+                            1))
+                    {
+                        return true;
+                    }
+
+                    transaction.Rollback();
+                    return false;
+                },
+                false,
+                cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Console.Error.WriteLine(
+                "[world-chat] Golden Iris verification failed: " +
+                error.GetType().Name);
+            await _session.SendAsync(
+                PacketBuilder.ServerNote(
+                    "World chat is temporarily unavailable. Please try again."),
+                cancellationToken,
+                "WorldChatTemporarilyUnavailable");
+            return false;
+        }
+        if (!consumed)
+        {
+            await _session.SendAsync(
+                PacketBuilder.ServerNote(
+                    "A Golden Iris is required for World chat."),
+                cancellationToken,
+                "WorldChatGoldenIrisRequired");
+            return false;
+        }
+
+        if (_character is { } character)
+        {
+            await RefreshAfterEventsNpcAsync([], cancellationToken);
+            Console.WriteLine(
+                $"[world-chat] consumed Golden Iris character={character.Name}");
+        }
+        return true;
     }
 
     /// <summary>
