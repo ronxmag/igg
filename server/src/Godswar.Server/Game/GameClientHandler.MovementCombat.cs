@@ -189,6 +189,11 @@ internal sealed partial class GameClientHandler
 
         ReviveTrace.Log("REVIVE-ACCEPT");
 
+        if (await TryHandleAtlantisReviveAsync(cancellationToken))
+        {
+            return;
+        }
+
         // A Wonderland death revives inside the run at the entrance island. The
         // generic path below would restore the character's saved entry state,
         // which is the capital, and tear the run down with it.
