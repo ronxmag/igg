@@ -92,12 +92,12 @@ internal static partial class SecureProtocolCodecChecks
         var oversizedPacket = (byte[])encoded.Clone();
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(
             oversizedPacket.AsSpan(2),
-            checked((ushort)(LegacyProtocolLimits.MaxPacketLength + 1)));
+            checked((ushort)(SecureProtocolConstants.MaximumPayloadBytes + 1)));
         Check.True(
             !SecureLegacyCommandOperationCodec.TryDecode(
                 oversizedPacket,
                 out _),
-            "oversized described packet rejects");
+            "secure-operation metadata over 16KiB rejects");
         Check.True(
             !SecureLegacyCommandOperationCodec.TryDecode(
                 encoded.AsSpan(0, encoded.Length - 1),

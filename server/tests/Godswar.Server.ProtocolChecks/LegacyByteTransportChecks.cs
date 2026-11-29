@@ -223,20 +223,24 @@ internal static class LegacyByteTransportChecks
         await CheckInvalidLengthAsync(1);
         await CheckInvalidLengthAsync(2);
         await CheckInvalidLengthAsync(3);
-        await CheckInvalidLengthAsync(8197);
-        await CheckInvalidLengthAsync(ushort.MaxValue);
+        await CheckAcceptedLengthAsync(8197, "large item-link chat frame above the former limit");
+        await CheckAcceptedLengthAsync(ushort.MaxValue, "16-bit maximum legacy packet");
+    }
 
-        var maximumPacket = CreatePacket(8196, 0x7070, 0x44);
-        var encryptedMaximum = Encrypt(maximumPacket);
+    private static async Task CheckAcceptedLengthAsync(
+        int length,
+        string description)
+    {
+        var packet = CreatePacket(checked((ushort)length), 0x7070, 0x44);
         var transport = new ScriptedLegacyByteTransport(
-            encryptedMaximum,
+            Encrypt(packet),
             [1, 2, 31, 257]);
         await using var session = new ClientSession(transport);
         var decoded = await session.ReadPacketAsync(CancellationToken.None);
-        Check.True(decoded is not null, "maximum legacy packet is accepted");
+        Check.True(decoded is not null, description + " is accepted");
         Check.True(
-            decoded!.Buffer.SequenceEqual(maximumPacket),
-            "maximum legacy packet remains byte-identical");
+            decoded!.Buffer.SequenceEqual(packet),
+            description + " remains byte-identical");
     }
 
     private static async Task CheckInvalidLengthAsync(ushort length)
@@ -399,12 +403,12 @@ internal static class LegacyByteTransportChecks
     }
 
     private static byte[] CreatePacket(
-        ushort length,
+        int length,
         ushort opcode,
         byte seed)
     {
         var packet = new byte[length];
-        BinaryPrimitives.WriteUInt16LittleEndian(packet, length);
+        BinaryPrimitives.WriteUInt16LittleEndian(packet, checked((ushort)length));
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(2), opcode);
         for (var offset = 4; offset < packet.Length; offset++)
         {

@@ -344,6 +344,38 @@ internal static class ChatChannelChecks
             rebuiltText == "test:nihao",
             "an outgoing chat frame carries the opcode, the speaker's object " +
             "id, the channel word, the text's byte count and its UTF-16 text");
+
+        var itemLinkWorldText = "test:" + string.Concat(
+            Enumerable.Repeat("[item-link:1234567890abcdef]", 400));
+        var itemLinkWorldFrame = PacketBuilder.ChatMessage(
+            0x1448,
+            0x482,
+            itemLinkWorldText);
+        Check.True(
+            itemLinkWorldFrame.Length > 8196 &&
+            itemLinkWorldFrame.Length <= ushort.MaxValue &&
+            BinaryPrimitives.ReadUInt16LittleEndian(itemLinkWorldFrame) ==
+                itemLinkWorldFrame.Length &&
+            ChatChannelProtocol.TryRead(
+                itemLinkWorldFrame.AsSpan(4),
+                out var itemLinkChannel,
+                out var itemLinkText) &&
+            itemLinkChannel == 0x482 &&
+            itemLinkText == itemLinkWorldText,
+            "large UTF-16 world chat with inserted item links remains one valid frame");
+
+        var rawItemLinkRelay = PacketBuilder.ChatMessage(
+            itemLinkWorldFrame,
+            0x55667788,
+            0x482);
+        Check.True(
+            BinaryPrimitives.ReadUInt32LittleEndian(rawItemLinkRelay.AsSpan(4)) ==
+                0x55667788 &&
+            BinaryPrimitives.ReadUInt32LittleEndian(rawItemLinkRelay.AsSpan(8)) ==
+                BinaryPrimitives.ReadUInt32LittleEndian(itemLinkWorldFrame.AsSpan(8)) &&
+            rawItemLinkRelay.AsSpan(16).SequenceEqual(
+                itemLinkWorldFrame.AsSpan(16)),
+            "world chat item-link relay changes the speaker but preserves all client payload bytes");
     }
 
     /// <summary>
