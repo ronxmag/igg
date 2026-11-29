@@ -169,6 +169,12 @@ internal static class ChatChannelProtocol
             _ => ChatAudience.Nearby
         };
 
+    /// <summary>The stock client identifies Golden Iris as Chattool1 (item 4101).</summary>
+    public const int GoldenIrisItemId = 4101;
+
+    public static bool RequiresGoldenIris(uint channelWord) =>
+        ResolveAudience(channelWord) == ChatAudience.World;
+
     /// <summary>
     /// The text of a private message as the server relays it, the same for both
     /// sides: <c>[target][speaker]: message</c>.
