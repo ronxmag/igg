@@ -41,6 +41,8 @@ internal static class WorldTravelCheckCatalog
         (AtlantisEncounterPolicyChecks.CheckName, AtlantisEncounterPolicyChecks.RunAsync),
         (AtlantisRunRuntimeChecks.CheckName, AtlantisRunRuntimeChecks.RunAsync),
         (AtlantisMonsterKillScoringChecks.CheckName, AtlantisMonsterKillScoringChecks.RunAsync),
+        (InstanceCallerHandlerChecks.AtlantisReviveCheckName,
+            InstanceCallerHandlerChecks.RunAtlantisReviveAsync),
         (InstanceCallerHandlerChecks.AtlantisRunCheckName,
             InstanceCallerHandlerChecks.RunAtlantisRunAsync),
         (InstanceCallerHandlerChecks.HarborAttackCheckName,
