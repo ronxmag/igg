@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using Godswar.Server.Application.Characters;
 using Godswar.Server.Application.WorldInstances;
+using Godswar.Server.Domain.World.Content;
 using Godswar.Server.Domain.World.Instances;
 using Godswar.Server.Game.WorldInstances;
 using Godswar.Server.Networking;
@@ -11,6 +12,7 @@ internal sealed partial class GameSessionRegistry
 {
     // MapIdToNameConfig maps content map 205 to native scene 224.
     private const ushort AtlantisClientSceneId = 224;
+    private const int AtlantisRevivePercent = 10;
     private readonly ConcurrentDictionary<WorldInstanceId, ushort> _atlantisDailyLimits = [];
     private readonly ConcurrentDictionary<ClientSession, AtlantisUiStamp> _atlantisUi = [];
     // The party this run was admitted for. The panel publishes it instead of the
@@ -77,6 +79,67 @@ internal sealed partial class GameSessionRegistry
             }
         }
         return started;
+    }
+
+    internal bool TryReviveAtlantisPlayer(
+        ClientSession session,
+        out WorldInstanceId instanceId,
+        out float entranceX,
+        out float entranceZ,
+        out long lifeRevision)
+    {
+        instanceId = default;
+        entranceX = 0f;
+        entranceZ = 0f;
+        lifeRevision = -1;
+        lock (_gate)
+        {
+            if (!_sessions.TryGetValue(session, out var context) ||
+                context.MapId != DynamicDungeonContentMapPolicy.AtlantisPortalMapId ||
+                context.Character.CurrentMap != context.MapId ||
+                !WorldInstances.TryFind(context.WorldInstanceId, out var runtime) ||
+                runtime.MapId != DynamicDungeonContentMapPolicy.AtlantisPortalMapId ||
+                !runtime.Map.IsAdmittedAtlantisMember(
+                    context.AccountId,
+                    context.CharacterId) ||
+                !TryGetAtlantisEncounterSnapshot(
+                    context.WorldInstanceId,
+                    out var run) ||
+                run.State != AtlantisRunState.Active ||
+                !InstanceCallerProtocol.TryResolveInvitedInstance(
+                    AtlantisClientSceneId,
+                    out var destination))
+            {
+                return false;
+            }
+
+            lock (context.Character.VitalsSync)
+            {
+                if (context.Character.CurrentHp > 0)
+                {
+                    return false;
+                }
+
+                lifeRevision = AdvancePlayerLifeRevision(session);
+                if (lifeRevision < 0)
+                {
+                    return false;
+                }
+
+                context.Character.CurrentHp = Math.Max(
+                    1,
+                    checked(context.Character.MaxHp * AtlantisRevivePercent / 100));
+                context.Character.CurrentMp = Math.Max(
+                    0,
+                    checked(context.Character.MaxMp * AtlantisRevivePercent / 100));
+                context.Character.MarkVitalsChanged();
+            }
+
+            instanceId = context.WorldInstanceId;
+            entranceX = destination.TargetX;
+            entranceZ = destination.TargetZ;
+            return true;
+        }
     }
 
     internal bool TryGetAtlantisEncounterSnapshot(
