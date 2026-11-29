@@ -72,6 +72,7 @@ internal sealed partial class GameClientHandler
                     ChatAudience.World,
                     channelWord,
                     text,
+                    packet.Buffer,
                     cancellationToken);
                 break;
             case ChatAudience.Faction:
@@ -79,6 +80,7 @@ internal sealed partial class GameClientHandler
                     ChatAudience.Faction,
                     channelWord,
                     text,
+                    packet.Buffer,
                     cancellationToken);
                 break;
             case ChatAudience.Guild:
@@ -86,6 +88,7 @@ internal sealed partial class GameClientHandler
                     ChatAudience.Guild,
                     channelWord,
                     text,
+                    packet.Buffer,
                     cancellationToken);
                 break;
             case ChatAudience.Party:
@@ -93,6 +96,7 @@ internal sealed partial class GameClientHandler
                     ChatAudience.Party,
                     channelWord,
                     text,
+                    packet.Buffer,
                     cancellationToken);
                 break;
             case ChatAudience.Private:
@@ -116,6 +120,7 @@ internal sealed partial class GameClientHandler
         ChatAudience audience,
         uint channelWord,
         string text,
+        byte[] originalPacket,
         CancellationToken cancellationToken)
     {
         var character = _character!;
@@ -171,10 +176,10 @@ internal sealed partial class GameClientHandler
 
         var delivered = await _registry.DeliverChatAsync(
             recipients,
-            _ => PacketBuilder.ChatMessage(
-                CurrentPlayerObjectId,
-                channelWord,
-                text),
+            recipient => PacketBuilder.ChatMessage(
+                originalPacket,
+                recipient.SenderObjectId,
+                channelWord),
             "Chat" + audience,
             cancellationToken);
         Console.WriteLine(
