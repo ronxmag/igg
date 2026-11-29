@@ -32,6 +32,31 @@ internal static partial class PacketBuilder
         return packet;
     }
 
+    /// <summary>
+    /// Rewrites only the speaker and channel of a client Talk frame. Keeping the
+    /// original text bytes preserves client item-link markup on world relays.
+    /// </summary>
+    public static byte[] ChatMessage(
+        ReadOnlySpan<byte> clientPacket,
+        uint speakerObjectId,
+        uint channelWord)
+    {
+        if (clientPacket.Length < 4 + ChatChannelProtocol.PayloadHeaderBytes ||
+            clientPacket.Length > ushort.MaxValue ||
+            BinaryPrimitives.ReadUInt16LittleEndian(clientPacket) != clientPacket.Length ||
+            BinaryPrimitives.ReadUInt16LittleEndian(clientPacket[2..]) != Opcodes.Talk)
+        {
+            throw new ArgumentException(
+                "A raw chat relay requires one complete Talk frame.",
+                nameof(clientPacket));
+        }
+
+        var packet = clientPacket.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(4), speakerObjectId);
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(12), channelWord);
+        return packet;
+    }
+
     public static byte[] ChatMessage(
         uint speakerObjectId,
         uint channelWord,
