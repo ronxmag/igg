@@ -382,18 +382,23 @@ internal static class PetLevelUpgradeProtocolChecks
             executor);
         await fixture.InvokeAsync(
             CreateUpgradePacket(PetId, operationId));
-        var response = fixture.Transport.ReadLegacyPackets().Single();
+        var responses = fixture.Transport.ReadLegacyPackets();
 
         Check.True(
-            response.SequenceEqual(
+            responses.Count == 2 &&
+            responses[0].SequenceEqual(
                 PacketBuilder.PetLevelUpgrade(PetContentTestCatalog.Instance,
                     PetId,
                     level: 2,
                     currentExperience: 299_998_500,
                     basicSavvy,
-                    new PetSavvy(1, 1, 1, 1, 1, 1))),
-            "successful level-up emits the native authoritative refresh");
-        Check.Equal(1, executor.UpgradeCount, "pet level-up persists once");
+                    new PetSavvy(1, 1, 1, 1, 1, 1))) &&
+            responses[1].SequenceEqual(
+                PacketBuilder.OwnedPetList(
+                    PetContentTestCatalog.Instance,
+                    [CreatePet(2, 299_998_500, 15, basicSavvy)],
+                    PetShedCapacityPolicy.DefaultOpenedCellCount)),
+            "level-up refreshes progression and the owned-pet panel record");        Check.Equal(1, executor.UpgradeCount, "pet level-up persists once");
         Check.True(
             executor.UpgradeEnvelope is { } envelope &&
             envelope.Subject.AccountId == AccountId &&
