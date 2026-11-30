@@ -20,7 +20,7 @@ internal static class PetQuestDispatchChecks
             Check.True(Finalise2Rates.On(Finalise2RateKeys.MagicBell), "pet.magic_bell_dispatch defaults to on");
             Check.Equal(50_000, Finalise2Rates.Amount(Finalise2RateKeys.MagicBellPrice), "bell price defaults to 50,000");
 
-            // the admin: 10-70 minutes by pet stats, rank 75 gets the lower bound.
+            // Legacy duration policy remains configurable; dispatch handling completes immediately.
             Check.Equal(70, PetQuestDispatchPolicy.DispatchMinutes(0m), "rank 0 = 70 minutes");
             Check.Equal(10, PetQuestDispatchPolicy.DispatchMinutes(75m), "rank 75 = 10 minutes");
             Check.Equal(10, PetQuestDispatchPolicy.DispatchMinutes(100m), "rank 100 = 10 minutes (floor)");
