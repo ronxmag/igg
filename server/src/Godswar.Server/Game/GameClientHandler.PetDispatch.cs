@@ -12,10 +12,10 @@ namespace Godswar.Server.Game;
 /// W3 Magic Bell (F-136, the admin 2026-11-09): the Quest Log's "Send Pet". The client has already checked the summoned pet,
 /// its Quest Dispatch talent, the chosen quest and the bell (0x69d800) and sends C2S 10254 [u32 quest]. The server checks
 /// the same again, takes one Magic Bell and stores the dispatch in public.pet_dispatch_state (runtime DDL) with its due
-/// time: 10-70 minutes by pet rank (<see cref="PetQuestDispatchPolicy.DispatchMinutes(decimal)"/>, GENERATED formula).
+/// time: immediate; successful dispatches complete the quest and pay its normal reward synchronously.
 /// The answer is S2C 10259 code 5. On code 5 the client puts the pet's model away (0x69ec50 -> recall branch), so the
-/// call-out pair the pet-bind refresh uses follows at once: the admin's "the pet stays usable". When the time is up the
-/// 15 s ticker asks this handler (operator sink, under the character gate) to finish the quest: the quest's normal
+/// call-out pair the pet-bind refresh uses follows at once, keeping the pet usable.
+/// Successful dispatches complete the quest immediately: the quest's normal
 /// reward is paid (EXP/TP/Silver/Gold through the hand-in's rates and appraisal, its first reward item into the bag),
 /// the quest leaves the log as on a Del (MSG_NPC_CANCELQUEST) and counts as today's completion. Switch
 /// pet.magic_bell_dispatch.
@@ -81,7 +81,7 @@ internal sealed partial class GameClientHandler
             return;
         }
 
-        var minutes = PetQuestDispatchPolicy.DispatchMinutes(pet.Rank);
+
         var outcome = await RunEventsNpcAsync(async tx =>
         {
             var busy = await tx.ScalarAsync(
@@ -92,8 +92,8 @@ internal sealed partial class GameClientHandler
             if (!await tx.ConsumeAsync(PetQuestDispatchPolicy.MagicBellItemId, 1)) { tx.Rollback(); return "bell"; }
             await tx.ScalarAsync(
                 "INSERT INTO public.pet_dispatch_state (character_id, quest_id, pet_id, pet_name, due_at) " +
-                "VALUES (@c, @q, @p, @n, now() + make_interval(mins => @m)) RETURNING 1;",
-                ("q", (int)questId), ("p", pet.PetId), ("n", pet.Name), ("m", minutes));
+                "VALUES (@c, @q, @p, @n, now()) RETURNING 1;",
+                ("q", (int)questId), ("p", pet.PetId), ("n", pet.Name));
             return "ok";
         }, "unavailable", cancellationToken);
 
@@ -115,7 +115,7 @@ internal sealed partial class GameClientHandler
         }
 
         Console.WriteLine($"[pet-dispatch] sent character={character.Name} quest={questId} pet={pet.PetId} " +
-                          $"rank={pet.Rank} minutes={minutes}");
+                          "completing immediately");
         await RefreshAfterEventsNpcAsync([], cancellationToken); // the bell leaves the bag; no notice for a used item
         await _session.SendAsync(PetQuestDispatchPolicy.ResultPacket(questId, PetQuestDispatchPolicy.Result.Accepted),
             cancellationToken, "PetQuestDispatchAccepted");
@@ -125,8 +125,9 @@ internal sealed partial class GameClientHandler
             cancellationToken, "PetQuestDispatchCallOut");
         await _session.SendAsync(PacketBuilder.PetWorldPresence(petId, LocalPlayerObjectId),
             cancellationToken, "PetQuestDispatchWorldPresence");
-        await SendInfoLineAsync($"{pet.Name} will be back with the quest done in {minutes} minutes.",
-            InfoTabQuest, cancellationToken);
+        await CompletePetDispatchAsync(character, questId, cancellationToken);
+
+
     }
 
     /// <summary>Talent bit of Quest Dispatch (PetTalentCatalog, client test 0x69d84c: pet +0x80 &amp; 2).</summary>
