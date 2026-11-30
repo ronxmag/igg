@@ -527,10 +527,26 @@ internal sealed partial class GameClientHandler
             {
                 return false;
             }
-            return await SendPetProgressionRefreshAsync(
+            if (!await SendPetProgressionRefreshAsync(
                 pet,
                 "DurablePetLevelUpgrade",
-                cancellationToken);
+                cancellationToken))
+            {
+                return false;
+            }
+            // The full record refresh updates pet-panel fields omitted from the narrow progression frame.
+            if (!pets.Any(static candidate => candidate.ContributesToCharacter))
+            {
+                await _session.SendAsync(
+                    PacketBuilder.OwnedPetList(
+                        RequirePetContent(),
+                        pets,
+                        _characterLoadSnapshot?.PetShed.OpenedCellCount ??
+                            PetShedCapacityPolicy.DefaultOpenedCellCount),
+                    cancellationToken,
+                    "DurablePetLevelUpgradeList");
+            }
+            return true;
         }
         else if (receipt.Family ==
                  CommandFamily.PetPresenceTransition)
