@@ -126,31 +126,35 @@ internal sealed partial class GameClientHandler
         await SendQuestNpcMarksAsync(cancellationToken);
 
         var acceptable = AcceptableQuests();
-        var npcId = acceptable.Count > 0
-            ? ResolveQuestNpcId(acceptable[0].GiverKey)
-            : StarterQuestChain.Find(changedQuestId) is { } changed
-                ? ResolveQuestNpcId(changed.GiverKey)
-                : 0u;
-        if (npcId == 0 || npcId == LocalPlayerObjectId || SuppressQuestFunctionHere(npcId)) // B22 B23-R
+        var npcIds = new HashSet<uint>();
+        if (acceptable.Count > 0)
         {
-            return;
+            npcIds.Add(ResolveQuestNpcId(acceptable[0].GiverKey));
+        }
+        if (StarterQuestChain.Find(changedQuestId) is { } changed)
+        {
+            npcIds.Add(ResolveQuestNpcId(changed.GiverKey));
         }
 
-        await _session.SendAsync(
-            PacketBuilder.QuestMarkerList(npcId, QuestMarkerEntries(npcId, acceptable)),
-            cancellationToken,
-            "QuestMarkerList",
-            framed: false);
-        await _session.SendAsync(
-            PacketBuilder.QuestHandInMenu(npcId, QuestHandInEntries(npcId)),
-            cancellationToken,
-            "QuestHandInList",
-            framed: false);
-        QuestFrameTrace.Append(
-            $"[quest] refreshed npc={npcId} acceptable=" +
-            $"{string.Join(',', acceptable.Select(step => step.QuestId))} " +
-            $"character={_character?.Name}",
-            []);
+        npcIds.RemoveWhere(npcId => npcId == 0 || npcId == LocalPlayerObjectId || SuppressQuestFunctionHere(npcId)); // B22 B23-R
+        foreach (var npcId in npcIds)
+        {
+            await _session.SendAsync(
+                PacketBuilder.QuestMarkerList(npcId, QuestMarkerEntries(npcId, acceptable)),
+                cancellationToken,
+                "QuestMarkerList",
+                framed: false);
+            await _session.SendAsync(
+                PacketBuilder.QuestHandInMenu(npcId, QuestHandInEntries(npcId)),
+                cancellationToken,
+                "QuestHandInList",
+                framed: false);
+            QuestFrameTrace.Append(
+                $"[quest] refreshed npc={npcId} acceptable=" +
+                $"{string.Join(',', acceptable.Select(step => step.QuestId))} " +
+                $"character={_character?.Name}",
+                []);
+        }
     }
 
     /// <summary>
@@ -1088,7 +1092,7 @@ internal sealed partial class GameClientHandler
         }
         else
         {
-            await SendQuestNpcMarksAsync(cancellationToken);
+            await SendQuestRefreshAsync(rewarded.QuestId, cancellationToken);
         }
         await TryGrantQuestTitleAsync(rewarded.QuestId, cancellationToken); // TITLES: quest titles
         // FINALISE2 F-24 (the admin 2026-11-05): the quest window shows the client's base numbers; the personal info line
