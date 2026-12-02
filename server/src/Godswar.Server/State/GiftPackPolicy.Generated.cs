@@ -6,7 +6,7 @@ internal static partial class GiftPackPolicy
 {
     private static IEnumerable<KeyValuePair<uint, GiftPackDefinition>> GeneratedPacks =>
     [
-        new(3876, new(5106, [new(3877, 1), new(4230, 99), new(4199, 1)], [], 1, 0, 0, 0)),
+        new(3876, new(5106, [new(3877, 1), new(4230, 99), new(4199, 2)], [], 1, 0, 0, 0)),
         new(3877, new(5107, [new(4001, 30), new(4031, 30), new(4230, 10), new(4200, 1), new(4210, 1), new(4180, 2)], [], 10, 0, 0, 0)),
         new(3878, new(5108, [new(4001, 30), new(4031, 30), new(4230, 15), new(4180, 5), new(4174, 1)], [], 20, 0, 0, 0)),
         new(3879, new(5109, [new(4002, 30), new(4032, 30), new(4231, 5), new(4201, 1), new(4180, 5), new(4174, 1)], [], 30, 0, 0, 0)),
