@@ -390,6 +390,25 @@ internal static partial class PostgresSchemaMigrationCatalog
         CreateClearStaleLoginStatus(), // W14 one-off clear of stale token-less login flags
         CreateMedusaTitleOrder(), // MEDUSA-TITLES fastest Advanced clear = Executioners (+3%)
         CreateOutpostNpcCampNeutral(), // W23 outpost / north giver / Sanctum exit NPCs open to both camps
-        CreateMeetLeaderQuestRewards()
+        CreateMonsterCurves(), // MONSTER-CURVES hot per-map monster stat curves
+        CreateBagsRetailOpenExisting(), // BAGS-RETAIL existing characters keep all 4 bag pages
+        CreateBagsRetailOpenPageGuard(), // BAGS-RETAIL no bag row on a locked page; bag_num 1-4
+        CreateSystemAlertSettings(), // IG2 System alerts page settings
+        CreateWorldBossRespawnOverride(), // IG3B a GM-moved boss return no longer moves the area bonus end
+        CreateSoftDeletedAccountNames(), // SOFTDEL-NAMES soft-deleted accounts free their character names (252; 251 unused)
+        CreateMonsterTemplatePercent(), // E4 hand-edit percents on the code-built maps (253)
+        CreateMultiCharacterSlots(), // MULTICHAR character slots 0..15 (254)
+        CreateAccountDeletionsKept(), // NODELETE soft-deleted accounts kept until deleted by hand (255)
+        CreateHolySuitStoragePerCharacter(), // MULTICHAR mc3 Holy Box daily EXP storage per character (256)
+        CreateAtlantisForfeitedMembers(), // RECONNECT absent admitted Atlantis members forfeit instead of blocking the payout (257)
+        CreateRunRewardsPerCharacter(), // MULTILOGIN-POLICY ml1 run reward ledgers per character, not per account (258)
+        CreateWardrobeJadeTradeAuditOperation(), // WARDROBE-JADES pet audit verb trade_wardrobe_jade (259)
+        CreateAtlantisRewardCurrency(), // ATLANTIS-POINTS (W64) Atlantis settlements record Honor or Point (260)
+        CreateTitleRewardClaims(), // TITLE-REWARDS W65 title reward eligibility and claims (261)
+        CreateMailLetters(), // MAIL-PARCEL player letters and block lists (262)
+        CreateTitleGrantExpiry(), // TITLE-EXPIRY one end date per timed title grant (263)
+        CreateMailAttachments(), // MAIL-PARCEL silver and item attachments, location 5 (264)
+        CreateMailNoExpiry(), // MAIL-RULES letters never expire (265)
+        CreatePvpSafeZones() // SAFE-ZONES-DB PvP safe rectangles + arrival circles from the database (266)
     ];
 }
