@@ -85,7 +85,8 @@ internal static class TestItemContent
             // too, and several pet-care consumables live only there, so the
             // fixture must mirror it or a published item looks absent.
             .Concat(ClientCatalogItemContentBaseline.ItemTemplates)
-            .Concat(ClassSuitItemContentBaseline.PromotionalInsignias);
+            .Concat(ClassSuitItemContentBaseline.PromotionalInsignias)
+            .Concat(PetWardrobeJadeItemContentBaseline.ItemTemplates); // WARDROBE-JADES: published as its own family
         if (includeHolySuit)
         {
             seeds = seeds.Concat(HolySuitContentBaseline.ItemTemplates);

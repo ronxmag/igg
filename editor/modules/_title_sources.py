@@ -7,10 +7,10 @@ title is cosmetic, TitleExpertPolicy.cs remarks), 'live' False when no server co
 'switch' the server switch it needs. Paths are relative to server/src/Godswar.Server/.
 """
 
-EXPERT = "Title Expert (Athens_071 / Sparta_071)"
+EXPERT = "the Title Expert in Athens and Sparta"
 AWARDER = "Battlefield Awarder (Athens_073 / Sparta_073)"
 TE_SRC = "Application/Titles/TitleExpertPolicy.cs"
-TE_SWITCH = "npc.title_expert = 1 (server rate) or GODSWAR_TITLE_EXPERT=1; off by default"
+TE_SWITCH = "the Title Expert switch on Server rates (off by default)"
 
 CATEGORIES = [
     ("stats", "Stats titles", "Title Expert attribute titles: the character's own stat (without bonuses) reaches a threshold"),

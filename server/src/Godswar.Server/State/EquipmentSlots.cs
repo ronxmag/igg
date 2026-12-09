@@ -17,6 +17,7 @@ internal static class EquipmentSlots
     public const int Weapon = 10;
     public const int Shield = 11;
     public const int Stylish = 12;
+    public const int Create = 13; // WARDROBE-JADES: the bag window's Fashion-tab Tool cell (client type "create")
     public const int MountHead = 15;
     public const int MountArmor = 16;
     public const int MountSoul = 17;
@@ -102,6 +103,29 @@ internal static class EquipmentSlots
         return kind is not null && EquipmentKinds.Contains(kind);
     }
 
+    /// <summary>
+    /// WARDROBE-JADES: a published Wardrobe Jade (11150-11194, kind "create", slot 13). Deliberately not an
+    /// equipment kind, so forging, enhancement, holy stones, class suits, decompose and sorting never see it.
+    /// The Owl (7002/7003) stays refused. The Deer Horn (7000/7001) has its own Tool-cell admission
+    /// (<see cref="IsDeerHornTemplate"/>, DEER-HORN-FASHION).
+    /// </summary>
+    public static bool IsWardrobeJadeTemplate(uint itemId, ItemTemplateDefinition? template) =>
+        template is not null &&
+        PetWardrobeJadeCatalog.IsWardrobeJade(itemId) &&
+        template.EquipmentSlot == Create &&
+        string.Equals(template.Kind, PetWardrobeJadeCatalog.ItemKind, StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsWardrobeJade(IItemTemplateCatalog templates, uint itemId) =>
+        templates.TryGet(itemId, out var template) && IsWardrobeJadeTemplate(itemId, template);
+
+    /// <summary>
+    /// DEER-HORN-FASHION: a Christmas Deer Horn (7000/7001) belongs in the Tool cell (slot 13) whatever the switch
+    /// says, so slot routing and unequipping stay stable; EquipmentEligibility.ValidateEquip
+    /// applies <c>item.deer_horn_fashion</c>. Its template stays a consume item with slot 0 (no stats in slot 13).
+    /// </summary>
+    public static bool IsDeerHornTemplate(uint itemId, ItemTemplateDefinition? template) =>
+        template is not null && Godswar.Server.Application.Items.DeerHornFashion.IsDeerHorn(itemId);
+
     public static bool TryGetAuthoritativeSlot(
         IItemTemplateCatalog templates,
         uint itemId,
@@ -113,6 +137,12 @@ internal static class EquipmentSlots
             IsEquipmentSlot(template.EquipmentSlot))
         {
             slot = template.EquipmentSlot;
+            return true;
+        }
+        if (IsWardrobeJadeTemplate(itemId, template) || // WARDROBE-JADES
+            IsDeerHornTemplate(itemId, template)) // DEER-HORN-FASHION: the Tool cell takes jades and Deer Horns
+        {
+            slot = Create;
             return true;
         }
 

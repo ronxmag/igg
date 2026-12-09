@@ -10,7 +10,7 @@ def support(ctx):
     caps = ctx.caps
     feature = caps.get('title_grants') or {}
     if not caps.get('available') or not isinstance(feature,dict) or type(feature.get('version')) is not int or feature.get('version') != 1 or type(feature.get('ownedLimit')) is not int or feature['ownedLimit'] < 128:
-        return {'available':False, 'reason':'The running game server needs the compatible title-grant update.'}
+        return {'available':False, 'reason':'Giving titles needs the live game server and a server update.'}
     ready = ctx.need_rb().pg.json("(SELECT to_jsonb(to_regclass('public.character_title_grants') IS NOT NULL AND to_regclass('public.editor_title_catalog') IS NOT NULL AND to_regclass('public.character_title_entitlements') IS NOT NULL))")
     if ready is not True:
         return {'available':False, 'reason':'The title-grant database update is not installed.'}

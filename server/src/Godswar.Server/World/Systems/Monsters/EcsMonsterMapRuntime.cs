@@ -219,6 +219,59 @@ internal sealed partial class EcsMonsterMapRuntime : IMonsterMapRuntime
         }
     }
 
+    public bool TryScheduleRespawn(uint objectId, DateTimeOffset respawnAt) // IG3
+    {
+        lock (_gate)
+        {
+            if (!_entities.TryGetValue(objectId, out var entity))
+            {
+                return false;
+            }
+
+            ref var vitals = ref _world.Get<MonsterVitalsComponent>(entity);
+            ref var lifecycle = ref _world.Get<MonsterLifecycleComponent>(entity);
+            if (vitals.IsAlive || lifecycle.RespawnPolicy != MonsterRespawnPolicy.Timed)
+            {
+                return false;
+            }
+
+            var at = respawnAt.ToUniversalTime();
+            if (vitals.IsSpawned && (lifecycle.DespawnAt is null || lifecycle.DespawnAt > at))
+            {
+                lifecycle.DespawnAt = at;
+            }
+
+            lifecycle.RespawnAt = at;
+            return true;
+        }
+    }
+
+    public bool TryRetireForRespawn(uint objectId) // IG3
+    {
+        lock (_gate)
+        {
+            if (!_entities.TryGetValue(objectId, out var entity))
+            {
+                return false;
+            }
+
+            ref var vitals = ref _world.Get<MonsterVitalsComponent>(entity);
+            ref var lifecycle = ref _world.Get<MonsterLifecycleComponent>(entity);
+            if (!vitals.IsAlive || !vitals.IsSpawned || lifecycle.RespawnPolicy != MonsterRespawnPolicy.Timed)
+            {
+                return false;
+            }
+
+            ref var combat = ref _world.Get<MonsterCombatComponent>(entity);
+            combat.AggroCharacterId = null;
+            combat.FirstHitCharacterId = null;
+            combat.DamageThreat = null;
+            combat.HasSentInitialChase = false;
+            lifecycle.RetireRequested = true;
+            return true;
+        }
+    }
+
     public bool TrySetCorpseDespawnAt(
         uint objectId,
         uint expectedSpawnGeneration,

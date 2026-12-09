@@ -283,16 +283,28 @@ internal static partial class PetManagerUtilityHandlerChecks
         await InvokeNpcAsync(fixture.Handler, subId, argument0);
 
         var packets = fixture.ReadLegacyPackets();
-        Check.True(
-            packets.All(packet => ReadOpcode(packet) != 10_237),
-            $"{operation} never rebuilds the owned-pet collection");
+        // PET-UNBOUND: a gender change on a summoned pet republishes the
+        // list between Recall and Call Out instead of a 10286 frame (the
+        // client prints a false level-up line for 10286); a pet that is not
+        // summoned keeps the narrow 76-byte 10286 form.
+        var summoned = updatedPet.IsCarried && updatedPet.IsSummoned;
+        var expectList = expectGenderRefresh && summoned;
+        Check.Equal(
+            expectList ? 1 : 0,
+            packets.Count(packet => ReadOpcode(packet) == 10_237),
+            $"{operation} rebuilds the owned-pet collection only for a summoned gender change");
         var genderPackets = packets.Where(packet =>
             ReadOpcode(packet) == Opcodes.PetLevelUpgrade &&
             packet.Length == 76).ToArray();
         Check.Equal(
-            expectGenderRefresh ? 1 : 0,
+            expectGenderRefresh && !summoned ? 1 : 0,
             genderPackets.Length,
             $"{operation} has the expected narrow gender projection count");
+        Check.True(
+            !packets.Any(packet =>
+                ReadOpcode(packet) == Opcodes.PetLevelUpgrade &&
+                packet.Length != 76),
+            $"{operation} sends no level-up frame");
     }
 
     private static async Task CheckSecurePackedUnsealSettlementAsync()

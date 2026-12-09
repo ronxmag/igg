@@ -118,7 +118,7 @@ internal static partial class PacketBuilder
             basic,
             added,
             PetAppearanceRefreshPacketLength);
-        packet[68] = checked((byte)pet.SpeciesId);
+        packet[68] = PetWardrobeLooks.DisplaySpecies(pet); // WARDROBE-JADES: borrowed look, else the real species
         packet[69] = pet.IsBound ? (byte)1 : (byte)0;
         return packet;
     }

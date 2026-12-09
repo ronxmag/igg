@@ -307,19 +307,22 @@ internal static partial class PetSystemFoundationChecks
             rejection == PetPlanRejection.InvalidAuthoritativeOutcome,
             "pet merge outcome rejection");
 
+        // PET-UNBOUND (the admin 26 Nov): the restricted variant no longer needs
+        // a bound primary pet.
         Check.True(
-            !PetManagerPlanner.TryPlanPetMerge(PetContentTestCatalog.Instance,
-                primary,
+            PetManagerPlanner.TryPlanPetMerge(PetContentTestCatalog.Instance,
+                primary with { IsBound = false },
                 deputy,
                 primary.OwnerCharacterId,
                 new PetMergeMaterials(0, 1),
                 outcome,
-                out _,
+                out var unboundPlan,
                 out rejection),
-            "restricted Fused Harpyia cannot be used on an unbound primary pet");
-        Check.True(
-            rejection == PetPlanRejection.RestrictedMaterialRequiresBoundPet,
-            "restricted pet-merge material has a specific rejection");
+            "an unbound primary pet may use the restricted Fused Harpyia variant");
+        Check.Equal(
+            1,
+            unboundPlan!.Materials.FusedHarpyiaCount,
+            "restricted pet-merge material stays in the unbound pet's plan");
 
         Check.True(
             PetManagerPlanner.TryPlanPetMerge(PetContentTestCatalog.Instance,

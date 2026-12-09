@@ -16,6 +16,16 @@ import (
 //   - Mac, Native: avatar= in the app's Contents/Resources/settings.ini.
 func applyModels(root, platform, engine, models string) ([]string, error) {
 	if models != ModelsOriginal && models != ModelsNew {
+		// 1.0.8 (the admin 26 Nov): no choice saved = new models. Windows only: the shipped Avatar=0 (or none) becomes 2; a 1
+		// or 2 already in config.ini is the player's and stays. The Mac app and Native default to 2 themselves.
+		if platform != "mac" {
+			ini := filepath.Join(root, "config.ini")
+			if v := strings.TrimSpace(iniValue(ini, "SYSTEM", "Avatar")); v == "" || v == "0" {
+				if _, err := os.Stat(ini); err == nil {
+					return nil, setIniValue(ini, "SYSTEM", "Avatar", ModelsNew)
+				}
+			}
+		}
 		return nil, nil
 	}
 	switch {
@@ -111,14 +121,13 @@ func LaunchEnv(root, platform, engine string, env []string) error {
 // installedModels reads the models the game will use now (see applyModels for where each one keeps it).
 func installedModels(st State, platform, engine string) string {
 	val := ""
-	def := ModelsOriginal
+	def := ModelsNew // 1.0.8 (the admin 26 Nov): new models unless the player chose otherwise (Native already defaulted to it)
 	switch {
 	case platform != "mac":
 		if st.ClientRoot != "" {
 			val = iniValue(filepath.Join(st.ClientRoot, "config.ini"), "SYSTEM", "Avatar")
 		}
 	case engine == EngineNative:
-		def = ModelsNew // Native's default
 		if st.NativeRoot != "" {
 			val = keyValue(filepath.Join(st.NativeRoot, NativeApp, "Contents", "Resources", "settings.ini"), "avatar")
 		}
@@ -138,7 +147,7 @@ func installedModels(st State, platform, engine string) string {
 		}
 		return ModelsOriginal
 	}
-	if val != "" { // the client treats anything but 2 as the original models
+	if val != "" && val != "0" { // the client treats anything but 2 as the original models; 0 = the old shipped default, not a choice
 		return ModelsOriginal
 	}
 	return def
@@ -156,4 +165,25 @@ func keyValue(path, key string) string {
 		}
 	}
 	return ""
+}
+
+// defaultModelsOnce (1.0.8, the admin 26 Nov: new models by default): the Mac Wine app wrote GW_AVATAR="1" into settings.conf as
+// its own default (its settings dialog has no models choice), so with no models choice saved in the launcher (st.Models
+// empty) a "1" or no value there is that old default, not the player's: switch it to "2" once. A choice saved in Settings,
+// Native (default 2 already) and Windows (handled at every START in applyModels) are left alone. Returns true when the
+// state should record that it ran.
+func defaultModelsOnce(st State, root, platform, engine string) bool {
+	if st.Models != "" || st.ModelsDefaulted || platform != "mac" || engine == EngineNative || root == "" {
+		return false
+	}
+	conf := filepath.Join(wineSupport(root), "settings.conf")
+	if _, err := os.Stat(conf); err != nil {
+		return false // no settings yet: the app's own default (2 from client 1.5.8) applies
+	}
+	if v := strings.Trim(keyValue(conf, "GW_AVATAR"), `"' `); v == "" || v == "1" {
+		if setWineSetting(root, "GW_AVATAR", ModelsNew) != nil {
+			return false
+		}
+	}
+	return true
 }

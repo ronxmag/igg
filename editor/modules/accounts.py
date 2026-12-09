@@ -78,7 +78,7 @@ def round2(ctx):
 def _accounts(ctx, where="true"):
     rb = ctx.need_rb()
     return rb.pg.json("""(SELECT coalesce(json_agg(r ORDER BY r.id), '[]') FROM (
-        SELECT a.id, a.username, a.email, a.status, a.editor_admin, a.donator_tier, a.donator_expires_at, a.login_status,
+        SELECT a.id, a.username, a.email, a.status, a.editor_admin, to_jsonb(a)->>'editor_role' AS editor_role, a.donator_tier, a.donator_expires_at, a.login_status,
                a.login_presence_token IS NOT NULL AS presence, a.last_login_time, a.last_logout_time, a.total_online_time,
                a.password LIKE 'gws$%%' AS hashed,
                (SELECT coalesce(json_agg(json_build_object('id', c.id, 'name', c.name, 'level', c.fighter_job_lv,
@@ -255,6 +255,27 @@ def ban(ctx, aid):
     r["account"] = _one(ctx, aid)
     r["note"] = ("" if round2(ctx) else "The stock server ignores this flag; the ban takes effect once the round-2 server "
                  "update is installed.")
+    return r
+
+
+@M.post(r"(\d+)/editor-role")
+def editor_role(ctx, aid):
+    """POST {role: "gm"|"controller", expected} - the account's editor role (modules/_roles.py). Controller only."""
+    a = _one(ctx, aid)
+    role, expected = ctx.body.get("role"), ctx.body.get("expected")
+    if role not in ("gm", "controller"):
+        raise Bad("role must be gm or controller")
+    if not ctx.need_rb().pg.json("(SELECT to_jsonb(count(*) > 0) FROM information_schema.columns WHERE table_schema = "
+                                 "'public' AND table_name = 'accounts' AND column_name = 'editor_role')"):
+        raise Bad("this database has no accounts.editor_role column yet (data step schema/editor_role.sql)")
+    if role == "gm" and str(a.get("username")) == str(getattr(common.ACTOR, "name", None)):
+        raise Bad("you cannot lower your own editor role; ask another controller")
+    r = ctx.rows_write(_scope(aid), "account %s: editor role %s" % (a["username"], role),
+                       lambda before: [common.update_sql("accounts", {"id": int(aid)}, {"editor_role": role}, bump=False)],
+                       fields=["accounts.editor_role"],
+                       expected=[{"table": "accounts", "where": {"id": int(aid)}, "values": {"editor_role": expected}}],
+                       applies="now", target="account " + a["username"])
+    r["account"] = _one(ctx, aid)
     return r
 
 

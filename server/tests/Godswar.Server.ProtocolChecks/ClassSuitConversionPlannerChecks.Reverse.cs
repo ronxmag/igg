@@ -30,7 +30,7 @@ internal static partial class ClassSuitConversionPlannerChecks
             playerLevel: 200,
             new ClassSuitConversionRequest(
                 ClassSuitConversionOperation.ConvertToCommon,
-                ClassSuitSlotSelection.Capture(kitBag, GearSlot)));
+                ClassSuitSlotSelection.Capture(kitBag, GearSlot)), openSlots: KitBagCapacity.TotalSlots);
 
         Check.True(
             result.Committed,
@@ -120,7 +120,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 ClassSuitConversionOperation.ConvertToCommon,
                 ClassSuitSlotSelection.Capture(
                     splitRefundBag,
-                    GearSlot)));
+                    GearSlot)), openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             splitRefund.Committed && splitRefund.Mutations.Count == 5,
             "Tier II reverse permits the bounded five-slot split-refund plan");
@@ -144,7 +144,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                     ClassSuitConversionOperation.ConvertToCommon,
                     ClassSuitSlotSelection.Capture(
                         hiddenElementBag,
-                        GearSlot))),
+                        GearSlot)), openSlots: KitBagCapacity.TotalSlots),
             hiddenElementBag,
             ClassSuitConversionStatus.InvalidEquipment,
             "reverse rejects an elemental ID hidden in an ordinary slot");
@@ -173,7 +173,7 @@ internal static partial class ClassSuitConversionPlannerChecks
             playerLevel: 200,
             new ClassSuitConversionRequest(
                 ClassSuitConversionOperation.ConvertToCommon,
-                ClassSuitSlotSelection.Capture(tierFourBag, GearSlot)));
+                ClassSuitSlotSelection.Capture(tierFourBag, GearSlot)), openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             reversed.Committed,
             $"Class Suit IV reverses safely ({reversed.RejectionReason})");
@@ -227,7 +227,8 @@ internal static partial class ClassSuitConversionPlannerChecks
                 new ClassSuitEquippedConversionRequest(
                     ClassSuitConversionOperation.ConvertToCommon,
                     EquipmentSlots.Weapon,
-                    tierFour));
+                    tierFour),
+                openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             equippedReverse.Committed &&
             equippedReverse.EquipmentAfter.Id == 1013 &&
@@ -278,9 +279,47 @@ internal static partial class ClassSuitConversionPlannerChecks
                 playerLevel: 200,
                 new ClassSuitConversionRequest(
                     ClassSuitConversionOperation.ConvertToCommon,
-                    ClassSuitSlotSelection.Capture(fullBag, GearSlot))),
+                    ClassSuitSlotSelection.Capture(fullBag, GearSlot)), openSlots: KitBagCapacity.TotalSlots),
             fullBag,
             ClassSuitConversionStatus.InsufficientCapacity,
             "Tier IV reverse is atomic when only three of four refunds fit");
+    }
+
+    /// <summary>
+    /// BAGS-RETAIL (review 2): a reverse conversion's returned insignias only go into open bag cells. A 1-page
+    /// character whose first page is full gets the ordinary "bag full" refusal (not a database error); with a
+    /// second page open the refund lands in cell 24.
+    /// </summary>
+    internal static void CheckReverseRefundStaysOnOpenPages()
+    {
+        var tierTwo = RichEquipment(1033, bound: 1) with
+        {
+            Attribute1 = 40, AttributeLevel1 = 3, Attribute2 = 60, AttributeLevel2 = 2,
+            Attribute3 = null, AttributeLevel3 = null, Attribute4 = null, AttributeLevel4 = null,
+            Attribute5 = null, AttributeLevel5 = null
+        };
+        var kitBag = KitBagSlots.SetSlot(GameDefaults.EmptyKitBag, GearSlot, tierTwo.ToCompactString());
+        for (var slot = 0; slot < KitBagCapacity.SlotsPerPage; slot++)
+        {
+            if (slot != GearSlot)
+            {
+                kitBag = KitBagSlots.SetSlot(kitBag, slot, "[2100,,,,,,1,1,1,1,0]");
+            }
+        }
+
+        ClassSuitConversionResult Reverse(int openSlots) => ClassSuitConversionPlanner.Create(
+            TestItemContent.Catalog, kitBag, profession: 0, playerLevel: 200,
+            new ClassSuitConversionRequest(ClassSuitConversionOperation.ConvertToCommon,
+                ClassSuitSlotSelection.Capture(kitBag, GearSlot)), openSlots);
+
+        var onePage = Reverse(KitBagCapacity.OpenSlots(1));
+        Check.True(!onePage.Committed, "a 1-page character with a full first page cannot take the returned insignias");
+        Check.Equal((int)ClassSuitConversionStatus.InsufficientCapacity, (int)onePage.Status,
+            "the refusal is the ordinary bag-full status");
+        var twoPages = Reverse(KitBagCapacity.OpenSlots(2));
+        Check.True(twoPages.Committed, $"with two pages open the reverse commits ({twoPages.RejectionReason})");
+        Check.True(twoPages.Mutations.Any(static m => m.KitBagSlot == KitBagCapacity.SlotsPerPage) &&
+            twoPages.Mutations.All(static m => m.KitBagSlot < 2 * KitBagCapacity.SlotsPerPage),
+            "the returned insignias land in cell 24, never on a locked page");
     }
 }

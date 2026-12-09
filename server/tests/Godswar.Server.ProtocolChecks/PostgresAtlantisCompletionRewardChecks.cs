@@ -42,6 +42,9 @@ internal static partial class PostgresAtlantisCompletionRewardChecks
         await CheckAdmissionRejectionsAsync(source);
         await CheckUnavailableAndOverflowAsync(source);
         await CheckMidPartyRollbackAsync(source);
+        await CheckPointsAwardAsync(source); // ATLANTIS-POINTS (W64)
+        await CheckTimedOutRunSettlesAsync(source); // ATLANTIS-TIMEOUT (W64)
+        await CheckStuckTimedOutRunPaysOnceAsync(source); // ATLANTIS-TIMEOUT (W64)
     }
 
     private static async Task CheckAwardAndRestartAsync(NpgsqlDataSource source, PostgresGameStore gameStore,
@@ -75,9 +78,9 @@ internal static partial class PostgresAtlantisCompletionRewardChecks
         {
             var receipt = applied.Members.Single(member => member.CharacterId == before[index].CharacterId);
             Check.True(receipt.AccountId == before[index].AccountId && receipt.Camp == before[index].Camp &&
-                receipt.HonorBefore == before[index].Honor && receipt.HonorAfter == before[index].Honor + 2800 &&
+                receipt.BalanceBefore == before[index].Honor && receipt.BalanceAfter == before[index].Honor + 2800 &&
                 receipt.RewardRevision == 8 && receipt.AwardedTitleId == applied.Award.TitleId &&
-                after[index].Honor == receipt.HonorAfter && after[index].Revision == 8 &&
+                after[index].Honor == receipt.BalanceAfter && after[index].Revision == 8 &&
                 after[index].SelectedTitle == before[index].SelectedTitle,
                 "each eligible finisher receives2800 HardPoints and title ownership while preserving an empty or existing title selection");
         }
@@ -124,6 +127,16 @@ internal static partial class PostgresAtlantisCompletionRewardChecks
             after.Skip(1).SequenceEqual(before.Skip(1)) &&
             await ReadRewardCountsAsync(source, fixture) == new RewardRowCounts(1, 1, 1),
             "four departed original members receive neither HardPoints nor title ownership");
+        // RECONNECT (257): the four absent admitted members are recorded as forfeited.
+        await using (var forfeited = source.CreateCommand(
+            "SELECT forfeited_character_ids FROM public.atlantis_completion_rewards WHERE admission_reservation_id=@reservation;"))
+        {
+            forfeited.Parameters.AddWithValue("reservation", fixture.Request.AdmissionReservationId);
+            var ids = (int[]?)await forfeited.ExecuteScalarAsync() ?? [];
+            Check.True(ids.Order().SequenceEqual(fixture.Request.AdmittedCharacterIds.Skip(1).Order()) &&
+                fixture.Request.ForfeitedCharacterIds.SequenceEqual(ids.Order()),
+                "the absent admitted members are stored as forfeited, the finisher is not");
+        }
         var changedFinishers = await new PostgresAtlantisCompletionRewardStore(source).SettleAsync(
             CopyRequest(fixture.Request, finishers: fixture.Request.AdmittedMembers.ToArray()));
         Check.True(changedFinishers.Status == AtlantisCompletionRewardStatus.RequestConflict &&

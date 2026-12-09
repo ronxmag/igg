@@ -217,7 +217,6 @@ internal static class PetManagerPlanner
                 content,
                 materials.RebirthSpiritCount,
                 materials.RebornHarpyiaCount,
-                pet!.IsBound,
                 out rejection))
         {
             return false;
@@ -332,7 +331,6 @@ internal static class PetManagerPlanner
                 content,
                 materials.MergedSpiritCount,
                 materials.FusedHarpyiaCount,
-                primaryPet!.IsBound,
                 out rejection))
         {
             return false;
@@ -584,7 +582,6 @@ internal static class PetManagerPlanner
         IPetContentCatalog content,
         int standardCount,
         int restrictedCount,
-        bool petIsBound,
         out PetPlanRejection rejection)
     {
         if (standardCount < 0 ||
@@ -596,11 +593,9 @@ internal static class PetManagerPlanner
             return false;
         }
 
-        if (restrictedCount > 0 && !petIsBound)
-        {
-            rejection = PetPlanRejection.RestrictedMaterialRequiresBoundPet;
-            return false;
-        }
+        // PET-UNBOUND (the admin 26 Nov): restricted (bound) Harpyia may be used
+        // on unbound pets too, so the pet's bound flag no longer gates Merge
+        // or Rebirth. RestrictedMaterialRequiresBoundPet stays decodable.
 
         rejection = PetPlanRejection.None;
         return true;
@@ -610,14 +605,12 @@ internal static class PetManagerPlanner
         IPetContentCatalog content,
         int standardCount,
         int restrictedCount,
-        bool petIsBound,
         out PetPlanRejection rejection)
     {
         if (!TryValidateSpiritSelection(
                 content,
                 standardCount,
                 restrictedCount,
-                petIsBound,
                 out rejection))
         {
             return false;

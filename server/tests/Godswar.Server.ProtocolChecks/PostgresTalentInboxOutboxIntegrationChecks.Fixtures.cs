@@ -69,7 +69,7 @@ internal static partial class PostgresTalentInboxOutboxIntegrationChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name,
@@ -78,7 +78,7 @@ internal static partial class PostgresTalentInboxOutboxIntegrationChecks
                 fighter_job_lv,
                 "SkillPoint"
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 1,
                 @name,

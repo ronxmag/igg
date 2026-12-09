@@ -60,7 +60,7 @@ internal static partial class PacketBuilder
     {
         List<UnsendableItem>? found = null;
         Scan("bag", KitBagItems(character));
-        Scan("equipment", ParseEquipment(character));
+        Scan("equipment", ParseEquipment(character, includeToolCell: true)); // WARDROBE-JADES: check every slot
         return found ?? (IReadOnlyList<UnsendableItem>)[];
 
         void Scan(string container, CompactItemEntry[] items)

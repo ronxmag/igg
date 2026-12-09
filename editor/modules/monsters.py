@@ -7,15 +7,19 @@ Names: the client's Monster.ini Name (catalog-origin/monsters.json, per map when
 server's monster_templates.display_name. Icons: static/monster-thumbs/<template_key>.png wins, else
 static/monster-thumbs/<model stem>.png (the model file without .jcs). Package E (model thumbnails) writes into that folder;
 the first 116 come from Development/mob-reference/img (64 px). No icon = the label shows the name only.
+B5 (the admin 8 Dec 2026): GET stats = every monster type's ACTUAL numbers on every map (HP, attack, defence, ratings,
+kill EXP / Talent EXP / pet EXP, with the GM per-map values and who set them) in progression order, from
+modules/_monster_stats.py (which reads them through modules/curves.py, the server's own maths).
 Read-only: nothing here writes.
 """
 import os
 
-from . import common, world as W, _monster_sections as S
+from . import common, world as W, _monster_sections as S, _monster_stats as MS
 
 M = common.module(
     "monsters", "Monster progression", icon={"sprite": 1063}, order=64, status="ready", needs_character=False,
-    description="Every monster by section on a level chart: in-game name, icon, rank, maps, levels and loot table.")
+    description="Every monster's real numbers map by map (HP, attack, defence, EXP) as a chart and a sortable table, "
+                "and the level chart with loot tables.")
 
 THUMBS = os.path.join(common.HERE, "static", "monster-thumbs")
 THUMB_URL = "/static/monster-thumbs/"
@@ -160,3 +164,9 @@ def progression(ctx):
     unspawned = [m for m in d["monsters"] if m["key"] not in drawn]
     return {"groups": groups, "unspawned": len(unspawned), "db": d["db"], "thumbs": d["thumbs"],
             "unspawned_by_section": {s: sum(1 for m in unspawned if m["section"] == s) for s, _, _ in S.SECTIONS}}
+
+
+@M.get("stats")
+def stats(ctx):
+    """Every monster type and level on every map with today's numbers (B5). ?fresh=1 rebuilds the cached answer."""
+    return MS.stats(ctx, fresh=str(ctx.q("fresh") or "") == "1")

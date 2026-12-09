@@ -300,7 +300,8 @@ internal static partial class
     private static async Task<PetFixture>
         CreateOwnerMergeRevisionFixtureAsync(
             string connectionString,
-            GameplayItemContent itemContent)
+            GameplayItemContent itemContent,
+            bool openAllBagPages = false)
     {
         var token = Guid.NewGuid().ToString("N")[..10];
         await using var store = new PostgresGameStore(
@@ -321,6 +322,14 @@ internal static partial class
         const int eggSlot = 90;
         await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync();
+        if (openAllBagPages)
+        {
+            // PET-MARK: a new character opens one bag page; cells 24-95 need all four.
+            await using var pages = new NpgsqlCommand(
+                "UPDATE public.character_base SET bag_num = 4 WHERE id = @characterId;", connection);
+            pages.Parameters.AddWithValue("characterId", character.Id);
+            Check.Equal(1, await pages.ExecuteNonQueryAsync(), "fixture opens all four bag pages");
+        }
         await using (var egg = new NpgsqlCommand(
                          """
                          INSERT INTO public.character_items (

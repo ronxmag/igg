@@ -384,7 +384,7 @@ def chest_remove(ctx, entry_id):
 def broadcast_support(ctx):
     port = common.mgmt_port(ctx.app)
     if not port:
-        return {"available": False, "reason": "no game server management port is configured for this database"}
+        return {"available": False, "reason": "Game server not connected."}
     try:
         st, doc = common._http("GET", port, "/admin/capabilities", timeout=2.0)
     except Exception as e:      # noqa: BLE001 - shown on the page

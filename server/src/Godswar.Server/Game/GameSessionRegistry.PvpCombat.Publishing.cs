@@ -221,6 +221,26 @@ internal sealed partial class GameSessionRegistry
                             victim.Session)
                         ? LocalPlayerObjectId
                         : victim.ObjectId;
+                    // KILL-REPUTATION (W58): the killer's copy carries the Reputation the kill paid (offered by the
+                    // killer's handler when the death was credited above), so his client prints its own kill line.
+                    if (TryTakeFactionKillLine(recipient.Session, victim.CharacterId, out var killLine))
+                    {
+                        var killLineSent = false;
+                        try
+                        {
+                            killLineSent = await TrySendWorldInstancePacketAsync(
+                                runtime,
+                                recipient,
+                                PacketBuilder.WonderlandPlayerDeath(victimId, LocalPlayerObjectId, killLine.Amount),
+                                cancellationToken,
+                                "PvpCommittedDeathReputation");
+                        }
+                        finally
+                        {
+                            killLine.Complete(killLineSent);
+                        }
+                        continue;
+                    }
                     await TrySendWorldInstancePacketAsync(
                         runtime,
                         recipient,

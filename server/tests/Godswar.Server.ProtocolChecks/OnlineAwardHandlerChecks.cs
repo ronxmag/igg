@@ -45,7 +45,7 @@ internal static partial class OnlineAwardHandlerChecks
             0,
             GameClientHandler.GetOnlineAwardAcquisitionScratchSlot(
                 before,
-                after),
+                after, openSlots: KitBagCapacity.TotalSlots),
             "changed occupied slot precedes a later original empty slot");
 
         var fullBefore = GameDefaults.EmptyKitBag;
@@ -68,13 +68,13 @@ internal static partial class OnlineAwardHandlerChecks
             5,
             GameClientHandler.GetOnlineAwardAcquisitionScratchSlot(
                 fullBefore,
-                fullAfter),
+                fullAfter, openSlots: KitBagCapacity.TotalSlots),
             "full-bag stack grant reuses its deletion-ACK-cleared slot");
         Check.Equal(
             -1,
             GameClientHandler.GetOnlineAwardAcquisitionScratchSlot(
                 fullBefore,
-                fullBefore),
+                fullBefore, openSlots: KitBagCapacity.TotalSlots),
             "unchanged full bag has no unsafe transient scratch slot");
     }
 

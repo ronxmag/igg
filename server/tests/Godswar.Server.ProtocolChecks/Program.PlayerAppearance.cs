@@ -323,6 +323,15 @@ internal static partial class Program
             5011U,
             ReadUInt32(selectedTitle, 76),
             "PlayerTitleInfo projects the durable selected title ID");
+        // O56: observers draw the title only with the show-title flag at body+0x45 (object+0x9A0).
+        Check.Equal((byte)1, selectedTitle[73], "PlayerTitleInfo sets the show-title flag when a title is worn");
+        Check.Equal((byte)0, title[73], "PlayerTitleInfo clears the show-title flag when untitled");
+        character.SelectedTitleId = 0;
+        Check.Equal(
+            (byte)0,
+            PacketBuilder.PlayerTitleInfo(character, objectId)[73],
+            "PlayerTitleInfo clears the show-title flag after Hide");
+        character.SelectedTitleId = 5011;
 
         CheckFashionAppearanceProjection();
 

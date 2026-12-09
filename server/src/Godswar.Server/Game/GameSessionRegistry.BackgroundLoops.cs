@@ -227,6 +227,7 @@ internal sealed partial class GameSessionRegistry
             cancellationToken);
         await AdvanceStatusPeriodicDamageOnceAsync(now, cancellationToken); // ROUND3: independent authored harmful pulses.
         await AdvanceStatusPeriodicRecoveryOnceAsync(now, cancellationToken);
+        await EndDuelArenaControlsOutsideRingAsync(now, cancellationToken); // PVP-FACTION (K, G2)
 
         if (_playerRuntimeMode == PlayerRuntimeMode.Ecs)
         {

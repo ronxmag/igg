@@ -56,12 +56,12 @@ internal static partial class
                 VALUES (@username, '')
                 RETURNING id
             )
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 name
             )
             SELECT
-                account_row.id,
+                4, account_row.id,
                 character_name
             FROM account_row
             CROSS JOIN (

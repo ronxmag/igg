@@ -266,7 +266,7 @@ internal static class PetCaptureContractChecks
             GameClientHandler.GetPetCaptureAcquisitionScratchSlot(
                 after,
                 eggSlot,
-                out var deleteBefore),
+                out var deleteBefore, openSlots: KitBagCapacity.TotalSlots),
             "capture uses the first empty native acquisition slot");
         Check.True(
             !deleteBefore,
@@ -288,7 +288,7 @@ internal static class PetCaptureContractChecks
             GameClientHandler.GetPetCaptureAcquisitionScratchSlot(
                 fullAfter,
                 eggSlot,
-                out deleteBefore),
+                out deleteBefore, openSlots: KitBagCapacity.TotalSlots),
             "a full bag temporarily reuses the committed egg slot");
         Check.True(
             deleteBefore,

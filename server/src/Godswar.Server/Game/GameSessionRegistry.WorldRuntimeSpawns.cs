@@ -190,7 +190,8 @@ internal sealed partial class GameSessionRegistry
             return null;
         }
         return InvokeWorldOwner(runtime, map =>
-            map.TryGetWorldRuntimeSpawn(damage.ObjectId, damage.Monster.RuntimeInstanceId, out var spec)
+            map.TryGetWorldRuntimeSpawn(damage.ObjectId, damage.Monster.RuntimeInstanceId, out var spec) &&
+            !spec.RollTemplateTable // HERCULES-WAVES: wave monsters roll their template table like the layout
                 ? spec.Drops
                 : null);
     }

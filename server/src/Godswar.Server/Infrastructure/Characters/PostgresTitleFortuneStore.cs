@@ -82,10 +82,14 @@ internal sealed class PostgresTitleFortuneStore(NpgsqlDataSource dataSource)
         Volatile.Write(ref _schemaReady, 1);
     }
 
-    /// <summary>Inserts the titles not yet granted; returns the ones this call added.</summary>
+    /// <summary>
+    /// Inserts the titles not yet granted; returns the ones this call added. TITLE-REWARDS W65: of the rows this call
+    /// added, those in <paramref name="rewardEligible"/> (earned in play right now) get a title-reward eligibility
+    /// row in the same statement; the quest sweep at a Title Expert visit passes none.
+    /// </summary>
     public async Task<IReadOnlyList<uint>> GrantTitlesAsync(
         int characterId, IReadOnlyList<uint> titleIds, string grantedBy, string note,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, IReadOnlyCollection<uint>? rewardEligible = null)
     {
         if (titleIds.Count == 0)
         {
@@ -114,18 +118,30 @@ internal sealed class PostgresTitleFortuneStore(NpgsqlDataSource dataSource)
             Volatile.Write(ref _ladderCatalogReady, 1);
         }
 
+        // TITLE-REWARDS W65: only the two in-play sources of this store can make a reward row.
+        var eligibleSource = grantedBy is Application.Titles.TitleRewardPolicy.SourceTitleExpert or
+            Application.Titles.TitleRewardPolicy.SourceQuest;
+        var eligibility = eligibleSource
+            ? ", eligible AS (" + Application.Titles.TitleRewardPolicy.EligibilityInsertSql(
+                "granted", grantedBy, "granted.title_id = ANY(@eligible)") + ")"
+            : string.Empty;
         await using var command = new NpgsqlCommand(
-            """
-            INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note)
-            SELECT @character, t.id, @by, @note
-            FROM unnest(@titles) AS t(id)
-            WHERE EXISTS (SELECT 1 FROM public.editor_title_catalog c WHERE c.title_id = t.id)
-              AND NOT EXISTS (SELECT 1 FROM public.character_title_entitlements e
-                              WHERE e.character_id = @character AND e.title_id = t.id)
-            ON CONFLICT (character_id, title_id) DO NOTHING
-            RETURNING title_id;
+            $"""
+            WITH granted AS (
+                INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note)
+                SELECT @character, t.id, @by, @note
+                FROM unnest(@titles) AS t(id)
+                WHERE EXISTS (SELECT 1 FROM public.editor_title_catalog c WHERE c.title_id = t.id)
+                  AND NOT EXISTS (SELECT 1 FROM public.character_title_entitlements e
+                                  WHERE e.character_id = @character AND e.title_id = t.id)
+                ON CONFLICT (character_id, title_id) DO NOTHING
+                RETURNING character_id, title_id
+            ){eligibility}
+            SELECT title_id FROM granted;
             """,
             connection);
+        command.Parameters.AddWithValue(
+            "eligible", (rewardEligible ?? []).Select(static id => checked((int)id)).ToArray());
         command.Parameters.AddWithValue("character", characterId);
         command.Parameters.AddWithValue("titles", titleIds.Select(static id => checked((int)id)).ToArray());
         command.Parameters.AddWithValue("by", grantedBy);

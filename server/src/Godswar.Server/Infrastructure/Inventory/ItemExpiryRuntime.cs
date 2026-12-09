@@ -64,7 +64,8 @@ internal static class ItemExpiryRuntime
     /// </summary>
     public static async Task<int> PurgeAccountAsync(
         int accountId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<int>? skipCharacterIds = null)
     {
         if (!Enabled || _dataSource is null)
         {
@@ -73,8 +74,17 @@ internal static class ItemExpiryRuntime
 
         try
         {
+            // MULTILOGIN H2: with several windows per account, a character in play in another window (claimed there)
+            // keeps its rows: that window's bag is in memory. Its own next entry purges them.
+            var skip = skipCharacterIds is { Count: > 0 } ? skipCharacterIds.ToArray() : null;
             await using var command = _dataSource.CreateCommand(PurgeSql(
-                "user_id IN (SELECT cb.id FROM character_base cb WHERE cb.account_id = @owner)"));
+                skip is not null
+                    ? "user_id IN (SELECT cb.id FROM character_base cb WHERE cb.account_id = @owner AND cb.id <> ALL(@skip))"
+                    : "user_id IN (SELECT cb.id FROM character_base cb WHERE cb.account_id = @owner)"));
+            if (skip is not null)
+            {
+                command.Parameters.AddWithValue("skip", skip);
+            }
             command.Parameters.AddWithValue("owner", accountId);
             command.Parameters.AddWithValue("source", AuditSource + ":login");
             var removed = await ReadRemovedAsync(command, cancellationToken);
@@ -89,6 +99,43 @@ internal static class ItemExpiryRuntime
         catch (Exception error) when (error is not OperationCanceledException)
         {
             Console.WriteLine($"[expiry] login purge failed account={accountId}: {error.GetType().Name}: {error.Message}");
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// MULTILOGIN H2: at entry, every expired item of the one character this window enters, all locations (the window
+    /// that held it before has been replaced; its late writes are fenced). Same audit as the login purge.
+    /// </summary>
+    public static async Task<int> PurgeCharacterAsync(
+        int accountId,
+        int characterId,
+        CancellationToken cancellationToken)
+    {
+        if (!Enabled || _dataSource is null)
+        {
+            return 0;
+        }
+
+        try
+        {
+            await using var command = _dataSource.CreateCommand(PurgeSql(
+                "user_id IN (SELECT cb.id FROM character_base cb WHERE cb.id = @character AND cb.account_id = @owner)"));
+            command.Parameters.AddWithValue("owner", accountId);
+            command.Parameters.AddWithValue("character", characterId);
+            command.Parameters.AddWithValue("source", AuditSource + ":enter");
+            var removed = await ReadRemovedAsync(command, cancellationToken);
+            if (removed.Count > 0)
+            {
+                Console.WriteLine(
+                    $"[expiry] enter char={characterId} removed {removed.Count} expired item(s): " +
+                    string.Join(", ", removed.Select(static r => $"loc {r.Location} slot {r.Slot} item {r.ItemId}")));
+            }
+            return removed.Count;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Console.WriteLine($"[expiry] enter purge failed char={characterId}: {error.GetType().Name}: {error.Message}");
             return 0;
         }
     }

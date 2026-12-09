@@ -499,6 +499,8 @@ internal static partial class PetManagerProtocol
             PetBindMenuSubId => [17, PetBindActionSubId],
             AppearanceChangeMenuSubId =>
                 [AppearanceChangeDescriptionSubId],
+            WardrobeTradeMenuSubId => // WARDROBE-JADES (the handler answers it only for a supporting client)
+                [WardrobeTradeDescriptionSubId],
             _ => []
         };
 }

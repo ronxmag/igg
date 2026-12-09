@@ -42,11 +42,11 @@ internal static partial class PostgresOnlineAwardIntegrationChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession,
                 fighter_job_lv, fighter_job_exp, "SkillPoint",
                 "Money", "Stone", "BindingGold")
-            VALUES (@accountId, @realmId, @name, 1, 0,
+            VALUES (4, @accountId, @realmId, @name, 1, 0,
                     80, 0, 0, 0, 0, 0)
             RETURNING id;
             """,

@@ -138,7 +138,8 @@ internal static class ForgeCompoundPlanner
     public static ForgeCompoundPlan PlanGemCompound(
         IItemTemplateCatalog templates,
         IReadOnlyList<CompactItemEntry> kitBag,
-        IReadOnlyList<ForgeCompoundSelection> units)
+        IReadOnlyList<ForgeCompoundSelection> units,
+        int openSlots) // BAGS-RETAIL: the new gem lands on an open page
     {
         ArgumentNullException.ThrowIfNull(templates);
         ArgumentNullException.ThrowIfNull(kitBag);
@@ -218,7 +219,7 @@ internal static class ForgeCompoundPlanner
             Bound = bound ? (short)1 : (short)0,
             Stack = 1
         };
-        if (!TryPlace(ResolveStackCapOrOne(templates.Materials, nextId), working, output))
+        if (!TryPlace(ResolveStackCapOrOne(templates.Materials, nextId), working, output, openSlots))
         {
             return ForgeCompoundPlan.Reject(
                 ForgeCompoundStatus.InsufficientCapacity,
@@ -471,7 +472,7 @@ internal static class ForgeCompoundPlanner
         }
     }
 
-    private static bool TryPlace(int stackCap, CompactItemEntry[] working, CompactItemEntry output)
+    private static bool TryPlace(int stackCap, CompactItemEntry[] working, CompactItemEntry output, int openSlots)
     {
         stackCap = Math.Max(1, stackCap);
         for (var slot = 0; slot < working.Length; slot++)
@@ -487,7 +488,7 @@ internal static class ForgeCompoundPlanner
             }
         }
 
-        for (var slot = 0; slot < working.Length; slot++)
+        for (var slot = 0; slot < Math.Min(working.Length, openSlots); slot++) // BAGS-RETAIL
         {
             if (working[slot].IsEmpty)
             {

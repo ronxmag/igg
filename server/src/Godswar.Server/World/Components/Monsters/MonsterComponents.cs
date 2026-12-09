@@ -133,6 +133,7 @@ internal struct MonsterLifecycleComponent
     public MonsterRespawnPolicy RespawnPolicy;
     public DateTimeOffset? DespawnAt;
     public DateTimeOffset? RespawnAt;
+    public bool RetireRequested; // IG3: a GM respawn of a live boss, taken at the start of its next tick
 }
 
 internal struct MonsterRandomComponent(uint state)

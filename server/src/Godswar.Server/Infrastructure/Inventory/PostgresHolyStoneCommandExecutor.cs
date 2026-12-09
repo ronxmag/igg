@@ -461,7 +461,8 @@ internal sealed partial class PostgresHolyStoneCommandExecutor :
     private sealed record LockedCharacter(
         int Gold,
         long WalletRevision,
-        long InventoryRevision);
+        long InventoryRevision,
+        int OpenKitBagSlots); // BAGS-RETAIL
 
     private sealed record StoredInbox(
         long InboxId,

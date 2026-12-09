@@ -233,13 +233,23 @@ internal static class LoginAwardLedger
     /// </summary>
     public static async Task<PrizeChestDraw> DrawPrizeChestAsync(EventsNpcTransaction tx, long? onlyEntryId = null)
     {
-        var pending = await tx.RowsAsync("""
-            SELECT id, kind, coalesce(item_id, 0), quantity, item_quality, item_grade, bound
-            FROM public.prize_chest_entries
-            WHERE character_id = @c AND claimed_at IS NULL
-            ORDER BY id
-            FOR UPDATE;
-            """);
+        // MAIL-PARCEL step C (migration 263): mail rows carry their letter and, for kind mail_item, the posted instance.
+        var pending = await tx.RowsAsync(Mail.MailStore.AttachmentsReady
+            ? """
+              SELECT id, kind, coalesce(item_id, 0), quantity, item_quality, item_grade, bound,
+                     mail_letter_id, item_instance_id
+              FROM public.prize_chest_entries
+              WHERE character_id = @c AND claimed_at IS NULL
+              ORDER BY id
+              FOR UPDATE;
+              """
+            : """
+              SELECT id, kind, coalesce(item_id, 0), quantity, item_quality, item_grade, bound, NULL, NULL
+              FROM public.prize_chest_entries
+              WHERE character_id = @c AND claimed_at IS NULL
+              ORDER BY id
+              FOR UPDATE;
+              """);
         var items = new List<(int ItemId, int Quantity)>();
         int silver = 0, gold = 0, bindingGold = 0, waiting = 0;
         foreach (var row in pending)
@@ -253,8 +263,67 @@ internal static class LoginAwardLedger
             }
 
             var paid = true;
+            var mailLetter = row[7] is null or DBNull ? (long?)null : Convert.ToInt64(row[7]);
+            var mailInstance = row[8] is null or DBNull ? (long?)null : Convert.ToInt64(row[8]);
             switch (entry.Kind)
             {
+                case PrizeChestPolicy.KindMailItem when mailInstance is { } instance:
+                {
+                    var savepoint = $"prize_chest_{entry.Id}";
+                    await tx.SavepointAsync(savepoint);
+                    bool moved;
+                    try
+                    {
+                        moved = await Mail.MailStore.CollectMailItemAsync(tx, entry.Id, instance);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        Console.WriteLine($"[prize-chest] mail item {entry.Id} not paid: {error.GetType().Name} {error.Message}");
+                        moved = false;
+                    }
+
+                    if (moved)
+                    {
+                        await tx.ReleaseSavepointAsync(savepoint);
+                        items.Add((entry.ItemId, entry.Quantity));
+                    }
+                    else
+                    {
+                        await tx.RollbackToSavepointAsync(savepoint);
+                        paid = false;
+                    }
+
+                    break;
+                }
+                case PrizeChestPolicy.KindSilver when mailLetter is not null:
+                {
+                    // Mail silver: a currency ledger row, and never past the wallet's limit (left waiting instead).
+                    var savepoint = $"prize_chest_{entry.Id}";
+                    await tx.SavepointAsync(savepoint);
+                    bool credited;
+                    try
+                    {
+                        credited = await Mail.MailStore.CollectMailSilverAsync(tx, entry.Id, entry.Quantity);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        Console.WriteLine($"[prize-chest] mail silver {entry.Id} not paid: {error.GetType().Name} {error.Message}");
+                        credited = false;
+                    }
+
+                    if (credited)
+                    {
+                        await tx.ReleaseSavepointAsync(savepoint);
+                        silver += entry.Quantity;
+                    }
+                    else
+                    {
+                        await tx.RollbackToSavepointAsync(savepoint);
+                        paid = false;
+                    }
+
+                    break;
+                }
                 case PrizeChestPolicy.KindItem:
                 {
                     var savepoint = $"prize_chest_{entry.Id}";

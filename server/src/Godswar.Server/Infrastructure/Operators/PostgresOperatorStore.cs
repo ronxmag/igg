@@ -1,5 +1,6 @@
 using System.Text;
 using Godswar.Server.Application.Operators;
+using Godswar.Server.State;
 using Npgsql;
 
 namespace Godswar.Server.Infrastructure.Operators;
@@ -73,6 +74,7 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
             FROM public.character_base c
             JOIN public.accounts a ON a.id = c.account_id
             WHERE lower(c.name) = lower(@name) AND c.deleted_at IS NULL
+              AND c.name_released_at IS NULL -- SOFTDEL-NAMES: not a soft-deleted account's character
             ORDER BY c.id
             LIMIT 2;
             """);
@@ -209,13 +211,88 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
             return new(OperatorItemOutcome.CharacterNotFound, "character not found");
         }
 
+        // ITEM-STACKS: no stack above 99; a stackable item is topped up into the bag's matching stacks first (the
+        // shared ItemStackRule: same item, same binding, no other item state) and written with quality/grade 1/1,
+        // so a GM or editor grant merges with what players get from shops, packs and quests.
+        stackCap = ItemStackRule.ClampCap(stackCap);
+        if (stackCap > 1)
+        {
+            quality = 1;
+            grade = 1;
+        }
+
+        var topUps = new List<(long RowId, short Slot, short Stack)>();
+        if (stackCap > 1)
+        {
+            await using var match = new NpgsqlCommand(
+                $$"""
+                SELECT ci.id, ci.slot_index, ci.stack
+                FROM public.character_items ci
+                WHERE ci.user_id = @characterId
+                  AND ci.item_location = @kitBag
+                  AND ci.prop_id = @itemId
+                  AND ci.bound = @bound
+                  AND ci.stack < @stackCap
+                  AND ci.item_exp = 0 AND ci.holy_suit_code = 0 AND ci.holy_socket_count = 0
+                  -- every other item-state column (attributes, sockets, expiry, any later column) is empty,
+                  -- i.e. the row is what this grant would write
+                  AND jsonb_strip_nulls(
+                          to_jsonb(ci) - {{ItemStackRule.SqlIgnoredColumns}}
+                          - ARRAY['bound','prop_id','user_id','item_location','item_exp','holy_suit_code','holy_socket_count']::text[])
+                      = '{}'::jsonb
+                  AND NOT EXISTS (SELECT 1 FROM public.sealed_pet_items p WHERE p.item_instance_id = ci.id)
+                ORDER BY ci.slot_index
+                FOR UPDATE OF ci;
+                """,
+                connection,
+                transaction);
+            match.Parameters.AddWithValue("characterId", characterId);
+            match.Parameters.AddWithValue("kitBag", KitBagLocation);
+            match.Parameters.AddWithValue("itemId", checked((int)itemId));
+            match.Parameters.AddWithValue("bound", bound);
+            match.Parameters.AddWithValue("stackCap", stackCap);
+            await using var reader = await match.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                topUps.Add((reader.GetInt64(0), reader.GetInt16(1), reader.GetInt16(2)));
+            }
+        }
+
         var free = await FreeSlotsAsync(connection, transaction, characterId, cancellationToken);
-        var stacks = (quantity + stackCap - 1) / stackCap;
+        var toppable = topUps.Sum(row => stackCap - row.Stack);
+        var stacks = (Math.Max(0, quantity - toppable) + stackCap - 1) / stackCap;
         if (free.Count < stacks)
         {
             return new(
                 OperatorItemOutcome.NoFreeSlot,
                 $"needs {stacks} free bag slots, {free.Count} free");
+        }
+
+        var remaining = quantity;
+        var touched = new List<short>();
+        if (topUps.Count > 0)
+        {
+            await using var topUp = new NpgsqlCommand(
+                """
+                UPDATE public.character_items SET stack = @stack, updated_at = now() WHERE id = @rowId;
+                """,
+                connection,
+                transaction);
+            foreach (var row in topUps)
+            {
+                if (remaining <= 0)
+                {
+                    break;
+                }
+
+                var added = Math.Min(remaining, stackCap - row.Stack);
+                topUp.Parameters.Clear();
+                topUp.Parameters.AddWithValue("stack", checked((short)(row.Stack + added)));
+                topUp.Parameters.AddWithValue("rowId", row.RowId);
+                await topUp.ExecuteNonQueryAsync(cancellationToken);
+                remaining -= added;
+                touched.Add(row.Slot);
+            }
         }
 
         await using var insert = new NpgsqlCommand(
@@ -227,7 +304,6 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
             """,
             connection,
             transaction);
-        var remaining = quantity;
         var written = 0;
         foreach (var slot in free)
         {
@@ -249,13 +325,14 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
             await insert.ExecuteNonQueryAsync(cancellationToken);
             remaining -= stack;
             written++;
+            touched.Add(slot);
         }
 
         await AdvanceInventoryRevisionAsync(connection, transaction, characterId, cancellationToken);
         await transaction.CommitAsync(cancellationToken);
         return new(
             OperatorItemOutcome.Done,
-            $"slots {string.Join(',', free.Take(written))}",
+            $"slots {string.Join(',', touched)}",
             written);
     }
 
@@ -271,7 +348,7 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
             OperatorItemField.Quality => ("item_quality", 0, 30),
             OperatorItemField.Grade => ("item_grade", 0, 30),
             OperatorItemField.Bound => ("bound", 0, 1),
-            OperatorItemField.Stack => ("stack", 1, 255),
+            OperatorItemField.Stack => ("stack", 1, (int)ItemStackRule.MaximumStack), // ITEM-STACKS: never above 99
             OperatorItemField.ItemExperience => ("item_exp", 0, int.MaxValue),
             _ => (string.Empty, 0, 0)
         };
@@ -671,7 +748,7 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
         var free = await FreeSlotsAsync(connection, transaction, characterId, cancellationToken);
         if (!free.Contains(toSlot))
         {
-            return new(OperatorItemOutcome.Refused, $"bag slot {toSlot} is not empty");
+            return new(OperatorItemOutcome.Refused, $"bag slot {toSlot} is not empty or is on a locked bag page");
         }
 
         await using var move = new NpgsqlCommand(
@@ -842,7 +919,10 @@ internal sealed partial class PostgresOperatorStore : IOperatorStore
         }
 
         var free = new List<short>();
-        for (short slot = 0; slot < KitBagSlots; slot++)
+        // BAGS-RETAIL: only the open bag pages count as free (grants, craft output and the move target).
+        var openSlots = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(
+            connection, transaction, characterId, cancellationToken);
+        for (short slot = 0; slot < Math.Min(KitBagSlots, openSlots); slot++)
         {
             if (!used.Contains(slot))
             {

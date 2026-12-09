@@ -36,8 +36,7 @@ class CalcRoute(unittest.TestCase):
         self.assertEqual((typed['pabs'], typed['mabs']), (800, 700))         # 1000 total: magic-only 200 is not physical, and back
         self.assertEqual((typed['hp'], typed['pd']), (1, 0))                 # nulls never break the page
         self.assertIn('character_stat_summary', ctx.sql[0])
-        self.assertEqual(len(r['wonderland']['roster']['athens']), 115)
-        self.assertFalse(r['wonderland']['party_size_matters'])
+        self.assertNotIn('wonderland', r)      # Wonderland is a map on the page now (its curve and its roster come with it)
         self.assertAlmostEqual(r['attack_interval'], 23 / 12)
 
 

@@ -26,10 +26,10 @@ internal static partial class PostgresHolySuitCommandIntegrationChecks
         var accountId = Convert.ToInt32(await account.ExecuteScalarAsync());
         var character = new NpgsqlCommand(
             """
-            INSERT INTO character_base(
+            INSERT INTO character_base(bag_num,
                 account_id,server_id,name,camp,profession,fighter_job_lv,
                 fighter_job_exp,"Money","Stone","BindingGold")
-            VALUES(@accountId,@realmId,@name,1,1,80,4000000000,0,0,@bindingGold)
+            VALUES(4, @accountId,@realmId,@name,1,1,80,4000000000,0,0,@bindingGold)
             RETURNING id;
             """,
             connection,
@@ -141,9 +141,9 @@ internal static partial class PostgresHolySuitCommandIntegrationChecks
         var command = new NpgsqlCommand(
             """
             INSERT INTO holy_suit_daily_exp_storage(
-                account_id,realm_id,usage_day,stored_exp,operation_count)
-            VALUES(@accountId,@realmId,@usageDay,@storedExperience,0)
-            ON CONFLICT(account_id,realm_id,usage_day) DO UPDATE
+                account_id,character_id,realm_id,usage_day,stored_exp,operation_count)
+            VALUES(@accountId,(SELECT id FROM character_base WHERE account_id=@accountId AND server_id=@realmId AND lifecycle_state='active' ORDER BY id LIMIT 1),@realmId,@usageDay,@storedExperience,0)
+            ON CONFLICT(character_id,realm_id,usage_day) DO UPDATE
             SET stored_exp=EXCLUDED.stored_exp;
             """,
             connection);
@@ -186,7 +186,7 @@ internal static partial class PostgresHolySuitCommandIntegrationChecks
                     WHERE user_id=@characterId AND prop_id=9025)
             FROM character_base cb
             JOIN holy_suit_daily_exp_storage hs
-              ON hs.account_id=cb.account_id
+              ON hs.character_id=cb.id
              AND hs.realm_id=cb.server_id
              AND hs.usage_day=
                  (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Singapore')::date

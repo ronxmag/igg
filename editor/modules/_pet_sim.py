@@ -472,8 +472,7 @@ def legal_checks(c, pet, apt=None, hatch_ranks=None, species=None, skills=None, 
         add("error", "cells", "opened cells %d > available cells %d" % (op, av))
     for s in skills or []:
         nm = "%s (#%s)" % (s.get("name"), s.get("skill_id"))
-        if not s.get("species_ok", True):
-            add("warn", "skills", "%s is for %s only" % (nm, s.get("only")))
+        # PET-ANY-SKILL (the admin 26 Nov): a skill of another species' family is legal (pet jades change the species)
         if s.get("published") is False:
             add("warn", "skills", "%s is not a published runtime skill: no effect in game" % nm)
         books = c.get("books") or {}

@@ -231,6 +231,9 @@ internal sealed partial class
             return ClassSuitExecutionResult.PreconditionFailed();
         }
 
+        // BAGS-RETAIL: read the open bag cells before the inventory readers open on this connection.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(
+            connection, transaction, context.Subject.CharacterId, cancellationToken);
         var inventory = await LockClassSuitInventoryAsync(
             connection,
             transaction,
@@ -243,7 +246,8 @@ internal sealed partial class
             inventory.Equipment?.Item ?? CompactItemEntry.Empty,
             character.Value.Profession,
             character.Value.PlayerLevel,
-            context.Command);
+            context.Command,
+            openSlots);
         var status = plan.Status;
         if (!plan.Committed)
         {

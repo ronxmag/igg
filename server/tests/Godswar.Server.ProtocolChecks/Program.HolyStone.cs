@@ -179,7 +179,7 @@ internal static partial class Program
                 stoneKitBagSlot: 1,
                 destinationKitBagSlot: -1,
                 out var plan,
-                out var summary),
+                out var summary, openSlots: KitBagCapacity.TotalSlots),
             $"valid authoritative holy-stone plan is created: {summary}");
 
         Check.Equal(2, plan!.Mutations.Count, "only target and consumed-stone slots are scheduled for persistence");

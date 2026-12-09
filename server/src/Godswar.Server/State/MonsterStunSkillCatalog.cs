@@ -36,6 +36,22 @@ internal static class MonsterStunSkillCatalog
 
     public static int Count => Definitions.Count;
 
-    public static bool TryGet(int skillId, out MonsterStunSkillDefinition definition) =>
-        Definitions.TryGetValue(skillId, out definition);
+    public static bool TryGet(int skillId, out MonsterStunSkillDefinition definition)
+    {
+        if (Definitions.TryGetValue(skillId, out definition))
+        {
+            return true;
+        }
+
+        // SKILL-CONTROLS-L6-10 (8 Dec 2026): Stun 6-10 (75-79) stun like
+        // Stun 5, priority +1 per level.
+        if (!SkillLevelExtension.TryGetLevelFive(skillId, out var levelFive, out var steps) ||
+            !Definitions.TryGetValue(levelFive, out var basis))
+        {
+            return false;
+        }
+
+        definition = basis with { SkillId = skillId, Priority = basis.Priority + steps };
+        return true;
+    }
 }

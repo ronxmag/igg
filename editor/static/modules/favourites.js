@@ -1,7 +1,14 @@
 (function(){
  "use strict";
  const GW=window.GW,h=GW.h;
- GW.module('favourites',{
+   // "Bag II, cell 3" / "Warehouse, cell 31" / "Worn gear, slot 4" instead of "Bag 27" / "Equipment 4" (review)
+  const ROMAN=['I','II','III','IV'];
+  function where(row){const i=Number(row.slot_index),L=Number(row.item_location);
+    if(L===0)return 'Worn gear, slot '+(i+1);
+    if(L===1)return 'Bag '+(ROMAN[Math.floor(i/24)]||(Math.floor(i/24)+1))+', cell '+(i%24+1);
+    if(L===3)return 'Warehouse, cell '+(i+1);
+    return 'Other storage, cell '+(i+1);}
+GW.module('favourites',{
   async mount(el,ctx){
    let source=null,selected=new Set(),favourites=[],pending=null,busy=false;
    const label=h('p',{class:'gw-dim'},'Loading…');
@@ -11,7 +18,7 @@
    const location=h('select',{'aria-label':'Destination location'},h('option',{value:1},'Bags'),h('option',{value:3},'Warehouse'));
    const sourceRows=h('div'),shelf=h('div'),previewBox=h('div'),message=h('p',{role:'status'});
    const target=ctx.cid;
-   el.append(h('p',{},'Save selected equipment, bag or warehouse items as a reusable set. Copying preserves item properties, but creates new item instances. Sources and destinations must be logged out for this atomic batch operation.'),label,
+   el.append(h('p',{},'Save selected equipment, bag or warehouse items as a reusable set. Copying preserves item properties, but creates new item instances. Sources and destinations must be logged out for this single save (all or nothing).'),label,
     h('section',{class:'gw-frame-normalwindow',style:'padding:16px;margin:12px 0'},h('h2',{},'1. Select source items'),sourceSelect,h('button',{class:'gw-btnx',onclick:loadSource},'Load source'),h('button',{class:'gw-btnx',onclick:()=>{if(!source)return;source.items.filter(r=>!r.sealed&&r.item_location!==2).slice(0,96).forEach(r=>selected.add(r.id));drawSource();}},'Select first 96 eligible'),h('button',{class:'gw-btnx',onclick:()=>{selected.clear();drawSource();}},'Clear selection'),sourceRows,name,h('button',{class:'gw-btnx',onclick:save},'Save selection as favourite')),
     h('section',{class:'gw-frame-normalwindow',style:'padding:16px;margin:12px 0'},h('h2',{},'2. Choose destination and preview'),h('p',{},'Destination is the character selected at the top of the editor. Copies repeats the complete selection, including each stack count. Existing items are never overwritten.'),h('label',{},'Copies ',copies),h('label',{},' Destination ',location),h('button',{class:'gw-btnx',onclick:()=>prepare(null)},'Preview copy of selection'),h('h3',{},'Saved favourites'),shelf),previewBox,message);
    async function action(fn){if(busy)return;busy=true;message.textContent='Working…';try{await fn();message.textContent='';}catch(e){message.textContent=e.message;GW.status(e.message,'err');}finally{busy=false;}}
@@ -23,7 +30,7 @@
     sourceRows.append(h('p',{},source.character.name+' · '+source.items.length+' items · '+selected.size+' selected'+(source.online.online?' · ONLINE — log out before capturing or copying.':'')));
     const table=h('table',{style:'width:100%;text-align:left'},h('thead',{},h('tr',{},...['Select','Item','Location','Properties'].map(x=>h('th',{},x))))),body=h('tbody');table.append(body);
     for(const row of source.items){const rec=GW.catalog.loadedRow('item',row.prop_id)||{};const box=h('input',{type:'checkbox','aria-label':'Select '+(rec.name||row.prop_id),disabled:row.sealed||row.item_location===2,onchange:e=>{e.target.checked?selected.add(row.id):selected.delete(row.id);sourceRows.firstChild.textContent=source.character.name+' · '+source.items.length+' items · '+selected.size+' selected'+(source.online.online?' · ONLINE — log out before capturing or copying.':'');}});box.checked=selected.has(row.id);
-     body.append(h('tr',{},h('td',{},box),h('td',{},GW.icon(rec.sprite,{name:rec.name}),rec.name||('Item #'+row.prop_id)),h('td',{},['Equipment','Bag','Server temp','Warehouse'][row.item_location]+' '+(row.slot_index+1)),h('td',{},'×'+row.stack+' · Q'+row.item_quality+' G'+row.item_grade+(row.sealed?' · sealed pet — excluded':''))));}
+     body.append(h('tr',{},h('td',{},box),h('td',{},GW.icon(rec.sprite,{name:rec.name}),rec.name||('Item #'+row.prop_id)),h('td',{},where(row)),h('td',{},'×'+row.stack+' · Q'+row.item_quality+' G'+row.item_grade+(row.sealed?' · sealed pet — excluded':''))));}
     sourceRows.append(table);
    }
    async function loadShelf(){const r=await ctx.api('list');favourites=r.favourites;shelf.replaceChildren();if(!favourites.length)shelf.append(h('p',{class:'gw-dim'},'No favourites saved yet.'));

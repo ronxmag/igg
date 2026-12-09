@@ -24,9 +24,20 @@ internal sealed partial class GameSessionRegistry
                         context.Session, context.Ownership));
                 if (current is null) continue;
                 var character = current.Character;
-                if (character.MedusaRewardRevision <= reward.RewardRevision)
+                var paysPoints = reward.Currency == AtlantisRewardCurrency.Point; // ATLANTIS-POINTS (W64)
+                if (paysPoints)
                 {
-                    character.MedusaHonorPoints = reward.HonorAfter;
+                    // ATLANTIS-POINTS (W64): Point is not fenced by medusa_reward_revision (title selection, Medusa and
+                    // the Battlefield Awarder move that revision without touching Point). Project the credit when the
+                    // session still holds the balance it was settled on; any other value was already re-read from the
+                    // database after the commit (voucher, shop), so it includes this credit.
+                    if (character.ExchangePoint == reward.BalanceBefore) character.ExchangePoint = reward.BalanceAfter;
+                    if (character.MedusaRewardRevision <= reward.RewardRevision)
+                        character.MedusaRewardRevision = reward.RewardRevision;
+                }
+                else if (character.MedusaRewardRevision <= reward.RewardRevision)
+                {
+                    character.MedusaHonorPoints = reward.BalanceAfter;
                     character.MedusaRewardRevision = reward.RewardRevision;
                 }
                 // Only a completed run grants a title; an incomplete settlement
@@ -38,8 +49,12 @@ internal sealed partial class GameSessionRegistry
                 recipient = current.Session;
                 var packets = new ReadOnlyMemory<byte>[]
                 {
-                    PacketBuilder.MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds),
-                    PacketBuilder.RepetitionReward(receipt.Award.HardPoints),
+                    PacketBuilder.MedusaDesignationInfo(character),
+                    // ATLANTIS-POINTS (W64): Points print "Obtain N Point" (wire 96); the client adds that to its Honor
+                    // field, so the PlayerDetail right after it must stay last: it sets Honor (124) and Point (128).
+                    PacketBuilder.RepetitionReward(receipt.Award.HardPoints, paysPoints
+                        ? PacketBuilder.RepetitionRewardHardPointOffset
+                        : PacketBuilder.RepetitionRewardSimplePointOffset),
                     PacketBuilder.PlayerDetail(character)
                 };
                 // Stage 4 audit: 3 packets, state-bearing (title list, HardPoints, player detail), always smaller than
@@ -66,6 +81,17 @@ internal sealed partial class GameSessionRegistry
                 // RATES: the amount follows the award (multiplier), not a fixed 2,800.
                 ? $"{subject} cleared Atlantis solo! +{receipt.Award.HardPoints.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} HardPoints and the title Deep Sea Hunter."
                 : $"{subject}'s party cleared Atlantis! +{receipt.Award.HardPoints.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} HardPoints each and the title Seabed Explorer.";
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.AtlantisClear, out var alert)) // IG2: the admin's row
+        {
+            GameSessionContext[] targets;
+            lock (_gate)
+                targets = _sessions.Values.Where(context => context.WorldReady && context.RealmId == request.RealmId &&
+                    IsCurrentAccountSession(context.AccountId, context.Session, context.Ownership)).ToArray();
+            await DeliverSystemAlertAsync(alert, targets, _ => announcement, "AtlantisCompletionNotice", cancellationToken,
+                admitExact: true); // today's line is admitted without waiting (Stage 4)
+            return;
+        }
         var notice = PacketBuilder.CenteredAnnouncement(announcement);
         var writes = new List<(ClientSession Session, Task Write)>();
         lock (_gate)

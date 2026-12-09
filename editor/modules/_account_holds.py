@@ -1,4 +1,4 @@
-"""modules/_account_holds.py - W4A: account soft delete (30 days, Restore, then the VPS purge timer), user-name holds
+"""modules/_account_holds.py - W4A: account soft delete (kept until deleted by hand, Restore any time), user-name holds
 (a renamed or deleted account's name can never be registered again) and the e-mail change that resets the sign-up
 site's verification. Pure helpers (SQL text + checks) for modules/character.py; unit test: tests/test_account_holds_unit.py.
 
@@ -7,6 +7,10 @@ Tables (server migration 20261112_240_account_name_holds, PostgresSchemaMigratio
                                  held_at, note)   - first-login registration, the sign-up site and the editor refuse a held name
   public.account_deletions      (account_id PK -> accounts ON DELETE CASCADE, username, previous_status, deleted_at,
                                  purge_after, deleted_by)
+SOFTDEL-NAMES (the admin 25 Nov, console eo8; server migration 20261125_252_soft_deleted_account_names): a soft delete also
+sets character_base.name_released_at on the account's active characters, so their names are free at once (the name index
+ux_character_base_active_name_ci skips them); Restore clears it, after renaming any character whose name an active
+character took meanwhile (the page's prompt). The characters stay 'active': marriages, guilds, mentors keep them.
 accounts.status = 2 means "deleted, restorable": login and world entry refuse any status <> 0 (OperatorControls.
 IsAccountBlockedAsync), the GM /ban and /unban commands leave status 2 alone (PostgresOperatorStore.SetAccountStatusAsync).
 """
@@ -15,7 +19,7 @@ import re
 from .common import Bad, lit
 
 STATUS_DELETED = 2
-RESTORE_DAYS = 30
+RESTORE_DAYS = 30          # pre-NODELETE restore window; kept for old callers, no longer used for new deletes
 HOLDS = "account_username_holds"
 DELETIONS = "account_deletions"
 REASONS = ("renamed", "deleted", "reserved")
@@ -29,6 +33,15 @@ def key(name):
     return str(name or "").strip().lower()
 
 
+# SOFTDEL-NAMES: the column exists (server migration 252). Without it soft delete keeps the names, as before.
+NAMES_READY_SQL = ("EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.character_base') "
+                   "AND attname = 'name_released_at' AND NOT attisdropped)")
+# SOFTDEL-NAMES: SQL condition "this character row reserves its name" for alias/table t; works with or without the column
+# (to_jsonb of the row has no key when the column is missing), so read-only name checks need no readiness test.
+def name_held(t):
+    return "%s.lifecycle_state = 'active' AND (to_jsonb(%s) ->> 'name_released_at') IS NULL" % (t, t)
+
+
 def _writable(rel):
     """SQL: rel exists and the editor's role may read and change it (the live editor runs as the gweditor role, which
     has no rights on tables created after its grants: editor/sql/w4a-editor-grants.sql)."""
@@ -39,10 +52,10 @@ def _writable(rel):
 def ready_sql():
     """json: which W4A tables this database has AND the editor's role may write. Each check stands alone; the sign-up
     schema is looked at only when it exists and the role has USAGE on it (a name lookup in a schema without USAGE fails)."""
-    return ("json_build_object('holds', %s, 'deletions', %s, 'signup', CASE WHEN NOT EXISTS (SELECT 1 FROM pg_namespace WHERE "
+    return ("json_build_object('holds', %s, 'deletions', %s, 'names', %s, 'signup', CASE WHEN NOT EXISTS (SELECT 1 FROM pg_namespace WHERE "
             "nspname = 'signup') THEN false WHEN NOT has_schema_privilege(current_user, 'signup', 'USAGE') THEN false ELSE %s AND "
             "coalesce(has_table_privilege(current_user, to_regclass('signup.email_tokens'), 'DELETE'), false) END)" % (
-                _writable("public." + HOLDS), _writable("public." + DELETIONS), _writable("signup.account_emails")))
+                _writable("public." + HOLDS), _writable("public." + DELETIONS), NAMES_READY_SQL, _writable("signup.account_emails")))
 
 
 def hold_lookup_sql(names):
@@ -86,25 +99,43 @@ def hold_release_sql(name, account_id=None):
     return "DELETE FROM public.%s WHERE %s" % (HOLDS, where)
 
 
-def soft_delete_sql(aid, username, previous_status, actor="gwadmin-web", days=RESTORE_DAYS):
-    """accounts.status = 2, the deletion row (purge date) and the name hold, as one block of statements."""
+def soft_delete_sql(aid, username, previous_status, actor="gwadmin-web", release_names=False):
+    """accounts.status = 2, the deletion row and the name hold, as one block of statements. NODELETE (the admin 26 Nov):
+    purge_after = 'infinity', so the account is kept until someone deletes it by hand (Delete permanently); nothing
+    purges it on a schedule. SOFTDEL-NAMES: with release_names the account's active characters stop reserving their
+    names (name_released_at)."""
     aid = int(aid)
     if int(previous_status) == STATUS_DELETED:
         raise Bad("account #%d is already deleted" % aid)
-    if not 1 <= int(days) <= 365:
-        raise Bad("restore window must be 1..365 days")
     return [
         "INSERT INTO public.%s (account_id, username, previous_status, purge_after, deleted_by) VALUES "
-        "(%d, %s, %d, transaction_timestamp() + interval '%d days', %s)" % (DELETIONS, aid, lit(username), int(previous_status),
-                                                                             int(days), lit(actor[:64])),
+        "(%d, %s, %d, 'infinity', %s)" % (DELETIONS, aid, lit(username), int(previous_status), lit(actor[:64])),
         "UPDATE accounts SET status = %d WHERE id = %d AND status = %d" % (STATUS_DELETED, aid, int(previous_status)),
         "DO $gwd$ BEGIN IF NOT EXISTS (SELECT 1 FROM accounts WHERE id = %d AND status = %d) THEN RAISE EXCEPTION "
         "'gwadmin: account #%d changed status while being deleted; nothing written'; END IF; END $gwd$" % (aid, STATUS_DELETED, aid),
         hold_insert_sql(username, aid, "deleted", "soft delete in the editor"),
-    ]
+    ] + ([release_names_sql(aid)] if release_names else [])
 
 
-def restore_sql(aid, username, previous_status):
+def release_names_sql(aid):
+    return ("UPDATE character_base SET name_released_at = transaction_timestamp() WHERE account_id = %d "
+            "AND lifecycle_state = 'active' AND name_released_at IS NULL" % int(aid))
+
+
+def reclaim_names_sql(aid, renames=None):
+    """SOFTDEL-NAMES (account Restore): rename the characters in renames {cid: new name} (names an active character took
+    meanwhile), then let every character of the account reserve its name again. A name taken after the page's check
+    stops the transaction on ux_character_base_active_name_ci (the editor then asks again)."""
+    aid = int(aid)
+    out = ["UPDATE character_base SET name = %s WHERE id = %d AND account_id = %d AND name_released_at IS NOT NULL"
+           % (lit(new), int(cid), aid) for cid, new in sorted((renames or {}).items())]
+    out.append("UPDATE character_base SET name_released_at = NULL WHERE account_id = %d AND name_released_at IS NOT NULL" % aid)
+    return out
+
+
+def restore_sql(aid, username, previous_status, reclaim_names=False, renames=None):
+    """Status back, the deletion row and the 'deleted' hold gone; SOFTDEL-NAMES: with reclaim_names the characters'
+    names are reserved again (after the renames {cid: new name})."""
     aid = int(aid)
     ps = int(previous_status)
     if ps == STATUS_DELETED:
@@ -117,7 +148,7 @@ def restore_sql(aid, username, previous_status):
         "'gwadmin: account #%d is not deleted; nothing written'; END IF; END $gwr$" % (aid, ps, aid),
         "DELETE FROM public.%s WHERE account_id = %d" % (DELETIONS, aid),
         "DELETE FROM public.%s WHERE username_key = %s AND account_id = %d AND reason = 'deleted'" % (HOLDS, lit(key(username)), aid),
-    ]
+    ] + (reclaim_names_sql(aid, renames) if reclaim_names else [])
 
 
 def check_email(email):

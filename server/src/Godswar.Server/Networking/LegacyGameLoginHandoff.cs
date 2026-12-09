@@ -58,13 +58,17 @@ internal static class LegacyGameLoginHandoff
         };
 
     internal static async Task IssueAsync(
-        long accountId, int realmId, string? remoteEndPoint, TimeSpan? lifetime, CancellationToken cancellationToken)
+        long accountId, int realmId, string? remoteEndPoint, TimeSpan? lifetime, CancellationToken cancellationToken,
+        uint? clientBuild = null, bool keepNewerBuild = false)
     {
         var address = AddressOf(remoteEndPoint);
         if (address is null)
         {
             return;
         }
+
+        RememberClientBuild(accountId, realmId, remoteEndPoint, clientBuild, lifetime ?? Lifetime,
+            keepExisting: keepNewerBuild);
 
         if (_shared is null)
         {
@@ -176,5 +180,72 @@ internal static class LegacyGameLoginHandoff
         return Pending.TryRemove((accountId, realmId, address), out var expires) && expires > now;
     }
 
-    internal static void ClearForTests() => Pending.Clear();
+    // ROLELIST-8: the client build the login port read (Login payload +132) travels with the handoff to the game
+    // session, keyed like it (account, realm, address). Kept in this process only: with the shared postgres handoff
+    // store a game worker in another process does not see it, and an unknown build gets the stock behaviour.
+    private static readonly ConcurrentDictionary<(long AccountId, int RealmId, string Address), (uint Build, long ExpiresMs)>
+        ClientBuilds = new();
+
+    internal static void RememberClientBuild(
+        long accountId, int realmId, string? remoteEndPoint, uint? clientBuild, TimeSpan lifetime, long? nowMs = null,
+        bool keepExisting = false)
+    {
+        var address = AddressOf(remoteEndPoint);
+        if (address is null)
+        {
+            return;
+        }
+
+        var now = nowMs ?? Environment.TickCount64;
+        foreach (var entry in ClientBuilds)
+        {
+            if (entry.Value.ExpiresMs <= now)
+            {
+                ClientBuilds.TryRemove(entry.Key, out _);
+            }
+        }
+
+        // The reconnect grace issued when a session ends must not replace the build of a login that happened
+        // meanwhile (an old client's late teardown after the player updated and logged in again).
+        if (keepExisting)
+        {
+            // Atomic: only fills an empty slot, so a login landing at the same moment always wins.
+            if (clientBuild is { } kept)
+            {
+                ClientBuilds.TryAdd((accountId, realmId, address), (kept, now + (long)lifetime.TotalMilliseconds));
+            }
+            return;
+        }
+
+        if (clientBuild is { } build)
+        {
+            ClientBuilds[(accountId, realmId, address)] = (build, now + (long)lifetime.TotalMilliseconds);
+        }
+        else
+        {
+            // A newer login without a readable build must not inherit an older login's build.
+            ClientBuilds.TryRemove((accountId, realmId, address), out _);
+        }
+    }
+
+    /// <summary>ROLELIST-8: the build of the login this game session follows (used up), or null when unknown.</summary>
+    internal static uint? TakeClientBuild(long accountId, int realmId, string? remoteEndPoint, long? nowMs = null)
+    {
+        var address = AddressOf(remoteEndPoint);
+        if (address is null)
+        {
+            return null;
+        }
+
+        var now = nowMs ?? Environment.TickCount64;
+        return ClientBuilds.TryRemove((accountId, realmId, address), out var entry) && entry.ExpiresMs > now
+            ? entry.Build
+            : null;
+    }
+
+    internal static void ClearForTests()
+    {
+        Pending.Clear();
+        ClientBuilds.Clear();
+    }
 }

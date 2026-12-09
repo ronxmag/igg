@@ -31,7 +31,10 @@ internal sealed partial class MonsterMapRuntime
                 return false;
             }
 
-            if (now >= monster.NextAttackAt)
+            if (now >= monster.NextAttackAt &&
+                // MONSTER-CONTROLS: Shackle (NonAttackUsing) holds basic attacks.
+                !monster.Controls.At(now).HasFlag(
+                    Godswar.Server.State.HostileStatusControlFlags.NonAttackUsing))
             {
                 // ROUND3: retain ordinary cooldown by default and honor authored tower cadence.
                 monster.NextAttackAt = now + _behaviorPolicy.AttackInterval;
@@ -66,6 +69,10 @@ internal sealed partial class MonsterMapRuntime
 
         // ROUND3: out-of-range targets cannot make stationary towers chase.
         if (_behaviorPolicy.Stationary) return false;
+        // MONSTER-CONTROLS: Freeze and Shackle (NonMoving) root the monster; it
+        // may still hit a target already in range (Freeze) but cannot chase.
+        if (monster.Controls.At(now).HasFlag(
+                Godswar.Server.State.HostileStatusControlFlags.NonMoving)) return false;
 
         if (monster.CombatPhase != MonsterCombatPhase.Chasing)
         {
@@ -357,6 +364,8 @@ internal sealed partial class MonsterMapRuntime
     private static void ResetCombat(MonsterRuntimeState monster, DateTimeOffset now)
     {
         monster.StunnedUntil = null;
+        // MONSTER-CONTROLS: death (the only caller) clears native controls.
+        if (monster.Controls.Active(now).Any()) monster.Controls = monster.Controls.Cleared();
         monster.AggroCharacterId = null;
         monster.FirstHitCharacterId = null;
         monster.DamageThreat.Clear();

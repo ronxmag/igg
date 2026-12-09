@@ -59,6 +59,7 @@ internal static class GuildProfileTitleChecks
             0x1234u,
             BinaryPrimitives.ReadUInt32LittleEndian(member.AsSpan(76)),
             "selected title id at body+0x48");
+        Check.Equal(1, member[73], "show-title flag at body+0x45 (O56)");
 
         GuildPanelStatusCache.Clear(CharacterId);
         var guildless = PacketBuilder.PlayerTitleInfo(character, ObjectId);

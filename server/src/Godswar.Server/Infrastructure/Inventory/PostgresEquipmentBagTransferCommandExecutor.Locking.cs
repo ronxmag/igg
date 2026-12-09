@@ -158,6 +158,20 @@ internal sealed partial class
         var item = slots.KitBag ??
             throw new InvalidDataException(
                 "Validated transfer has no source item.");
+        // WARDROBE-JADES: the Tool cell takes a published Wardrobe Jade (and, DEER-HORN-FASHION, a Deer Horn) and
+        // nothing else (the Owl stays refused); neither goes anywhere else. Unequipping (above) always works, even
+        // with the switches off.
+        var isWardrobeJade = EquipmentSlots.IsWardrobeJade(_itemContent.Templates, item.Item.Id);
+        var isDeerHorn = _itemContent.Templates.TryGet(item.Item.Id, out var hornTemplate) &&
+            EquipmentSlots.IsDeerHornTemplate(item.Item.Id, hornTemplate); // DEER-HORN-FASHION
+        if (context.Command.EquipmentSlot == EquipmentSlots.Create || isWardrobeJade || isDeerHorn)
+        {
+            return context.Command.EquipmentSlot == EquipmentSlots.Create &&
+                   (isWardrobeJade && Godswar.Server.Application.Pets.PetWardrobeJadePolicy.IsEnabled ||
+                    isDeerHorn && Godswar.Server.Application.Items.DeerHornFashion.IsEnabled)
+                ? EquipmentBagTransferResultStatus.Equipped
+                : EquipmentBagTransferResultStatus.WrongEquipmentSlot;
+        }
         var template = ReadItemTemplate(item.Item.Id);
         if (template is null ||
             !EquipmentSlots.IsEquipmentKind(template.Kind))

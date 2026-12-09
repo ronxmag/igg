@@ -594,7 +594,9 @@ GodsWar is running on this Mac.
   Start/stop/status    local/godswar start | stop | restart | status | logs
   Database             PostgreSQL 17 (Homebrew) port $PG_PORT, database $POSTGRES_DB
   More accounts        printf '%s' 'PASSWORD' | python3 -I tools/make-admin.py NAME - | psql -h 127.0.0.1 -p $PG_PORT -U $POSTGRES_USER $POSTGRES_DB
-Point your client at the server: docs/CLIENT.md
+Next (START-HERE.md, step 5):
+  Point a game client at this server   python3 tools/point-client.py "PATH/TO/Client" $GODSWAR_HOST --port $GODSWAR_LOGIN_PORT
+  Build your players' launcher         tools/make-launcher.sh   (needs Go)
 DONE
   exit 0
 fi
@@ -767,5 +769,8 @@ cat <<DONE
   Backups              sudo -u postgres pg_dump -p $PG_PORT $POSTGRES_DB | gzip > godswar-\$(date +%F).sql.gz
   Secrets              $ETC (root only): db_password, admin_password, update-private.pem; service/ (readable by $SVC_USER): postgres.conn
   Launcher update key  public half: $ETC/update-public.b64 (GW_UPDATE_PUBKEY for launcher/build.sh)
-Point your game client at the server: docs/CLIENT.md
+
+Next (START-HERE.md, step 5):
+  Point a game client at this server   python3 tools/point-client.py "PATH/TO/Client" $GODSWAR_HOST --port $GODSWAR_LOGIN_PORT
+  Build your players' launcher         tools/make-launcher.sh   (needs Go; the Mac app is built on a Mac)
 DONE

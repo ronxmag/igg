@@ -204,6 +204,7 @@ COLS = {
     # ================================================================ account
     "accounts": {
         "editor_admin": ("Allows game-account login to the editor; independent of character GM powers.", {"label": "Editor administrator"}),
+        "editor_role": ("What this account may do in the editor: GM (lookups, item grants, bans, support) or server controller (everything).", {"label": "Editor role"}),
         "id": ("Account number.", {"edit_class": DERIVED, "ref": "account"}),
         "uuid": ("Unique account identifier string (legacy field).", {"edit_class": INTERNAL}),
         "email": ("E-mail address of the account (may be empty).", {}),
@@ -280,7 +281,8 @@ COLS = {
         "consortia_contribute": ("Guild contribution points the character still holds (spent on altar offerings).", {"label": "Guild contribution"}),
         "guild_duty": ("Guild duty 0-6 shown in the attribute panel (0 none ... 6 guild leader).", {"ref": "guild_duty"}),
         "store_num": ("Legacy column written at creation and in the legacy save path only; the warehouse size reborn uses is warehouse_capacity (meaning unknown).", {}),
-        "bag_num": ("Number of kit bags (1-4).", {"label": "Bags", "min": 1, "max": 4}),
+        "bag_num": ("Open bag pages, 24 cells each (1-4). New characters start with 1; each Parcel Stone opens one more.",
+                    {"label": "Bags", "min": 1, "max": 4}),
         "hair_style": ("Hair style number.", {}),
         "face_shap": ("Face shape number.", {"label": "Face"}),
         "Map": ("Map the character is on.", {"ref": "map", "label": "Map"}),
@@ -306,8 +308,9 @@ COLS = {
         "lifecycle_state": ("'active' or 'deleted'.", {"edit_class": DERIVED}),
         "lifecycle_version": ("Counter bumped on create / delete / restore.", {"edit_class": REVISION}),
         "deleted_at": ("When the character was deleted.", {"edit_class": DERIVED}),
-        "restore_until": ("Last moment a deleted character can be restored.", {"edit_class": DERIVED}),
-        "purge_after": ("When a deleted character is removed for good.", {"edit_class": DERIVED}),
+        "restore_until": ("The game's 30-day restore date for a deleted character. Shown only: the editor restores a deleted character at any age.", {"edit_class": DERIVED}),
+        "purge_after": ("The game's purge date for a deleted character. Nothing acts on it: a deleted character stays until someone uses Delete permanently.", {"edit_class": DERIVED}),
+        "name_released_at": ("Set while the account is soft-deleted (editor Delete): the character keeps everything but its name is free for others; account Restore clears it (SOFTDEL-NAMES, migration 252).", {"edit_class": DERIVED}),
         "progression_reward_revision": ("Counter bumped by EXP/talent/reward payouts.", {"edit_class": REVISION}),
         "fighter_level_sealed": ("Level seal on: the character stops gaining levels at the current level.", {"label": "Level sealed"}),
         "fighter_level_seal_revision": ("Counter bumped when the level seal is switched.", {"edit_class": REVISION}),
@@ -511,6 +514,7 @@ COLS = {
     },
     "holy_suit_daily_exp_storage": {
         "stored_exp": ("EXP stored today.", {}), "operation_count": ("Store actions today.", {}),
+        "character_id": ("The character whose daily quota this is (one per character since W42).", {"ref": "character"}),
     },
     "holy_spirit_balance_settings": {
         "setting_id": ("Always 1 (single settings row).", {"edit_class": INTERNAL}),
@@ -904,7 +908,9 @@ COLS = {
     },
     "faction_area_experience_control": {
         "controlling_camp": ("Camp that holds the area bonus.", {"values": CAMP}), "boss_template_key": ("World boss.", {"ref": "monster_template"}),
-        "activated_at": ("Start.", {}), "expires_at": ("End.", {}), "death_token": ("Boss death that set it.", {"edit_class": INTERNAL}),
+        "activated_at": ("Start.", {}), "expires_at": ("End of the area bonus (and the boss's return unless respawn_at is set).", {}),
+        "respawn_at": ("When the boss returns after a GM Respawn now / Reset timer (empty = at the bonus end).", {}),  # IG3B
+        "death_token": ("Boss death that set it.", {"edit_class": INTERNAL}),
     },
     "character_lucky_gods_wish": {"used_count": ("Wishes used that day.", {}), "last_used_at": ("Last wish.", {}),
                                   "streak": ("Days in a row.", {}), "pending_experience": ("Prize EXP not yet claimed.", {})},

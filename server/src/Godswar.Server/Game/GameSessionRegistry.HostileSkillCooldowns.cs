@@ -81,7 +81,7 @@ internal sealed partial class GameSessionRegistry
         else if (_accountSessions.TryGetValue(
                      context.AccountId,
                      out var registered) &&
-                 !ReferenceEquals(registered.Session, session))
+                 registered.Find(session) is null) // MULTILOGIN: one of the account's sessions
         {
             return false;
         }

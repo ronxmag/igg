@@ -118,7 +118,8 @@ internal static class TrainingGroundPolicy
 
     /// <summary>WARRIOR (F-51): every ground the shared Training Ground run hosts.</summary>
     public static IReadOnlyList<TrainingGroundDefinition> Grounds { get; } =
-        [Heracles, .. WarriorTrainingGroundPolicy.Grounds];
+        [Heracles, .. WarriorTrainingGroundPolicy.Grounds, .. TitanIslesPolicy.Grounds, // ENDGAME: map 41, three difficulties
+         HemlockIslePolicy.Ground]; // HEMLOCK: map 43
 
     public static bool TryGetGround(int mapId, out TrainingGroundDefinition ground)
     {
@@ -134,10 +135,28 @@ internal static class TrainingGroundPolicy
         return false;
     }
 
-    /// <summary>WARRIOR (F-51): the daily-entry kinds every Training Ground uses (10, 21-24).</summary>
+    /// <summary>ENDGAME: the ground of a map entered with a given daily-entry kind (map 41 has one per difficulty);
+    /// any other map has one ground, whatever the kind.</summary>
+    public static bool TryGetGround(int mapId, InstanceCallerEntryKind kind, out TrainingGroundDefinition ground)
+    {
+        foreach (var candidate in Grounds)
+        {
+            if (candidate.MapId == mapId && candidate.EntryKind == kind)
+            {
+                ground = candidate;
+                return true;
+            }
+        }
+        ground = null!;
+        return false;
+    }
+
+    /// <summary>WARRIOR (F-51): the daily-entry kinds every Training Ground uses (10, 21-24; ENDGAME 25-27).</summary>
     public static bool IsTrainingGroundKind(InstanceCallerEntryKind kind) =>
         kind == InstanceCallerEntryKind.TrainingGround ||
-        WarriorTrainingGroundPolicy.IsWarriorKind(kind);
+        WarriorTrainingGroundPolicy.IsWarriorKind(kind) ||
+        TitanIslesPolicy.IsTitanKind(kind) ||
+        HemlockIslePolicy.IsHemlockKind(kind); // HEMLOCK: 28
 
     public static bool IsElite(string templateKey) =>
         Templates.TryGetValue(templateKey, out var template) && template.IsElite;
@@ -253,6 +272,10 @@ internal sealed class TrainingGroundRunProgress(TrainingGroundDefinition? ground
 
     public int Score { get; private set; }
 
+    /// <summary>HERCULES-WAVES: points from bonus (wave) kills. Shown on the run and end panels with <see cref="Score"/>, but they
+    /// never count toward the target, the completion or the reward tier.</summary>
+    public int BonusScore { get; private set; }
+
     public int Elites { get; private set; }
 
     public int Normals { get; private set; }
@@ -263,13 +286,21 @@ internal sealed class TrainingGroundRunProgress(TrainingGroundDefinition? ground
         uint objectId,
         uint spawnGeneration,
         string templateKey,
-        DateTimeOffset at)
+        DateTimeOffset at,
+        bool bonus = false) // HERCULES-WAVES
     {
         var points = _ground.Score(templateKey);
-        if (CompletedAt is not null || points == 0 ||
+        // W52: a bonus (wave) kill still counts after the clear, because the waves come after it; a layout kill never does.
+        if ((CompletedAt is not null && !bonus) || points == 0 ||
             !_killed.Add((objectId, spawnGeneration)))
         {
             return TrainingGroundKillOutcome.Ignored;
+        }
+
+        if (bonus) // HERCULES-WAVES: a wave kill is shown, never completes the run
+        {
+            BonusScore += points;
+            return TrainingGroundKillOutcome.Scored;
         }
 
         Score += points;

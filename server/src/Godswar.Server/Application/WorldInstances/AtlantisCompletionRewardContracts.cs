@@ -6,7 +6,25 @@ namespace Godswar.Server.Application.WorldInstances;
 
 internal readonly record struct AtlantisCompletionMember(int AccountId, int CharacterId);
 
-internal readonly record struct AtlantisCompletionRewardAward(int HardPoints, uint TitleId, string TitleName);
+/// <summary>
+/// ATLANTIS-POINTS (W64, the admin hn1b o2): the balance a settled Atlantis run pays. Honor is
+/// <c>character_base.medusa_honor_points</c> (the Character window's Honor row); Point is
+/// <c>character_base.exchange_point</c> (the window's "Point" row, spent at the Point Exchanger), which is
+/// what retail called Hard Points. The value is fixed when the request is built, so a parked retry pays the
+/// same balance even if the switch changes in between.
+/// </summary>
+internal enum AtlantisRewardCurrency : byte
+{
+    Honor = 0,
+    Point = 1
+}
+
+internal readonly record struct AtlantisCompletionRewardAward(int HardPoints, uint TitleId, string TitleName,
+    AtlantisRewardCurrency Currency = AtlantisRewardCurrency.Honor)
+{
+    /// <summary>The <c>currency</c> column value of the settlement and member rows.</summary>
+    public string CurrencyCode => AtlantisCompletionRewardPolicy.CurrencyCode(Currency);
+}
 
 internal static class AtlantisCompletionRewardPolicy
 {
@@ -18,6 +36,22 @@ internal static class AtlantisCompletionRewardPolicy
 
     public const uint SeabedExplorerTitleId = 5013;
     public const uint DeepSeaHunterTitleId = 5014;
+
+    /// <summary>
+    /// ATLANTIS-POINTS (W64): 1 = runs pay Points (exchange_point) at the retail table (x1); 0 = Honor, scaled
+    /// by instance.atlantis_hardpoints, as before.
+    /// </summary>
+    public const string PaysPointsKey = "atlantis.pays_points";
+
+    public static bool PaysPoints =>
+        Godswar.Server.Application.Rates.ServerRates.Current.Absolute(PaysPointsKey) == 1;
+
+    public static string CurrencyCode(AtlantisRewardCurrency currency) => currency switch
+    {
+        AtlantisRewardCurrency.Honor => "honor",
+        AtlantisRewardCurrency.Point => "exchange_point",
+        _ => throw new ArgumentOutOfRangeException(nameof(currency))
+    };
 
     /// <summary>
     /// Team points to HardPoints for a run that ends before completion.
@@ -53,12 +87,15 @@ internal static class AtlantisCompletionRewardPolicy
         int teamPoints,
         int admittedMemberCount)
     {
+        // ATLANTIS-POINTS (W64): read once here, so the currency is part of the award and the request hash.
+        var currency = PaysPoints ? AtlantisRewardCurrency.Point : AtlantisRewardCurrency.Honor;
         if (teamPoints >= CompletionTeamPoints)
         {
             return admittedMemberCount switch
             {
-                1 => new(Scaled(CompletedHardPoints), DeepSeaHunterTitleId, "Deep Sea Hunter"),
-                >= 2 and <= 5 => new(Scaled(CompletedHardPoints), SeabedExplorerTitleId, "Seabed Explorer"),
+                1 => new(Scaled(CompletedHardPoints, currency), DeepSeaHunterTitleId, "Deep Sea Hunter", currency),
+                >= 2 and <= 5 => new(Scaled(CompletedHardPoints, currency), SeabedExplorerTitleId, "Seabed Explorer",
+                    currency),
                 _ => throw new ArgumentOutOfRangeException(nameof(admittedMemberCount))
             };
         }
@@ -72,13 +109,14 @@ internal static class AtlantisCompletionRewardPolicy
             }
             hardPoints = tier.HardPoints;
         }
-        return new(Scaled(hardPoints), 0, string.Empty);
+        return new(Scaled(hardPoints, currency), 0, string.Empty, currency);
     }
 
     // RATES: Atlantis honour multiplier (public.server_rates). A multiplier of
     // 0 still pays 1, because a settled run must credit a positive amount.
-    private static int Scaled(int hardPoints) =>
-        Math.Max(
+    // ATLANTIS-POINTS (W64): Points are paid at the retail table, x1; the multiplier applies to Honor only.
+    private static int Scaled(int hardPoints, AtlantisRewardCurrency currency) =>
+        currency == AtlantisRewardCurrency.Point ? hardPoints : Math.Max(
             1,
             Godswar.Server.Application.Rates.ServerRates.Current.Multiply(
                 Godswar.Server.Application.Rates.ServerRateKeys.AtlantisHardPoints,
@@ -132,6 +170,8 @@ internal sealed class AtlantisCompletionRewardRequest
         AdmittedCharacterIds = Array.AsReadOnly(admitted.Select(member => member.CharacterId).ToArray());
         FrozenMembers = Array.AsReadOnly(members);
         CharacterIds = Array.AsReadOnly(members.Select(member => member.CharacterId).ToArray());
+        // RECONNECT: admitted but not inside at the end = forfeited (never paid, never blocks the others).
+        ForfeitedCharacterIds = Array.AsReadOnly(AdmittedCharacterIds.Except(CharacterIds).Order().ToArray());
         Award = AtlantisCompletionRewardPolicy.Resolve(finalScore, admitted.Length);
         using var stream = new MemoryStream();
         using (var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true))
@@ -162,6 +202,13 @@ internal sealed class AtlantisCompletionRewardRequest
             {
                 writer.Write(reservation.ToByteArray());
             }
+            // ATLANTIS-POINTS (W64): only a Point settlement adds a marker, so every Honor request keeps the hash
+            // it had before (existing rows still replay as Duplicate), and an Honor and a Point request for the
+            // same run can never share a hash.
+            if (Award.Currency == AtlantisRewardCurrency.Point)
+            {
+                writer.Write("currency:exchange_point");
+            }
         }
         RequestHash = Convert.ToHexString(SHA256.HashData(stream.ToArray()));
     }
@@ -184,13 +231,15 @@ internal sealed class AtlantisCompletionRewardRequest
     public IReadOnlyList<int> AdmittedCharacterIds { get; }
     public IReadOnlyList<AtlantisCompletionMember> FrozenMembers { get; }
     public IReadOnlyList<int> CharacterIds { get; }
+    public IReadOnlyList<int> ForfeitedCharacterIds { get; }
     public AtlantisCompletionRewardAward Award { get; }
     public string RequestHash { get; }
 
     private static bool IsValidRoster(AtlantisCompletionMember[] members) =>
         members.Length is >= 1 and <= 5 &&
         members.All(member => member.AccountId > 0 && member.CharacterId > 0) &&
-        members.Select(member => member.AccountId).Distinct().Count() == members.Length &&
+        // MULTILOGIN-POLICY ml1: distinct characters only (admission, gated by account.multi_login, decides accounts;
+        // a run admitted with the switch on must still settle after it is turned off).
         members.Select(member => member.CharacterId).Distinct().Count() == members.Length;
 }
 
@@ -203,8 +252,14 @@ internal enum AtlantisCompletionRewardStatus : byte
     CharacterUnavailable = 5
 }
 
+/// <summary>
+/// One paid member. <see cref="BalanceBefore"/> / <see cref="BalanceAfter"/> are the balance the award paid
+/// into (<see cref="Currency"/>): Honor or Point. The DB columns keep their old names honor_before / honor_after
+/// so an older dll still reads and writes them (ATLANTIS-POINTS, W64).
+/// </summary>
 internal readonly record struct AtlantisCompletionRewardMember(int AccountId, int CharacterId,
-    byte Camp, int HonorBefore, int HonorAfter, long RewardRevision, uint AwardedTitleId);
+    byte Camp, int BalanceBefore, int BalanceAfter, long RewardRevision, uint AwardedTitleId,
+    AtlantisRewardCurrency Currency = AtlantisRewardCurrency.Honor);
 
 internal sealed record AtlantisCompletionRewardReceipt(AtlantisCompletionRewardStatus Status,
     WorldInstanceId WorldInstanceId, AtlantisCompletionRewardAward Award,

@@ -21,3 +21,6 @@
 .gw-mod-gm_powers .gmp-table th,.gw-mod-gm_powers .gmp-table td{border-bottom:1px solid #315366;padding:4px 8px;text-align:left}
 .gw-mod-gm_powers .gmp-table th{color:#a9bbc5;font-weight:normal;font-size:12px}
 @media(max-width:700px){.gw-mod-gm_powers .gmp-row{grid-template-columns:24px minmax(0,1fr)}.gw-mod-gm_powers .gmp-state{grid-column:2;text-align:left}.gw-mod-gm_powers .gmp-table{display:block;overflow-x:auto}}
+.gw-mod-gm_powers .gmp-list, .gw-mod-gm_powers table:last-of-type { margin-bottom: 64px; }
+.gw-mod-gm_powers { padding-bottom: 80px; }
+.gw-mod-gm_powers .gmp-save { z-index: 5; box-shadow: 0 -8px 12px #061722; }

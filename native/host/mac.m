@@ -15,11 +15,14 @@
 // out for it), uisize (2026-11-21, review console c06/d12: "auto" = largest 4:3 window that fits the screen, default, or
 // 100-200 = window size in % of 1024x768; changed in game from the View menu, saved back here), renderer (metal = GPU,
 // default since 0.6; cpu = the software rasteriser), layout (stock = 1024x768 interface; compact = the client's
-// UIScale/1280x960 layout set, game drawn at 1280x960 so the UI is ~80 % size in the same window; console n01). Rig test aid: account, password, autologin (0/1) are honoured only when server
+// UIScale/1280x960 layout set, game drawn at 1280x960 so the UI is ~80 % size in the same window; console n01; 2026-11-26:
+// also large = 1600x1200 and WIDTHxHEIGHT = the client's UISets/WIDTHxHEIGHT widescreen sets, and the game's own
+// System > Display choice (Display.ini UIScale, newer than layout_saved) is adopted at start). Rig test aid: account, password, autologin (0/1) are honoured only when server
 // is a private address (10.x, 127.x, 192.168.x); the password is never logged; play.command keeps the file 600.
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #include <pthread.h>
+#include <spawn.h>
 void gw_log(const char *fmt, ...);
 #include <sys/stat.h>
 #include <stdatomic.h>
@@ -31,7 +34,7 @@ extern void (*gw_front_ready)(void);
 extern void gw_in_key(unsigned vk, int down); extern void gw_in_char(unsigned ch);
 
 static int CW = 1024, CH = 768;   // client (game) resolution
-static const int BW = 1024, BH = 768;   // UI size % is relative to this window size whatever the layout
+static int BW = 1024, BH = 768;   // UI size % is relative to this window size (1.5.10 widescreen sets: 768 high, width by the set's shape)
 
 // ---- settings ----
 static NSMutableDictionary *settings;
@@ -200,6 +203,7 @@ static int auto_percent(NSWindow *w) {
 - (void)uiActual:(id)sender { [self applyUISize:@"100" save:YES]; }
 // the layout set is read when the game starts (layout files + exe bytes), so the switch is saved for the next start
 - (void)toggleLayout:(NSMenuItem *)it { BOOL on = it.state != NSControlStateValueOn; save_setting(@"layout", on ? @"compact" : @"stock");
+  save_setting(@"layout_saved", [NSString stringWithFormat:@"%ld", (long)time(NULL)]);   // newer than any earlier in-game choice
   it.state = on ? NSControlStateValueOn : NSControlStateValueOff; it.title = on ? @"Compact Layout (on from next start)" : @"Compact Layout (off from next start)"; }
 - (void)buildViewMenu:(NSMenu *)bar {
   NSMenuItem *vi = [NSMenuItem new]; [bar addItem:vi]; NSMenu *m = [[NSMenu alloc] initWithTitle:@"View"]; vi.submenu = m;
@@ -285,10 +289,22 @@ static unsigned short kc_of_char(unichar c) {
 @end
 
 static char *emu_argv[4];
+// System > Reload (2026-11-26): the game asked to start a new copy of itself (k32.c CreateProcessA) and is exiting: start
+// this app again with the same arguments (a bundled app through open -n, so it is a normal app launch).
+static char **self_argv; extern void (*gw_relaunch_hook)(void);
+static void relaunch(void) {
+  NSString *bundle = NSBundle.mainBundle.bundlePath; pid_t pid; extern char **environ;
+  unsetenv("GW_RELAUNCH_TEST");   // a test run relaunches once
+  if ([bundle hasSuffix:@".app"]) {   // the bundle's own launcher script supplies the settings
+    char *av[] = {"/usr/bin/open", "-n", strdup(bundle.UTF8String), NULL};
+    posix_spawn(&pid, "/usr/bin/open", NULL, NULL, av, environ);
+  } else posix_spawn(&pid, NSProcessInfo.processInfo.arguments[0].UTF8String, NULL, NULL, self_argv, environ);
+}
 static void *emu_thread(void *a) { (void)a; exit(gw_main(4, emu_argv)); return NULL; }
 
 int main(int argc, char **argv) {
   @autoreleasepool {
+    self_argv = argv; if (!getenv("GW_APP_TEST") || getenv("GW_RELAUNCH_TEST")) gw_relaunch_hook = relaunch;
     NSString *sp = nil;
     for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--settings")) sp = [NSString stringWithUTF8String:argv[i + 1]];
     if (!sp) sp = [[NSBundle mainBundle] pathForResource:@"settings" ofType:@"ini"];
@@ -300,9 +316,29 @@ int main(int argc, char **argv) {
     if (settings[@"rundir"]) { run = settings[@"rundir"]; if (![run hasPrefix:@"/"]) run = [[base stringByAppendingPathComponent:run] stringByStandardizingPath]; }
     [[NSFileManager defaultManager] createDirectoryAtPath:run withIntermediateDirectories:YES attributes:nil error:nil];
     CW = [S(@"width", @"1024") intValue]; CH = [S(@"height", @"768") intValue];
-    { NSString *set = [client stringByAppendingPathComponent:@"UIScale/1280x960"];
-      if ([S(@"layout", @"stock") isEqual:@"compact"] && [[NSFileManager defaultManager] fileExistsAtPath:[set stringByAppendingPathComponent:@"exe-bytes.txt"]]) {
-        CW = 1280; CH = 960; setenv("GW_UI_OVERLAY", set.UTF8String, 1); } }
+    // layout (interface set). The game's System > Display window saves its choice in run/.../Display.ini (UIScale, Saved):
+    // adopted when it is newer than the last one taken (layout_saved), so the in-game choice works without the launcher.
+    { NSString *di = [NSString stringWithContentsOfFile:[run stringByAppendingPathComponent:@"Localization/en_us/Settings/User/Display.ini"] encoding:NSUTF8StringEncoding error:nil];
+      NSString *ui = nil; long long saved = 0;
+      for (NSString *line in [di componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSArray *kv = [line componentsSeparatedByString:@"="]; if (kv.count != 2) continue;
+        NSString *k = [kv[0] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet], *v = [kv[1] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if ([k isEqual:@"UIScale"]) ui = v; else if ([k isEqual:@"Saved"]) saved = v.longLongValue; }
+      if (ui.length && saved > [S(@"layout_saved", @"0") longLongValue]) {
+        NSString *l = [ui isEqual:@"normal"] ? @"stock" : ui;   // compact / large / WIDTHxHEIGHT keep their names
+        save_setting(@"layout", l); save_setting(@"layout_saved", [NSString stringWithFormat:@"%lld", saved]); } }
+    { NSString *l = S(@"layout", @"stock"), *vs = [l isEqual:@"compact"] ? @"1280x960" : [l isEqual:@"large"] ? @"1600x1200" : l, *set = nil;
+      NSFileManager *fm = NSFileManager.defaultManager; int w = 0, h = 0;
+      if (sscanf(vs.UTF8String, "%dx%d", &w, &h) == 2 && w >= 640 && h >= 480 && w <= 7680 && h <= 4320)
+        for (NSString *d in @[@"UISets", @"UIScale"]) { NSString *c = [[client stringByAppendingPathComponent:d] stringByAppendingPathComponent:vs];
+          if ([fm fileExistsAtPath:[c stringByAppendingPathComponent:@"exe-bytes.txt"]]) { set = c; break; } }
+      // .ui-mode in the run folder (guest reads look there first): the Display window's "Now" line (Mac app names)
+      NSString *mode = @"stock";
+      if (set) { CW = w; CH = h; setenv("GW_UI_OVERLAY", set.UTF8String, 1);
+        mode = [vs isEqual:@"1280x960"] ? @"large" : [vs isEqual:@"1600x1200"] ? @"xlarge" : vs;
+        if (CW * 3 != CH * 4) setenv("GW_ASPECT", [NSString stringWithFormat:@"%.6f", (double)CW / CH].UTF8String, 1); }
+      [[mode stringByAppendingString:@"\n"] writeToFile:[run stringByAppendingPathComponent:@".ui-mode"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+      BH = 768; BW = (int)lround(768.0 * CW / CH); }
     test_mode = getenv("GW_APP_TEST") != NULL;
     NSString *exe = S(@"exe", @"GodsWar.exe");   // 2026-11-16: Origin.exe was removed from client 1.5.0; GodsWar.exe is the same exe
     if (!client.length || ![[NSFileManager defaultManager] fileExistsAtPath:[client stringByAppendingPathComponent:exe]]) {

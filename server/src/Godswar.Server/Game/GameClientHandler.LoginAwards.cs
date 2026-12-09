@@ -99,7 +99,7 @@ internal sealed partial class GameClientHandler
         {
             foreach (var title in titles) current.AddOwnedTitle(title);
             _registry.UpdateCharacter(_session, current, advanceWorldRevision: false);
-            await _session.SendAsync(PacketBuilder.MedusaDesignationInfo(current.SelectedTitleId, current.OwnedTitleIds),
+            await _session.SendAsync(PacketBuilder.MedusaDesignationInfo(current),
                 cancellationToken, "LoginAwardTitle");
         }
 

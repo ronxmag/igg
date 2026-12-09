@@ -36,7 +36,7 @@ from . import common
 from .common import Bad, Conflict, Refused, lit
 
 M = common.module(
-    "account_tools", "Accounts: search & renumber",
+    "account_tools", "Search & renumber",
     icon={"sprite": 542},
     order=6,
     status="ready",

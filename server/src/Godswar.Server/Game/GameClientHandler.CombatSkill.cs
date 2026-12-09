@@ -316,6 +316,38 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        // MONSTER-CONTROLS (8 Dec 2026): Freeze, Silence and Shackle on a
+        // monster go through the native control handler
+        // (docs/wonderland-monster-controls-20260913.md). The dispatch was
+        // missing, so they fell through to a 0-damage hit at every level.
+        // Warrior Stun keeps its own monster-stun route.
+        if (cast.SkillId <= int.MaxValue &&
+            !MonsterStunSkillCatalog.TryGet((int)cast.SkillId, out _) &&
+            MonsterControlSkillPolicy.TryGet(
+                (int)cast.SkillId,
+                out var monsterControl))
+        {
+            var captured = await CaptureHostileMonsterSkillTargetAsync(
+                cast,
+                combat,
+                expectedTargetSpawnGeneration,
+                finishRejectedControl: intonationCompleted,
+                cancellationToken);
+            if (captured is { } controlTarget)
+            {
+                await HandleHostileMonsterControlSkillAsync(
+                    packet,
+                    cast,
+                    combat,
+                    monsterControl,
+                    controlTarget.Item1,
+                    controlTarget.Item2,
+                    publishCastVisual: !intonationCompleted,
+                    cancellationToken);
+            }
+            return;
+        }
+
         var isMonsterStunSkill =
             cast.SkillId <= int.MaxValue &&
             MonsterStunSkillCatalog.TryGet(

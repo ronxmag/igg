@@ -247,7 +247,7 @@
         h("div", { class: "lib-title", style: ir && ir.color ? "color:var(--gw-" + ir.color + ")" : null }, r.name),
         h("div", { class: "gw-dim" }, flags),
         h("div", { class: "lib-flags" },
-          /\bnoclient\b/.test(fl) || e.in_client === false ? h("span", { class: "gw-chip never", "data-help": "The server has it, your Origin client does not: a character holding it sees an empty or broken cell." }, "not in your client") : null,
+          /\bnoclient\b/.test(fl) || e.in_client === false ? h("span", { class: "gw-chip never", "data-help": "The server has it, the shipped game client does not: a character holding it sees an empty or broken cell." }, "not in your client") : null,
           /\bnoserver\b/.test(fl) || e.in_server === false ? h("span", { class: "gw-chip never", "data-help": "Your client has it but the server's templates do not, so the server cannot create it." }, "server cannot create it") : null,
           /\bcn\b/.test(fl) ? h("span", { class: "gw-chip restart", "data-help": "The client's own name for it is Chinese." }, "Chinese name in client") : null,
           h("button", { class: "gw-btnx small", type: "button", "data-help": "Copy the id to the clipboard.", onclick: () => { try { navigator.clipboard.writeText(String(d.id)); GW.status("copied " + d.id, "ok"); } catch (x) { GW.status(String(d.id)); } } }, "Copy id")))));
@@ -435,7 +435,7 @@
       const e = d.entry;
       return h("div", null,
         tiles([["Level", e.min_level ? e.min_level + (e.max_level && e.max_level !== e.min_level ? "-" + e.max_level : "") : "", "Level range."],
-          ["Camp", e.camp === 0 ? "Sparta" : e.camp === 1 ? "Athens" : "both", "Which camp may take it.", true], ["Class", e.class >= 0 ? CLASSES[e.class] : "every class", "Who may take it.", true]]),
+          ["Faction", e.camp === 0 ? "Sparta" : e.camp === 1 ? "Athens" : "both", "Which faction may take it.", true], ["Class", e.class >= 0 ? CLASSES[e.class] : "every class", "Who may take it.", true]]),
         (d.rewards || []).length ? h("div", { class: "lib-rewards" }, h("b", null, "Rewards: "), d.rewards.map(x => h("span", { class: "lib-reward", "data-help": x.label + " the quest gives." }, x.label + " " + fmt(x.value)))) : null,
         e.objectives ? h("div", { class: "lib-desc" }, h("b", null, "Objectives: "), GW.text(e.objectives)) : null,
         e.details ? h("div", { class: "lib-desc" }, GW.text(e.details)) : null,

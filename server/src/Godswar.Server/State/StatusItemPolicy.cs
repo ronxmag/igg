@@ -98,6 +98,13 @@ internal static class StatusItemPolicy
             .GroupBy(static definition => definition.StatusId)
             .Select(static group => group.First());
 
+    /// <summary>
+    /// TIMED-ITEMS (the admin 8 Dec): the peace definition of an Olive Branch, without the template check, for restoring a
+    /// stored peace (public.peace_state) at world entry with the time that is left.
+    /// </summary>
+    internal static bool TryGetPeace(uint itemId, out SkillStatusEffectDefinition definition) =>
+        ByItemId.TryGetValue(itemId, out definition) && IsPeace(itemId);
+
     public static bool TryResolve(IItemTemplateCatalog templates, uint itemId, out SkillStatusEffectDefinition definition) =>
         ByItemId.TryGetValue(itemId, out definition) &&
         BagConsumableItemStats.TryResolveSkillId(templates, itemId, out var skill) && skill == definition.SkillId;

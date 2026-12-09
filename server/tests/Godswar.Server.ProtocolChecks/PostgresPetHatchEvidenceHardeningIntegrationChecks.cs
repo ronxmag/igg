@@ -429,8 +429,8 @@ internal static class PostgresPetHatchEvidenceHardeningIntegrationChecks
                 VALUES (@username)
                 RETURNING id
             ), character_row AS (
-                INSERT INTO public.character_base (account_id, server_id, name)
-                SELECT id, 1, @characterName
+                INSERT INTO public.character_base (bag_num, account_id, server_id, name)
+                SELECT 4, id, 1, @characterName
                 FROM account
                 RETURNING id
             )

@@ -95,7 +95,6 @@ internal sealed partial class PostgresPetDurableCommandExecutor
               AND activity_state = 'owned'
               AND is_carried
               AND is_summoned
-              AND bound
               AND NOT contributes_to_character
             RETURNING revision;
             """,

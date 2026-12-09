@@ -137,7 +137,7 @@ internal static class MidAutumnChecks
                 var stack = CompactItemEntry.Empty with { Id = portion, Quality = 1, Grade = 1, Stack = 6 };
                 bag[0] = stack;
                 var plan = ForgeCompoundPlanner.PlanGemCompound(templates, bag,
-                    Enumerable.Repeat(new ForgeCompoundSelection(0, stack), 6).ToArray());
+                    Enumerable.Repeat(new ForgeCompoundSelection(0, stack), 6).ToArray(), openSlots: KitBagCapacity.TotalSlots);
                 Check.True(templates.TryGet(portion + 6, out _) && plan.Committed && plan.Result.Id == portion + 6 &&
                            plan.Result.Stack == 1, $"6 x {portion} -> {portion + 6}");
             }

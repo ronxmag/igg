@@ -258,7 +258,7 @@ internal static partial class PacketBuilder
         PacketText.WriteFixedAscii(
             record.Slice(0x04, OwnedPetNameLength - 1),
             pet.Name);
-        record[0x24] = checked((byte)pet.SpeciesId);
+        record[0x24] = PetWardrobeLooks.DisplaySpecies(pet); // WARDROBE-JADES: look only; 0x26 keeps the real food kind
         record[0x25] = checked((byte)aptitude);
         record[0x26] = checked((byte)species.FoodKind);
         record[0x27] = pet.Sex;

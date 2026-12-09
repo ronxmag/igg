@@ -1,0 +1,63 @@
+/* Respawn tiers (B4): map list | explanation, timeline, tier cards. One page, the two columns scroll on their own. */
+.gw-mod-respawn_tiers .rt { display: grid; grid-template-columns: 270px 1fr; gap: 10px; min-height: 520px; }
+.gw-mod-respawn_tiers .rt-list { display: flex; flex-direction: column; gap: 4px; min-height: 0; border: 1px solid #23465a; border-radius: 3px; padding: 6px; background: #08161e; }
+.gw-mod-respawn_tiers .rt-search { width: 100%; box-sizing: border-box; }
+.gw-mod-respawn_tiers .rt-only { font-size: 11px; color: #8aa3b0; }
+.gw-mod-respawn_tiers .rt-listbody { overflow: auto; flex: 1; min-height: 0; }
+.gw-mod-respawn_tiers .rt-group { color: #ffd36b; font-size: 11px; font-weight: bold; margin: 8px 0 2px; }
+.gw-mod-respawn_tiers .rt-map { display: grid; grid-template-columns: 1fr; width: 100%; text-align: left; background: #0b1f29; border: 1px solid #16323f; color: #e6f6ff; border-radius: 3px; padding: 3px 6px; margin: 1px 0; cursor: pointer; }
+.gw-mod-respawn_tiers .rt-map:hover { border-color: #4b8db0; }
+.gw-mod-respawn_tiers .rt-map.on { background: #1d4a63; border-color: #7fd6ff; }
+.gw-mod-respawn_tiers .rt-map.has .nm::after { content: " •"; color: #a6f08c; }
+.gw-mod-respawn_tiers .rt-map .sub { font-size: 10px; color: #7f97a4; }
+.gw-mod-respawn_tiers .rt-map .tiers { display: flex; gap: 8px; font-size: 10px; }
+.gw-mod-respawn_tiers .rt-map .t.default { color: #7f97a4; }
+.gw-mod-respawn_tiers .rt-map .t.all { color: #7fd6ff; }
+.gw-mod-respawn_tiers .rt-map .t.map { color: #a6f08c; }
+.gw-mod-respawn_tiers .rt-main { overflow: auto; min-height: 0; padding-right: 4px; }
+.gw-mod-respawn_tiers .rt-head { display: flex; gap: 8px; align-items: center; }
+.gw-mod-respawn_tiers .rt-head h3 { margin: 0 auto 0 0; color: #e6f6ff; }
+.gw-mod-respawn_tiers .rt-warn { color: #ffb35c; }
+.gw-mod-respawn_tiers .rt-explain { background: #0b1f29; border-left: 3px solid #ffd36b; padding: 6px 10px; margin: 6px 0; line-height: 1.4; color: #cfe3ee; }
+.gw-mod-respawn_tiers .rt-explain p { margin: 2px 0; }
+.gw-mod-respawn_tiers .rt-order summary { cursor: pointer; color: #7fd6ff; }
+.gw-mod-respawn_tiers .rt-order ol { margin: 4px 0 4px 18px; padding: 0; }
+.gw-mod-respawn_tiers .rt-order li.me { color: #a6f08c; }
+.gw-mod-respawn_tiers .rt-tl { border: 1px solid #23465a; border-radius: 3px; padding: 6px 8px; background: #06131b; margin: 6px 0; }
+.gw-mod-respawn_tiers .rt-tlbar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 4px; }
+.gw-mod-respawn_tiers .rt-result { color: #ffd36b; font-size: 12px; }
+.gw-mod-respawn_tiers .rt-grid { stroke: #16323f; stroke-width: 1; }
+.gw-mod-respawn_tiers .rt-tick { fill: #7f97a4; font-size: 10px; }
+.gw-mod-respawn_tiers .rt-lane { fill: #e6f6ff; font-size: 12px; font-weight: bold; }
+.gw-mod-respawn_tiers .rt-src { fill: #7f97a4; font-size: 10px; }
+.gw-mod-respawn_tiers .rt-corpse { fill: #5a5148; }
+.gw-mod-respawn_tiers .rt-win.normal { fill: rgba(246, 181, 150, 0.55); stroke: #f6b596; }
+.gw-mod-respawn_tiers .rt-win.elite { fill: rgba(255, 211, 107, 0.5); stroke: #ffd36b; }
+.gw-mod-respawn_tiers .rt-wtext { fill: #e6f6ff; font-size: 11px; }
+.gw-mod-respawn_tiers .rt-cursor { stroke: #7fd6ff; stroke-width: 1.5; stroke-dasharray: 3 2; }
+.gw-mod-respawn_tiers .rt-mon circle, .gw-mod-respawn_tiers .rt-mon rect { fill: #a6f08c; stroke: #04121a; stroke-width: 1.5; transition: fill 0.2s, opacity 0.3s; }
+.gw-mod-respawn_tiers .rt-mon.dead circle, .gw-mod-respawn_tiers .rt-mon.dead rect { fill: #ff5a4f; }
+.gw-mod-respawn_tiers .rt-mon.gone { opacity: 0.15; }
+.gw-mod-respawn_tiers .rt-legend { font-size: 11px; }
+.gw-mod-respawn_tiers .rt-legend .sw { display: inline-block; width: 14px; height: 8px; margin: 0 4px 0 8px; vertical-align: middle; }
+.gw-mod-respawn_tiers .rt-legend .sw.corpse { background: #5a5148; }
+.gw-mod-respawn_tiers .rt-legend .sw.win { background: rgba(255, 211, 107, 0.6); }
+.gw-mod-respawn_tiers .rt-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 8px; }
+.gw-mod-respawn_tiers .rt-card { border: 1px solid #23465a; border-radius: 3px; padding: 6px 8px; background: #08161e; }
+.gw-mod-respawn_tiers .rt-card.normal { border-top: 3px solid #f6b596; }
+.gw-mod-respawn_tiers .rt-card.elite { border-top: 3px solid #ffd36b; }
+.gw-mod-respawn_tiers .rt-card.boss { border-top: 3px solid #ff8f8f; opacity: 0.85; }
+.gw-mod-respawn_tiers .rt-ctitle { display: flex; gap: 6px; align-items: baseline; font-weight: bold; color: #e6f6ff; flex-wrap: wrap; }
+.gw-mod-respawn_tiers .rt-now { font-weight: normal; color: #cfe3ee; margin-left: auto; font-size: 12px; }
+.gw-mod-respawn_tiers .rt-presets { display: flex; flex-wrap: wrap; gap: 3px; margin: 6px 0; }
+.gw-mod-respawn_tiers .rt-edit { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gw-mod-respawn_tiers .rt-dur { display: flex; gap: 3px; align-items: center; font-size: 12px; color: #8aa3b0; }
+.gw-mod-respawn_tiers .rt-num { width: 60px; }
+.gw-mod-respawn_tiers .rt-note { flex: 1; min-width: 120px; }
+.gw-mod-respawn_tiers .rt-acts { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 4px 0; font-size: 12px; }
+.gw-mod-respawn_tiers .rt-mons { max-height: 170px; overflow: auto; font-size: 12px; }
+.gw-mod-respawn_tiers .rt-mons table { width: 100%; border-collapse: collapse; }
+.gw-mod-respawn_tiers .rt-mons td { padding: 1px 4px; border-bottom: 1px solid #10262f; color: #e6f6ff; }
+.gw-mod-respawn_tiers .rt-mons td.n { text-align: right; color: #8aa3b0; width: 40px; }
+.gw-mod-respawn_tiers .rt-mons tr.own td { color: #7f97a4; }
+.gw-mod-respawn_tiers .rt-mons td.o { color: #c9a96b; font-size: 11px; }

@@ -112,6 +112,17 @@ internal sealed partial class GameSessionRegistry
                 "character.");
         }
 
+        lock (_gate)
+        {
+            if (runtime.Descriptor.Kind == InstanceKind.Dungeon &&
+                HasOtherAccountCharacterInRunLocked(accountId, character.Id, instanceId))
+            {
+                // MULTILOGIN D1: another character of the account is in this run now.
+                throw new InvalidOperationException(
+                    "Another character of the account is in this run.");
+            }
+        }
+
         return JoinWorldInstanceCore(
             session,
             accountId,
@@ -248,6 +259,12 @@ internal sealed partial class GameSessionRegistry
             case DynamicDungeonContentMapPolicy.WarriorTrainingGround4MapId:
                 entranceX = Godswar.Server.Application.WorldInstances.WarriorTrainingGroundPolicy.ArrivalX;
                 entranceZ = Godswar.Server.Application.WorldInstances.WarriorTrainingGroundPolicy.ArrivalZ;
+                return true;
+            case DynamicDungeonContentMapPolicy.TitanIslesMapId: // ENDGAME: Isle 1's landing
+                (entranceX, entranceZ) = Godswar.Server.Application.WorldInstances.TitanIslesPolicy.Arrival;
+                return true;
+            case DynamicDungeonContentMapPolicy.HemlockIsleMapId: // HEMLOCK: Isle 1's landing
+                (entranceX, entranceZ) = Godswar.Server.Application.WorldInstances.HemlockIslePolicy.Arrival;
                 return true;
             case DynamicDungeonContentMapPolicy.MedusaIslandMapId:
             case DynamicDungeonContentMapPolicy.MedusaIslandAlternateMapId:

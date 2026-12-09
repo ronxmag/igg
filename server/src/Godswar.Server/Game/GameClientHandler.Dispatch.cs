@@ -104,7 +104,7 @@ internal sealed partial class GameClientHandler
                 await HandleDeleteRoleAsync(packet, cancellationToken);
                 break;
             case Opcodes.EnterGame:
-                await HandleEnterGameAsync(cancellationToken);
+                await HandleEnterGameAsync(packet, cancellationToken);
                 break;
             case Opcodes.Ping:
                 await _session.SendAsync(packet.Buffer, cancellationToken, "PingEcho");
@@ -117,6 +117,7 @@ internal sealed partial class GameClientHandler
                 // reaches a chat channel; everything else is chat, which routes by
                 // the channel the client's own frame carries.
                 if (await TryHandleAfkRevivalCommandAsync(packet, cancellationToken)) break; // ARENA
+                if (await TryHandleWorldBossCommandAsync(packet, cancellationToken)) break; // IG3
                 if (!await HandleDeveloperItemCommandAsync(packet, cancellationToken))
                 {
                     await HandleChatAsync(packet, cancellationToken);
@@ -287,7 +288,13 @@ internal sealed partial class GameClientHandler
                 await HandleQuestActionPairAsync(packet, cancellationToken);
                 break;
             case Opcodes.GearEnhancerItemSelection:
-                HandleGearEnhancerItemSelection(packet);
+                // MAIL-PARCEL: the Parcel Clerk's boxes report their placements with the same 10193.
+                if (!GearEnhancerItemSelectionPacket.TryParse(packet.Payload, out var parcelSelection) ||
+                    !await TryApplyParcelSelectionAsync(parcelSelection, cancellationToken))
+                {
+                    HandleGearEnhancerItemSelection(packet);
+                }
+
                 break;
             case Opcodes.PlayerNameInspectRequest:
                 await _session.SendAsync(packet.Buffer, cancellationToken, "PlayerNameInspectAck");
@@ -327,6 +334,9 @@ internal sealed partial class GameClientHandler
                 break;
             case Opcodes.PetRenameRequest: // ITEMS-HERMES F-55
                 await HandlePetRenameRequestAsync(packet, cancellationToken);
+                break;
+            case Opcodes.PetDetailsOpened: // O26: Pet window "Details" button, notice only
+                HandlePetDetailsOpened(packet);
                 break;
             case Opcodes.PetOwnerMergeRequest:
                 await HandlePetOwnerMergeRequestAsync(
@@ -378,6 +388,9 @@ internal sealed partial class GameClientHandler
                 break;
             case Opcodes.StorageItem:
                 await HandleStorageItemAsync(packet, cancellationToken);
+                break;
+            case Opcodes.SplitStack: // ITEM-STACKS
+                await HandleSplitStackAsync(packet, cancellationToken);
                 break;
             case Opcodes.WarehouseTransfer:
                 if (PacketBuilder.IsPrizeChestTransfer(packet.Buffer)) // W4-B: the award storage (storage type 1)
@@ -433,6 +446,11 @@ internal sealed partial class GameClientHandler
                 // A guild member's client only knows its guild from the guild
                 // messages, so the roster is published here: the window then
                 // shows the guild without the player visiting the registrar.
+                // GUILD-LIST (J, 8 Dec 2026): the List tab (10157) is pushed here too, to every character. The client
+                // asks for it (10179) only from one window path, once per session (flag at 0x594af3); the G hotkey
+                // opens the window without asking, so guild members saw an empty list (rig 8 Dec, live log: no 10179
+                // from a guild member since October). EnterUiReady also follows map changes, so it re-sends then (not rig-tested).
+                await SendGuildListAsync(cancellationToken);
                 await SendGuildWindowAsync(cancellationToken);
                 // A quest whose objectives are already met is published only now:
                 // the client crashed dereferencing npc zero while the frame arrived
@@ -440,6 +458,7 @@ internal sealed partial class GameClientHandler
                 // the middle of play, right behind the kill that finished the quest.
                 await SendLoginQuestProgressAsync(cancellationToken);
                 await SendEventBoardAsync(cancellationToken); // EVENTSBOARD
+                await SendMailLoginLineAsync(cancellationToken); // MAIL-PARCEL unread letters line
                 // F-138: the client drops a 10308 SYN sent before EnterUiReady (rig, PR 88), so it goes here.
                 await SendRookieGrowthSyncAsync(cancellationToken);
                 await SendStoredAutolootAsync(cancellationToken); // W3 autoloot time left (only when > 0)

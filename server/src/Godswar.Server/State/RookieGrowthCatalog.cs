@@ -97,7 +97,7 @@ internal static partial class RookieGrowthCatalog
         [22] = new(RookieGrowthCondition.ZodiacGridLevel, 2), // GENERATED: "zodiac effect" = any zodiac skill grid at level 2
         [24] = new(RookieGrowthCondition.ZodiacLevel, 4),
         [25] = new(RookieGrowthCondition.ZodiacLevel, 6),
-        [52] = new(RookieGrowthCondition.Reputation, 100), // GENERATED: Reputation = the current honour balance
+        [52] = new(RookieGrowthCondition.Reputation, 100), // GENERATED: Reputation = the honour balance, or prestige with reputation.features_use_prestige (W59)
         [53] = new(RookieGrowthCondition.Reputation, 500),
         [54] = new(RookieGrowthCondition.Reputation, 1200),
         [116] = new(RookieGrowthCondition.WeaponRank, 2),
@@ -138,7 +138,11 @@ internal static partial class RookieGrowthCatalog
     /// Whether a request may finish <paramref name="id"/>. Sub 3 is only believed for client-reported entries.
     /// GENERATED: the Complete button (sub 5) on a client-reported entry is believed too (the server sees neither).
     /// </summary>
-    public static bool IsMet(int id, ushort sub, GameCharacter character)
+    public static bool IsMet(int id, ushort sub, GameCharacter character) =>
+        IsMet(id, sub, character, Godswar.Server.Game.ReputationFeatures.UsePrestige);
+
+    /// <summary>W59: <paramref name="usePrestige"/> = reputation.features_use_prestige, read once by the caller.</summary>
+    public static bool IsMet(int id, ushort sub, GameCharacter character, bool usePrestige)
     {
         if (!Rules.TryGetValue(id, out var rule) || sub is not (SubComplete or SubRequestComplete))
         {
@@ -157,7 +161,9 @@ internal static partial class RookieGrowthCatalog
             RookieGrowthCondition.CompletedQuest => character.QuestCompletedIds.Length > 0,
             RookieGrowthCondition.ZodiacLevel => character.ZodiacLevel >= rule.Threshold,
             RookieGrowthCondition.ZodiacGridLevel => character.ZodiacSkillGridLevels.Any(level => level >= rule.Threshold),
-            RookieGrowthCondition.Reputation => character.MedusaHonorPoints >= rule.Threshold,
+            RookieGrowthCondition.Reputation => (usePrestige // W59
+                ? character.Reputation
+                : character.MedusaHonorPoints) >= rule.Threshold,
             RookieGrowthCondition.WeaponRank => character.WeaponRank >= rule.Threshold,
             RookieGrowthCondition.ArmorRank => character.ArmorRank >= rule.Threshold,
             RookieGrowthCondition.Level => character.Level >= rule.Threshold,

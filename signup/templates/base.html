@@ -10,7 +10,7 @@
 <title>{% block title %}Free revival server{% endblock %} · {{ server_name }}</title>
 <meta name="description" content="{% block description %}A fan-run revival of GodsWar Online. Free account, Mac and Windows launcher, guides and instances.{% endblock %}">
 <link rel="icon" type="image/png" href="/static/favicon.png">
-<link rel="stylesheet" href="/static/style.css?v=5">
+<link rel="stylesheet" href="/static/style.css?v=6">
 </head>
 <body>
 <a class="skip" href="#main">Skip to content</a>
@@ -61,6 +61,7 @@
         <li><a href="/guides/classes">Classes</a></li>
         <li><a href="/instances">Instances</a></li>
         <li><a href="/guides/events">Event calendar</a></li>
+        {% if drops_on %}<li><a href="/drops">Who drops what</a></li>{% endif %}
       </ul>
     </div>
     <div>

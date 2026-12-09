@@ -10,6 +10,43 @@ internal static class CharacterNameChecks
 {
     public const string ProtocolName = "Character name rejection uses native registered-name prompt";
     public const string DatabaseName = "PostgreSQL active names reject collisions without numbering and release deleted names";
+    public const string SoftDeleteName = "SOFTDEL-NAMES soft-deleted accounts release names; create and lookups use the same predicate";
+    internal const string ActiveNamePredicate = "lifecycle_state = 'active' AND name_released_at IS NULL";
+
+    // SOFTDEL-NAMES (252): the durable create's ON CONFLICT clause must imply the index predicate exactly, or PostgreSQL
+    // refuses every durable create ("no unique or exclusion constraint matching the ON CONFLICT specification"); the
+    // by-name lookups must skip a soft-deleted account's characters, which no longer hold their names.
+    public static Task RunSoftDeleteSourceAsync()
+    {
+        var migration = PostgresSchemaMigrationCatalog.All.Single(m => m.Id == "20261125_252_soft_deleted_account_names");
+        Check.True(Regex.IsMatch(migration.Sql, @"ON public\.character_base \(lower\(name\)\)\s+WHERE " + Regex.Escape(ActiveNamePredicate) + ";"),
+            "252 rebuilds ux_character_base_active_name_ci with the released-name predicate");
+        Check.True(migration.Sql.Contains("CREATE UNIQUE INDEX ux_character_base_active_name_ci", StringComparison.Ordinal),
+            "252 keeps the index name the create path maps to CharacterNameUnavailableException");
+        Check.True(migration.Sql.Contains("ADD COLUMN IF NOT EXISTS name_released_at", StringComparison.Ordinal)
+            && migration.Sql.Contains("LIKE '%name_released_at%'", StringComparison.Ordinal), "252 is guarded and idempotent");
+        var root = FindServerRoot();
+        string Src(string rel) => File.ReadAllText(Path.Combine(root, "src", "Godswar.Server", rel.Replace('/', Path.DirectorySeparatorChar)));
+        Check.True(Src("Infrastructure/Characters/PostgresCharacterLifecycleCommandExecutor.Create.cs")
+                .Contains("ON CONFLICT (lower(name)) WHERE " + ActiveNamePredicate + " DO NOTHING", StringComparison.Ordinal),
+            "durable create infers the narrowed partial index");
+        Check.True(Src("Infrastructure/Relations/RelationStore.cs").Contains("AND name_released_at IS NULL", StringComparison.Ordinal),
+            "friend lookup by name finds the name's current holder");
+        Check.True(Src("Infrastructure/Guilds/PostgresGuildStore.Applications.cs").Contains("character.name_released_at IS NULL", StringComparison.Ordinal),
+            "guild applicant lookup by name skips released names");
+        Check.True(Src("Infrastructure/Operators/PostgresOperatorStore.cs").Contains("c.name_released_at IS NULL", StringComparison.Ordinal),
+            "GM character lookup by name skips released names");
+        return Task.CompletedTask;
+    }
+
+    private static string FindServerRoot()
+    {
+        foreach (var seed in new[] { Directory.GetCurrentDirectory(), AppContext.BaseDirectory })
+            for (var d = new DirectoryInfo(seed); d is not null; d = d.Parent)
+                if (File.Exists(Path.Combine(d.FullName, "GodswarServer.sln"))) return d.FullName;
+        throw new DirectoryNotFoundException("GodswarServer.sln not found above the check's directory");
+    }
+
     public static Task RunProtocolAsync()
     {
         var packet = PacketBuilder.CreateRoleNameUnavailable();
@@ -62,6 +99,20 @@ internal static class CharacterNameChecks
         { ban.Parameters.AddWithValue("account", accounts[2].Id);await ban.ExecuteNonQueryAsync(); }
         try { await store.CreateCharacterAsync(accounts[3].Id, Intent(bannedName));throw new InvalidOperationException("Banned active name stolen"); }
         catch (CharacterNameUnavailableException) { }
+        // SOFTDEL-NAMES (252): the editor's soft delete (status 2 + name_released_at) frees the name for a new character;
+        // clearing the mark again (account Restore without a rename) is refused by the index while the name is reused.
+        await using (var soft = source.CreateCommand(
+            "UPDATE accounts SET status=2 WHERE id=@account; UPDATE character_base SET name_released_at=now() WHERE account_id=@account AND lifecycle_state='active'"))
+        { soft.Parameters.AddWithValue("account", accounts[2].Id); await soft.ExecuteNonQueryAsync(); }
+        var taken = await store.CreateCharacterAsync(accounts[3].Id, Intent(bannedName.ToLowerInvariant()));
+        Check.Equal(bannedName.ToLowerInvariant(), taken.Name, "a soft-deleted account's character name is free for a new character");
+        try
+        {
+            await using var unrelease = source.CreateCommand("UPDATE character_base SET name_released_at=NULL WHERE account_id=@account");
+            unrelease.Parameters.AddWithValue("account", accounts[2].Id); await unrelease.ExecuteNonQueryAsync();
+            throw new InvalidOperationException("Account restore reclaimed a reused name");
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UniqueViolation) { }
         var raceName="Race"+token;
         async Task<bool> Race(int account)
         {

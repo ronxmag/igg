@@ -140,6 +140,16 @@ internal sealed partial class GameSessionRegistry
                     $"[instance-invite] late admission refused: session mismatch character={characterId}");
                 return false;
             }
+            if (HasOtherAccountCharacterInRunLocked(context.AccountId, context.CharacterId, instanceId) ||
+                OneCharacterPerAccountPerRun && // MULTILOGIN-POLICY ml1: per-character ledgers with the switch on
+                admission.OriginalMembers.Concat(admission.JoinedMembers).Any(joined =>
+                    joined.AccountId == context.AccountId && joined.CharacterId != context.CharacterId))
+            {
+                // MULTILOGIN D1: the run's chest/title/boss-loot ledgers allow one row per account.
+                Console.WriteLine(
+                    $"[instance-invite] late admission refused: another character of account={context.AccountId} is in the run character={characterId}");
+                return false;
+            }
             if (!WorldInstances.TryFind(instanceId, out var runtime) ||
                 runtime.MapId != WonderlandMapId)
             {
@@ -308,7 +318,15 @@ internal sealed partial class GameSessionRegistry
             var request = new WonderlandTitleRequest(runtime.InstanceId, runtime.RealmId, admission.ReservationId,
                 admission.StartedAt, clear.ClearedAt, clear.Island, admitted, frozen, reservations, late);
             if (QueueWonderlandTitleMilestone(request))
+            {
                 CaptureWonderlandCompletionNoticeLocked(request, admission.LeaderId, finishers);
+                // LEAVE-FORFEIT (the admin 27 Nov, console lv1): an admitted member not inside at this island's clear
+                // (left, or dropped and not back) forfeits its title and Medals; titles of earlier clears are kept.
+                var forfeited = request.AdmittedCharacterIds.Except(request.CharacterIds).Order().ToArray();
+                if (forfeited.Length != 0)
+                    Console.WriteLine($"[wonderland] island {clear.Island} title frozen instance={runtime.InstanceId} " +
+                        $"paid={string.Join(',', request.CharacterIds)} forfeited={string.Join(',', forfeited)}");
+            }
         }
     }
 

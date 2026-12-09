@@ -19,4 +19,21 @@ internal static partial class PacketBuilder
         BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(108), -1);
         return packet;
     }
+
+    /// <summary>
+    /// KILL-REPUTATION (W58): the killer's copy of a player death. The client's kill branch (GodsWar.exe 0x4DEDB1)
+    /// runs when wire 108 is its own object id and wire 112 is not 0: it adds wire 112 to the Reputation row
+    /// (GameData+0x294) and prints "Defeat hostile faction's [victim] ... Obtain N Reputation points". The five
+    /// reward slots stay -1 (filling one would overwrite EXP and talent values).
+    /// </summary>
+    internal static byte[] WonderlandPlayerDeath(uint playerObjectId, uint killerObjectId, int reputationGained)
+    {
+        var packet = WonderlandPlayerDeath(playerObjectId);
+        if (reputationGained > 0)
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(108), killerObjectId);
+            BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(112), reputationGained);
+        }
+        return packet;
+    }
 }

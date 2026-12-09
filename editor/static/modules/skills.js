@@ -69,7 +69,7 @@
       return h("div", { class: "gw-sk-lock", "data-help": (st.reasons || []).join("\n") },
         h("b", null, st.name + " is logged in. "), what + " ",
         st.capabilities ? "The game server has no live edit for this; log the character out (or use Kick on the banner)."
-          : "Live edits arrive with the round-2 server update; this character must be logged out.");
+          : "This game server cannot change an online character (needs a server update): log the character out.");
     },
     fieldset(...kids) { return h("fieldset", { class: "gw-sk-fs", disabled: this.locked() || !this.data.writable || null }, ...kids); },
     render() {
@@ -77,7 +77,7 @@
       add(GW.clear(this.head), 
         h("span", { class: "gw-sk-name" }, b.name), h("span", { class: "gw-dim" }, " #" + b.id + " · Lv " + b.level + " " + d.class_name + " · " + d.camp_name),
         !d.writable ? chip("read-only database", "restart", "This editor was started read-only for " + d.database + ".") : null,
-        h("span", { class: "gw-sk-revision gw-dim", "data-help": "The version of the skill and talent data the game server is using." }, "content " + String(d.revision).slice(0, 10)));
+        h("span", { class: "gw-sk-revision gw-dim", "data-help": "The version of the skill and talent data the game server is using: " + d.revision }, ""));
       GW.clear(this.tabbar);
       for (const [k, label] of TABS) {
         const n = k === "quests" ? " (" + d.quests.rows.filter(q => q.state === 0).length + "/" + d.quests.max_carried + ")" : "";
@@ -173,8 +173,10 @@
           const row = GW.catalog.loadedRow("skill", shown.id) || {};
           const pips = h("span", { class: "gw-sk-pips" },
             h("button", { class: "gw-sk-pip none" + (want === null ? " on" : ""), type: "button", "data-help": "Not learned: the skill is not in the skill book.", onclick: () => stage(f, null) }, "–"),
-            f.skills.map(s => h("button", { class: "gw-sk-pip" + (s.id === want ? " on" : "") + ((s.minlv || 1) > b.level ? " over" : ""), type: "button",
-              "data-tip-type": "skill", "data-tip-id": String(s.id), "aria-label": (GW.catalog.loadedRow("skill", s.id) || {}).name || s.name, onclick: () => { stage(f, s.id); showDetail(f, s.id); } },
+            // MAXER-SKILLS: a skill this character may not have (another faction's, or one no book teaches) cannot be learned
+            f.skills.map(s => h("button", { class: "gw-sk-pip" + (s.id === want ? " on" : "") + ((s.minlv || 1) > b.level ? " over" : "") + (s.blocked ? " blocked" : ""), type: "button",
+              disabled: s.blocked && s.id !== want ? true : null, title: s.blocked || null,
+              "data-tip-type": "skill", "data-tip-id": String(s.id), "aria-label": ((GW.catalog.loadedRow("skill", s.id) || {}).name || s.name) + (s.blocked ? " (can't be learned: " + s.blocked + ")" : ""), onclick: () => { stage(f, s.id); showDetail(f, s.id); } },
               s.level ? String(s.level) : (f.skills.length > 1 ? "#" + s.id : "✓"))));
           list.append(h("div", { class: "gw-sk-fam" + (Object.prototype.hasOwnProperty.call(pend, f.base) ? " changed" : "") + (want === null ? " off" : ""), role: "listitem" },
             GW.cell({ sprite: row.sprite, name: f.base, tipType: "skill", tipId: shown.id, class: want === null ? "locked" : "", onclick: () => showDetail(f, shown.id) }),
@@ -189,23 +191,134 @@
       const bulk = (fn, label) => h("button", { class: "gw-btnx small", type: "button", "data-help": label[1], onclick: () => { for (const f of d.skills.families) { const v = fn(f); if (v !== undefined) stage(f, v); } } }, label[0]);
       const tools = h("div", { class: "gw-sk-tools" },
         bulk(f => f.general ? undefined : f.skills[f.skills.length - 1].id, ["Every class skill at top level", "Stage every class skill family at its highest level (Lv 5)."]),
-        bulk(f => { if (f.general) return undefined; const ok = f.skills.filter(s => (s.minlv || 1) <= b.level); return ok.length ? ok[ok.length - 1].id : null; },
-          ["What Lv " + b.level + " allows", "Stage each class skill at the highest level whose book this character's level allows (what a player could have)."]),
+        bulk(f => this.lvAllows(f, b.level),
+          ["What Lv " + b.level + " allows", "Stage each class skill at the highest level whose book this character's level allows (what a player could have). Skills the level can't reach yet, and ranks already above it, are left as they are."]),
         bulk(f => f.general ? undefined : null, ["Forget class skills", "Stage every class skill as not learned (general skills such as portals and riding stay)."]),
-        h("button", { class: "gw-btnx small", type: "button", "data-help": "Browse every skill of the game (all classes, item and monster skills). Picking one of this class's skills stages it.",
+        h("button", { class: "gw-btnx small", type: "button", "data-help": "Browse every skill of the game (all classes, item and monster skills). Tick one or several of this class's skills to stage them together (one level per skill family; the last ticked level of a family wins).",
           onclick: async () => {
-            const id = await GW.pick("skill", { title: "Skill library: every skill (pick one of this class's skills to learn it)" });
-            if (id === null || id === "") return;
-            const f = d.skills.families.find(x => x.skills.some(s => s.id === Number(id)));
-            if (!f) { GW.alert("Skill #" + id + " is not a " + d.class_name + " skill in the server's pinned skill content, so the server would not load it.", "Not for this class"); return; }
-            stage(f, Number(id)); showDetail(f, Number(id));
+            // PET-MAX multi-select: the shared GW.pickMany grid; every per-skill check stays (class, blocked)
+            const rows = await GW.pickMany("skill", { title: "Skill library: every skill (tick this class's skills to learn them)", max: 60, okLabel: "Stage ticked" });
+            if (!rows || !rows.length) return;
+            const bad = [];
+            let last = null;
+            for (const r of rows) {
+              const id = Number(r.id);
+              const f = d.skills.families.find(x => x.skills.some(s => s.id === id));
+              if (!f) { bad.push((r.name || "#" + id) + ": not a " + d.class_name + " skill in the server's pinned skill content, so the server would not load it"); continue; }
+              const pick = f.skills.find(s => s.id === id);
+              if (pick && pick.blocked) { bad.push(pick.name + ": " + pick.blocked); continue; }
+              stage(f, id); last = [f, id];
+            }
+            if (last) showDetail(last[0], last[1]);
+            if (bad.length) GW.alert((last ? "Staged the others. " : "") + "Not staged:\n" + bad.join("\n"), "Skill library");
           } }, "Skill library…"));
       draw();
-      add(this.body, this.lockNote("Skills are sent to the client when it enters the world."),
+      // MAXER-SKILLS (the admin 26 Nov): skills a character of this class and faction cannot have in the game (another
+      // faction's portals, "Portal: Newbie" which no book teaches) are listed here with one "Remove invalid skills"
+      const invalidBox = h("div", { class: "gw-sk-invalid", role: "region", "aria-label": "Invalid skills" });
+      this.ctx.api("invalid-skills/" + this.cid).then(p => {
+        if (!this.body.contains(invalidBox)) return;            // another tab is showing now
+        GW.clear(invalidBox).append(this.invalidView(p, async () => {
+          // the write goes through the Character maxer's route, so "When to save" can keep it back (lane: next login)
+          try { GW.writeDone(await GW.api("/api/m/maxer/invalid-skills/" + this.cid, { token: p.token }), "Invalid skills removed"); }
+          catch (e) { if (e.status !== 202) await GW.writeError(e); }
+          await this.reload();
+        }));
+      }).catch(e => { GW.clear(invalidBox).append(h("p", { class: "tt-bad" }, e.message)); });
+      // CLASS-AUTOSKILL (the admin 26 Nov): one button that previews, then gives every class skill (and this faction's portals
+      // and Riding) at the top rank the level allows. Never lowers or removes a skill (modules/skills.py autoskill_plan).
+      const autoBox = h("div", { class: "gw-sk-auto", role: "region", "aria-label": "Auto-skill" });
+      const autoBtn = h("button", { class: "gw-btnx", type: "button", disabled: this.locked() || (d && !d.writable) || null,
+        "data-help": "Preview, then give " + b.name + " every " + d.class_name + " skill at the highest rank a level " + b.level +
+          " character can learn from books, plus this faction's portals and Riding, and spend the talent points on a best-for-class " +
+          "talent build (up to rank 100, as far as the level and the points allow). Never lowers or removes a skill or a talent rank.",
+        onclick: async () => {
+          autoBtn.disabled = true;
+          try {
+            const p = await this.ctx.api("autoskill/" + this.cid);
+            GW.clear(autoBox).append(this.autoskillView(p, async () => {
+              try { GW.writeDone(await GW.api("/api/m/maxer/autoskill/" + this.cid, { token: p.token }), "Auto-skill applied"); }
+              catch (e) { if (e.status !== 202) await GW.writeError(e); }
+              await this.reload();
+            }));
+          } catch (e) { GW.clear(autoBox).append(h("p", { class: "tt-bad" }, e.message)); }
+          finally { autoBtn.disabled = this.locked() || (d && !d.writable) || null; }
+        } }, "Auto-skill (best for class)");
+      add(this.body, this.lockNote("Skills are sent to the client when it enters the world."), invalidBox,
+        h("div", { class: "gw-sk-autobar" }, autoBtn, autoBox),
         h("div", { class: "gw-sk-cols" },
           panel("Skill book", { applies: "next_login", field: "character_skills.skill_id", extra: h("span", { class: "gw-dim" }, " one row per skill family; a new level replaces the old one, like reading the next book") },
             this.fieldset(tools, list), bar.el),
           panel("Skill", { class: "gw-sk-side" }, detail)));
+    },
+
+    // SKILLS-LVN-KEEP: what "What Lv N allows" stages for one family: the top rank whose book this level may read, or
+    // undefined (= leave the family as it is) for general skills, a family the level can't reach yet, and a rank already
+    // above what the level allows (a GM-given skill is never forgotten or lowered; like Auto-skill)
+    lvAllows(f, level) {
+      if (f.general) return undefined;
+      const ids = f.skills.map(s => s.id);
+      const ok = f.skills.filter(s => (s.minlv || 1) <= level && (s.maxlv == null || level <= s.maxlv));
+      if (!ok.length) return undefined;
+      const top = ok[ok.length - 1].id;
+      if (f.current != null && ids.indexOf(f.current) > ids.indexOf(top)) return undefined;
+      return top;
+    },
+
+    // CLASS-AUTOSKILL: the preview of "Auto-skill (best for class)" for one plan p (skills.py autoskill_plan) and its Apply.
+    // AUTOSKILL-TALENTS (the admin 27 Nov as1): p.talents = the talent build it buys with the character's talent points.
+    autoskillView(p, onApply) {
+      const c = p.character || {};
+      const T = p.talents || { changes: [], spent: 0, left: 0, points: 0 };
+      const tc = T.changes || [];
+      const n = (p.changes || []).length + tc.length;
+      const fmt = v => Number(v || 0).toLocaleString("en-AU");
+      const talentList = tc.length ? h("div", null,
+        h("b", null, "Talents (" + (T.role || "best for class") + "): " + tc.length + " raised for " + fmt(T.spent) + " of " + fmt(T.points) +
+          " talent points, " + fmt(T.left) + " left"),
+        h("ul", null, tc.map(x => h("li", null, "Raise " + x.name + ": " + x.from + " -> " + x.to + " (" + fmt(x.cost) + " points)")))) :
+        h("p", { class: "gw-dim" }, "Talents: nothing to buy (" + fmt(T.points) + " talent points; every talent is at the cap, the level allows no more, or the next rank costs more)." +
+          (T.above_cap && T.above_cap.length ? " Kept above rank " + T.cap + ": " + T.above_cap.map(x => x.name + " " + x.rank).join(", ") + "." : ""));
+      const head = c.name + " (" + c["class"] + ", " + c.camp + ", level " + c.level + ")";
+      const verb = { learn: "Learn", raise: "Raise", tidy: "Tidy" };
+      const extra = h("div", null,
+        p.kept && p.kept.length ? h("p", { class: "gw-dim" }, "Kept as they are: " + p.kept.map(k => k.name + " (" + k.why + ")").join("; ") + ".") : null,
+        p.later && p.later.length ? h("p", { class: "gw-dim" }, "Not yet (level too low): " + p.later.map(x => x.base + " from Lv " + x.minlv).join(", ") + ".") : null,
+        p.invalid && p.invalid.length ? h("p", { class: "tt-bad" }, "Not touched (use Remove invalid skills): " + p.invalid.map(x => x.name + " (#" + x.skill_id + ")").join(", ") + ".") : null,
+        p.natural_new && p.natural_new.length ? h("p", { class: "tt-bad" }, "Refused: the result would add a Natural check finding: " + p.natural_new.map(f => f.where + ": " + f.message).join("; ")) : null);
+      if (!n) return h("div", { class: "gw-sk-lock" }, h("b", null, head + " already has the best skills and talents for the level."), talentList, extra);
+      const btn = h("button", { class: "gw-btnx", type: "button", disabled: this.locked() || (this.data && !this.data.writable) || (p.natural_new && p.natural_new.length ? true : null),
+        "data-help": "Writes these skills, talent ranks and talent points in one change, with Undo in the Change log. Refused while the character is logged in. The save can be kept back (When to save).",
+        onclick: async () => {
+          const sk = p.changes.length ? p.changes.length + " skill change" + (p.changes.length === 1 ? "" : "s") + ": " + p.changes.map(x => x.to.name).join(", ") : "no skill changes";
+          const tl = tc.length ? "; " + tc.length + " talent" + (tc.length === 1 ? "" : "s") + " raised for " + fmt(T.spent) + " talent points (" + fmt(T.left) + " left)" : "";
+          if (!await GW.confirm({ title: "Auto-skill " + c.name + "?", message: c.name + " gets " + sk + tl +
+            ". Nothing is lowered or removed. Undo is in the Change log.", ok: "Apply" })) return;
+          btn.disabled = true; try { await onApply(); } finally { btn.disabled = false; }
+        } }, "Apply auto-skill");
+      return h("div", { class: "gw-sk-lock" },
+        h("b", null, "Auto-skill for " + head + ": " + p.changes.length + " skill change" + (p.changes.length === 1 ? "" : "s") +
+          (p.unchanged && p.unchanged.length ? " (" + p.unchanged.length + " already at the best rank)" : "")),
+        h("ul", null, p.changes.map(x => h("li", null, verb[x.kind] + " " + x.base + ": " + (x.from.length ? x.from.join(" + ") + " -> " : "") + x.to.name +
+          " (#" + x.to.id + ", book from Lv " + x.to.minlv + ")"))),
+        talentList, extra, btn);
+    },
+
+    // the "Remove invalid skills" panel for one preview p ({remove, add, token}); empty when there is nothing to remove
+    invalidView(p, onRemove) {
+      if (!p || !p.remove || !p.remove.length) return h("p", { class: "gw-dim" }, "No invalid skills: every skill is one this class and faction can have in the game.");
+      const btn = h("button", { class: "gw-btnx", type: "button", disabled: this.locked() || (this.data && !this.data.writable) || null,
+        "data-help": "Takes these skills away in one change, with Undo in the Change log. Refused while the character is logged in. The save can be kept back (When to save).",
+        onclick: async () => {
+          if (!await GW.confirm({ title: "Remove invalid skills?", message: p.character.name + " loses " + p.remove.map(x => x.name).join(", ") +
+            (p.add.length ? " and gets " + p.add.map(x => x.name).join(", ") : "") + ". Undo is in the Change log.", ok: "Remove" })) return;
+          btn.disabled = true; try { await onRemove(); } finally { btn.disabled = false; }
+        } }, "Remove invalid skills");
+      return h("div", { class: "gw-sk-lock" },
+        h("b", null, p.remove.length + " invalid skill" + (p.remove.length === 1 ? "" : "s") + " for " + p.character.name + " (" + p.character["class"] + ", " + p.character.camp + "):"),
+        h("ul", null, p.remove.map(x => h("li", null, x.name + " (#" + x.skill_id + "): " + x.reason)),
+          p.add.map(x => h("li", { class: "gw-dim" }, "Gets " + x.name + " (#" + x.skill_id + "): " + x.reason))),
+        btn);
     },
 
     // ================================================================ TALENTS
@@ -470,7 +583,7 @@
       add(this.body, this.lockNote("The shown title is read when the character enters the world."),
         h("div", { class: "gw-sk-cols" },
           panel("Titles owned", { applies: "next_login", field: "character_base.selected_title_id", extra: h("span", { class: "gw-dim", "data-help": T.why_read_only }, " click one to show it") },
-            this.fieldset(owned), wl, h("a", {class:"gw-btnx",href:"#/all_titles/"+this.cid}, "Give all titles…"), this.titleGrantControls(d),
+            this.fieldset(owned), wl, h("p", {class:"gw-dim"}, "To give or take back titles: ", h("a", {href:"#/title_giver/"+this.cid}, "Players › Titles"), "."),
             h("p", { class: "gw-dim", "data-field": "character_title_ownership.title_id" }, T.why_read_only)),
           panel("Reference title library", { class: "gw-sk-side wide" }, lib.el)));
     },

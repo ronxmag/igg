@@ -107,19 +107,21 @@ internal sealed partial class PostgresGameStore
             }
         }
 
+        // MULTICHAR: the lowest free slot under the hot limit (Application/Characters/CharacterSlotLimits.cs). The
+        // account_realm row is locked above, so two creates of one account serialise here; the unique active
+        // (account, realm, slot) index stays the last guard. With the limit at 1 this is the old slot-0 check.
+        short characterSlot;
         await using (var checkSlot = connection.CreateCommand())
         {
             checkSlot.Transaction = transaction;
             checkSlot.CommandText =
                 """
-                SELECT EXISTS (
-                    SELECT 1
-                    FROM character_base
-                    WHERE account_id = @accountId
-                      AND server_id = @realmId
-                      AND character_slot = @characterSlot
-                      AND lifecycle_state = 'active'
-                );
+                SELECT character_slot
+                FROM character_base
+                WHERE account_id = @accountId
+                  AND server_id = @realmId
+                  AND lifecycle_state = 'active'
+                ORDER BY character_slot;
                 """;
             checkSlot.Parameters.AddWithValue(
                 "accountId",
@@ -127,13 +129,30 @@ internal sealed partial class PostgresGameStore
             checkSlot.Parameters.AddWithValue(
                 "realmId",
                 character.RealmId.Value);
-            checkSlot.Parameters.AddWithValue(
-                "characterSlot",
-                CharacterLifecyclePolicy.SingleCharacterSlot);
-            if (await checkSlot.ExecuteScalarAsync(
-                    cancellationToken) is true)
+            var used = new HashSet<short>();
+            await using (var slots = await checkSlot.ExecuteReaderAsync(cancellationToken))
             {
-                throw new CharacterSlotOccupiedException();
+                while (await slots.ReadAsync(cancellationToken))
+                {
+                    used.Add(slots.GetInt16(0));
+                }
+            }
+
+            var limit = Application.Characters.CharacterSlotLimits.Effective;
+            if (used.Count >= limit)
+            {
+                if (limit <= 1)
+                {
+                    throw new CharacterSlotOccupiedException();
+                }
+
+                throw new CharacterSlotsFullException(used.Count, limit);
+            }
+
+            characterSlot = CharacterLifecyclePolicy.SingleCharacterSlot;
+            while (used.Contains(characterSlot))
+            {
+                characterSlot++;
             }
         }
 
@@ -285,7 +304,7 @@ internal sealed partial class PostgresGameStore
             command.Parameters.AddWithValue("createdUtc", DateTime.SpecifyKind(character.CreatedUtc, DateTimeKind.Utc));
             command.Parameters.AddWithValue(
                 "characterSlot",
-                CharacterLifecyclePolicy.SingleCharacterSlot);
+                characterSlot);
             command.Parameters.AddWithValue(
                 "lifecycleVersion",
                 lifecycleVersion);

@@ -18,9 +18,7 @@ internal sealed partial class GameClientHandler
         if (_character is { } character)
         {
             await _session.SendAsync(
-                PacketBuilder.MedusaDesignationInfo(
-                    character.SelectedTitleId,
-                    character.OwnedTitleIds),
+                PacketBuilder.MedusaDesignationInfo(character),
                 cancellationToken,
                 "DesignationInfo");
         }

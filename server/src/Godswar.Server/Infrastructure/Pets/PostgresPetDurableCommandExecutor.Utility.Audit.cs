@@ -26,6 +26,7 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             PetManagerUtilityOperation.ClaimPetCall => "claim_pet_call",
             PetManagerUtilityOperation.ClaimMerge => "claim_merge",
             PetManagerUtilityOperation.ChangeGender => "change_gender",
+            PetManagerUtilityOperation.TradeWardrobeJade => "trade_wardrobe_jade", // WARDROBE-JADES (migration 259)
             _ => throw new ArgumentOutOfRangeException()
         };
         var consumed = JsonSerializer.Serialize(

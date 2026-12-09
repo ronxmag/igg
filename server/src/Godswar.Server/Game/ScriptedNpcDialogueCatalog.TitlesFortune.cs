@@ -61,17 +61,10 @@ internal sealed partial class GameClientHandler
 
         if (function == TitleExpertPolicy.RewardFunction)
         {
-            // NpcFunDesaward: the reward page pays items for owned titles; the guide lists no rewards,
-            // so every type answers the script's own "This title type hasn't been released." line.
-            if (pageOne is null && TitleExpertPolicy.RewardPageOneButtons.Contains(newestClick))
-            {
-                await SendScriptedNpcDialogueReplyAsync(
-                    npc, dialogue, dialogIndex, newestClick,
-                    [TitleExpertPolicy.RewardNotReleasedLine], cancellationToken);
-                return true;
-            }
-
-            return false;
+            // NpcFunDesaward: TITLE-REWARDS W65 pays the proposal's rewards for titles earned in play from the
+            // release on (ScriptedNpcDialogueCatalog.TitleRewards.cs). With npc.title_rewards 0, and for button 6
+            // (Title Exchange), every type still answers "This title type hasn't been released." (600).
+            return await TryHandleTitleRewardAsync(npc, dialogue, dialogIndex, newestClick, pageOne, cancellationToken);
         }
 
         if (function == TitleExpertPolicy.IdentificationFunction)
@@ -149,7 +142,8 @@ internal sealed partial class GameClientHandler
         var reply = claim.Reply;
         if (claim.Grant.Count > 0)
         {
-            var granted = await GrantTitlesAsync(claim.Grant, "title-expert", $"Title Expert {kind} title", cancellationToken);
+            var granted = await GrantTitlesAsync(claim.Grant, "title-expert", $"Title Expert {kind} title", cancellationToken,
+                rewardEligible: claim.Grant); // TITLE-REWARDS W65: earned in play now
             if (granted is null)
             {
                 reply = [TitleExpertPolicy.ErrorLine];
@@ -166,7 +160,8 @@ internal sealed partial class GameClientHandler
 
     /// <summary>Writes the grants and tells the client its new title list; null when the store failed.</summary>
     private async Task<IReadOnlyList<uint>?> GrantTitlesAsync(
-        IReadOnlyList<uint> titleIds, string grantedBy, string note, CancellationToken cancellationToken)
+        IReadOnlyList<uint> titleIds, string grantedBy, string note, CancellationToken cancellationToken,
+        IReadOnlyCollection<uint>? rewardEligible = null)
     {
         if (TitleFortuneControls.Store is not { } store || _character is null)
         {
@@ -176,7 +171,7 @@ internal sealed partial class GameClientHandler
         IReadOnlyList<uint> granted;
         try
         {
-            granted = await store.GrantTitlesAsync(_character.Id, titleIds, grantedBy, note, cancellationToken);
+            granted = await store.GrantTitlesAsync(_character.Id, titleIds, grantedBy, note, cancellationToken, rewardEligible);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -196,7 +191,8 @@ internal sealed partial class GameClientHandler
     }
 
     /// <summary>Quest titles (IGG "Quest Titles"): granted on hand-in and swept at the Title Expert.</summary>
-    private async Task GrantMissingQuestTitlesAsync(string note, CancellationToken cancellationToken)
+    private async Task GrantMissingQuestTitlesAsync(string note, CancellationToken cancellationToken,
+        uint? handedInQuestId = null)
     {
         if (_character is null || !TitleExpertPolicy.IsEnabled())
         {
@@ -206,7 +202,11 @@ internal sealed partial class GameClientHandler
         var missing = TitleExpertPolicy.MissingQuestTitles(_character.QuestCompletedIds, _character.OwnedTitleIds);
         if (missing.Count > 0)
         {
-            await GrantTitlesAsync(missing, "quest-title", note, cancellationToken);
+            // TITLE-REWARDS W65: only the title of the quest handed in right now is earned in play now; the sweep
+            // at a Title Expert visit (quests finished earlier, perhaps before the release) makes no reward row.
+            IReadOnlyCollection<uint> eligible = handedInQuestId is { } quest &&
+                TitleExpertPolicy.QuestTitles.TryGetValue(quest, out var questTitle) ? [questTitle] : [];
+            await GrantTitlesAsync(missing, "quest-title", note, cancellationToken, eligible);
         }
     }
 
@@ -220,7 +220,7 @@ internal sealed partial class GameClientHandler
 
         try
         {
-            await GrantMissingQuestTitlesAsync($"quest {questId} handed in", cancellationToken);
+            await GrantMissingQuestTitlesAsync($"quest {questId} handed in", cancellationToken, questId);
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {

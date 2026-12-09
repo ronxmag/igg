@@ -15,6 +15,8 @@ internal sealed partial class PostgresCapitalShopPurchaseStore
         short stackCap,
         CancellationToken cancellationToken)
     {
+        // BAGS-RETAIL: read before the bag rows (one command at a time on this connection).
+        var openSlotsForBag = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
         var occupied = new bool[KitBagProjectionSlots];
         var stacks = new List<CapitalShopStack>();
         await using var command = new NpgsqlCommand(
@@ -87,6 +89,8 @@ internal sealed partial class PostgresCapitalShopPurchaseStore
             }
         }
 
+        // BAGS-RETAIL: cells on locked bag pages are never free.
+        Godswar.Server.State.KitBagCapacity.MarkLockedCellsOccupied(occupied, openSlotsForBag);
         return new CapitalShopBag(stacks, occupied);
     }
 
@@ -95,7 +99,7 @@ internal sealed partial class PostgresCapitalShopPurchaseStore
         CompactItemEntry offeredItem) =>
         !existingItem.IsEmpty &&
         !offeredItem.IsEmpty &&
-        existingItem with { Stack = offeredItem.Stack } == offeredItem;
+        ItemStackRule.CanMerge(existingItem, offeredItem); // ITEM-STACKS: the shared rule (a bought potion joins the starter one)
 
     internal static CapitalShopPlan? PlanCapitalShopMutation(
         CapitalShopBag bag,

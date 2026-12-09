@@ -102,6 +102,8 @@ internal sealed partial class GameSessionRegistry
 
         var characterIds = party?.MemberCharacterIds.ToArray() ??
             [leader.CharacterId];
+        // MULTILOGIN D1: one character per account per run (the leader's account keeps the leader).
+        characterIds = DropSecondCharactersOfAccountLocked(characterIds, destination.Kind.ToString());
         if (destination.RequiredPartySize is { } required)
         {
             if (characterIds.Length < required)

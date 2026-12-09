@@ -209,7 +209,8 @@ internal sealed partial class GameClientHandler
 
     private bool HasEmptyBagSlot() =>
         _character is { } character &&
-        Enumerable.Range(0, 96).Any(slot => KitBagSlots.GetItem(character.KitBag, slot).IsEmpty);
+        Enumerable.Range(0, KitBagCapacity.OpenSlots(character)) // BAGS-RETAIL
+            .Any(slot => KitBagSlots.GetItem(character.KitBag, slot).IsEmpty);
 
     // ---- the gather window (10342 / 10344) ----------------------------------------------------------------------
 
@@ -299,7 +300,7 @@ internal sealed partial class GameClientHandler
 
         _gatherSession = state! with { LastAttempt = now };
         // The slot the client will drop a gathered item into by itself (0x4ac810: its first empty slot).
-        var clientInsertSlot = Enumerable.Range(0, 96).FirstOrDefault(
+        var clientInsertSlot = Enumerable.Range(0, KitBagCapacity.OpenSlots(character)).FirstOrDefault( // BAGS-RETAIL
             slot => KitBagSlots.GetItem(character.KitBag, slot).IsEmpty, -1);
         var tier = state!.Tier;
         var roll = GatheringTables.Roll(state.Node.Kind, tier, Random.Shared.Next(100), Random.Shared.Next(100),

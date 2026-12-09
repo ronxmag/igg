@@ -136,6 +136,8 @@ internal sealed partial class GameClientHandler
     /// <summary>A centred line to everyone on this session's world instance of map 44 who is world-ready (the same
     /// ready-session snapshot every map broadcast uses), this session included.</summary>
     private Task AnnounceTroyAsync(string line, CancellationToken cancellationToken) =>
+        Godswar.Server.Application.SystemAlerts.SystemAlerts.IsOff(
+            Godswar.Server.Application.SystemAlerts.SystemAlertIds.TroyBoss) ? Task.CompletedTask : // IG2: the admin's row
         _registry.BroadcastToCurrentWorldInstanceAsync(_session, PacketBuilder.CenteredGreenAnnouncement(line),
             cancellationToken, includeRoutingSession: true, label: "TroyNotice");
 

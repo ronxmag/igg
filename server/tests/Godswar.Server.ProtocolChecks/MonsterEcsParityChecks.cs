@@ -21,6 +21,8 @@ internal static partial class MonsterEcsParityChecks
         CheckDeathDespawnAndRespawnParity();
         CheckNeverRespawnParity();
         CheckLeashReturnAndReplacementParity();
+        CheckWorldBossAdminControlsParity(); // IG3
+        CheckWorldBossRetireThenKillParity(); // IG3
         return Task.CompletedTask;
     }
 

@@ -9,6 +9,7 @@ internal static partial class WorldContentReaderChecks
 {
     private static void CheckPvpWorldAuthority()
     {
+        using var factionPvp = PvpFactionTestRates.FactionPvpOn(); // PVP-FACTION (K, F1): live switches
         var combatMap = new GameplayMapDefinition(
             7,
             "combat",

@@ -57,7 +57,8 @@ internal static class PetManagerUtilityCommandEnvelope
     }
 
     private static bool HasValidSlot(PetManagerUtilityCommand command) =>
-        command.Operation == PetManagerUtilityOperation.Unseal
+        command.Operation is PetManagerUtilityOperation.Unseal or
+            PetManagerUtilityOperation.TradeWardrobeJade // WARDROBE-JADES: the selected Magic Jade
             ? command.KitBagSlot is >=
                 PetDurableCommandContract.MinimumKitBagSlot and <=
                 PetDurableCommandContract.MaximumKitBagSlot

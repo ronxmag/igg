@@ -259,6 +259,7 @@ internal static partial class ClassSuitConversionPlanner
     private static bool TryPlanReverse(
         IItemTemplateCatalog templates,
         CompactItemEntry[] working,
+        int openSlots,
         CompactItemEntry equipment,
         ItemTemplateDefinition sourceTemplate,
         byte profession,
@@ -325,6 +326,7 @@ internal static partial class ClassSuitConversionPlanner
         {
             if (!TryAddMaterial(
                     working,
+                    openSlots,
                     refund.ItemId,
                     refund.Quantity,
                     equipment.Bound))
@@ -530,6 +532,7 @@ internal static partial class ClassSuitConversionPlanner
 
     private static bool TryAddMaterial(
         CompactItemEntry[] working,
+        int openSlots,
         uint itemId,
         int quantity,
         short bound)
@@ -553,7 +556,8 @@ internal static partial class ClassSuitConversionPlanner
             remaining -= added;
         }
 
-        for (var slot = 0; slot < working.Length && remaining > 0; slot++)
+        // BAGS-RETAIL: a new insignia stack only goes into an open bag cell.
+        for (var slot = 0; slot < Math.Min(working.Length, openSlots) && remaining > 0; slot++)
         {
             if (!working[slot].IsEmpty)
             {

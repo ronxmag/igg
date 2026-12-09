@@ -288,10 +288,9 @@ internal sealed partial class GameSessionRegistry
                 }
                 try
                 {
-                    await recipient.Session.SendAsync(
-                        PacketBuilder.ServerNote(line),
-                        cancellationToken,
-                        "DuelArenaDefeat");
+                    // DUEL-ARENA (26 Nov): a top-box line, not the ServerNote pop-up that every player on the
+                    // map had to click away after each defeat (seen in the real client).
+                    await SendServerInfoAsync(recipient.Session, line, cancellationToken);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {

@@ -78,6 +78,12 @@ internal sealed partial class ClientSession
     /// <summary>Packets the reliable egress queue can hold at once; an exact batch larger than this is always rejected.</summary>
     internal int ReliableEgressQueueItems => _options.ReliableEgressQueueItems;
 
+    /// <summary>O48: the reliable egress queue's fill (items, bytes, capacities) for skip-or-send decisions.</summary>
+    internal BoundedByteQueueSnapshot ReliableEgressSnapshot => _egress.Snapshot;
+
+    /// <summary>O48: true once the reliable egress is sealed (the session is being torn down).</summary>
+    internal bool IsReliableEgressTerminal => _egress.IsTerminal;
+
     internal bool TryAdmitExactBatch(
         IReadOnlyList<ReadOnlyMemory<byte>> clearPackets,
         out Task completion) =>

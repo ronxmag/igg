@@ -97,6 +97,7 @@ internal static partial class CharacterLoadSnapshotHydrator
             MedusaRewardRevision = snapshot.Wallet.MedusaRewardRevision,
             ExchangePoint = snapshot.Wallet.ExchangePoint,
             ExchangeMedal = snapshot.Wallet.ExchangeMedal,
+            Reputation = snapshot.Wallet.Reputation, // KILL-REPUTATION
             MaxHp = Math.Max(1, calculatedStats.MaxHp),
             MaxMp = Math.Max(0, calculatedStats.MaxMp),
             CurrentHp = Math.Clamp(
@@ -113,6 +114,7 @@ internal static partial class CharacterLoadSnapshotHydrator
             VitalsRevision = snapshot.Vitals.Revision,
             Equipment = snapshot.Loadout.Equipment,
             KitBag = snapshot.Loadout.KitBag,
+            BagPages = snapshot.Loadout.BagPages, // BAGS-RETAIL
             WeaponRank = calculatedStats.WeaponRank,
             WeaponAuraEffect = calculatedStats.WeaponAuraEffect,
             ArmorRank = calculatedStats.ArmorRank,

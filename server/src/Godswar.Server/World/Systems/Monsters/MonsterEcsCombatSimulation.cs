@@ -53,7 +53,10 @@ internal static class MonsterEcsCombatSimulation
                 return false;
             }
 
-            if (now >= combat.NextAttackAt)
+            if (now >= combat.NextAttackAt &&
+                // MONSTER-CONTROLS: NonAttackUsing holds basic attacks (legacy parity).
+                !(combat.Controls ?? MonsterControlState.Empty).At(now).HasFlag(
+                    Godswar.Server.State.HostileStatusControlFlags.NonAttackUsing))
             {
                 combat.NextAttackAt =
                     // ROUND3: authored cadence matches Legacy; ordinary default is unchanged.
@@ -91,6 +94,9 @@ internal static class MonsterEcsCombatSimulation
 
         // ROUND3: stationary towers cannot chase a target beyond their reach.
         if (behaviorPolicy?.Stationary == true) return false;
+        // MONSTER-CONTROLS: NonMoving controls root the monster (legacy parity).
+        if ((combat.Controls ?? MonsterControlState.Empty).At(now).HasFlag(
+                Godswar.Server.State.HostileStatusControlFlags.NonMoving)) return false;
 
         if (combat.Phase != MonsterCombatPhase.Chasing)
         {

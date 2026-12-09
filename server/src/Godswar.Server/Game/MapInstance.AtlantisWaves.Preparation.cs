@@ -10,12 +10,17 @@ internal sealed partial class MapInstance
     private const uint FirstAtlantisMonsterObjectId = 42_000;
 
     private static CapturedMonsterSpawn[][] PrepareAtlantisWaveDefinitions(
-        GameplayContentCatalog content, IReadOnlyList<(int CharacterId, int Level)> party)
+        GameplayContentCatalog content, IReadOnlyList<(int CharacterId, int Level)> party, bool timed = false)
     {
         var nextObjectId = FirstAtlantisMonsterObjectId;
         return AtlantisWavePlan.Waves.Select(wave => wave.Slots.Select(slot =>
         {
-            var identity = wave.IsBossWave
+            // ATLANTIS-TIMED: timed runs spread the groups along the walk (several are alive at once).
+            var identity = timed
+                ? wave.IsBossWave
+                    ? AtlantisMonsterTemplatePolicy.ResolveTimedBoss(wave.StageIndex)
+                    : AtlantisMonsterTemplatePolicy.ResolveTimedGroupMember(wave.StageIndex, wave.GroupIndex, slot.SlotIndex)
+                : wave.IsBossWave
                 ? AtlantisMonsterTemplatePolicy.ResolveBoss(wave.StageIndex)
                 : AtlantisMonsterTemplatePolicy.ResolveGroupMember(wave.StageIndex, slot.SlotIndex);
             var candidates = content.MonsterTemplates.Where(template =>
@@ -31,6 +36,8 @@ internal sealed partial class MapInstance
             // ATL-SLIDERS: the rank HP % slider (100 = stock) on top of the party scaling.
             var stats = AtlantisRankScale.ScaleHp(
                 AtlantisSpawnBalancePolicy.Resolve(party, wave.StageIndex + 1, slot.Rank), slot.Rank);
+            // E4: then the monster's own hand-edit percent
+            stats = stats with { MaximumHealth = Godswar.Server.Application.World.MonsterTemplatePercent.ScaleHp(205, template.TemplateKey, stats.MaximumHealth) };
             var definition = CreateAtlantisSpawn(nextObjectId++, template, identity, stats);
             definition.Validate(205);
             return definition;

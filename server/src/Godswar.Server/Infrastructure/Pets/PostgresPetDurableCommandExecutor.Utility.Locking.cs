@@ -134,7 +134,7 @@ internal sealed partial class PostgresPetDurableCommandExecutor
         await using var command = CreateCommand(
             """
             SELECT candidate.slot_index::integer
-            FROM generate_series(0, 95) candidate(slot_index)
+            FROM generate_series(0, @lastOpenSlot) candidate(slot_index)
             WHERE NOT EXISTS (
                 SELECT 1
                 FROM public.character_items item
@@ -148,6 +148,8 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             connection,
             transaction);
         command.Parameters.AddWithValue("characterId", characterId);
+        command.Parameters.AddWithValue("lastOpenSlot", // BAGS-RETAIL: open bag pages only
+            await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken) - 1);
         var value = await command.ExecuteScalarAsync(cancellationToken);
         return value is null or DBNull ? null : Convert.ToInt32(value);
     }

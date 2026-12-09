@@ -94,12 +94,14 @@ internal static class HarborAttackCompletionRewardChecks
                      () => Request(run, instance, -1),
                      () => Request(run, instance, 52, members: []),
                      () => Request(run, instance, 52, members: [new(1, 1), new(2, 2), new(3, 3), new(4, 4), new(5, 5), new(6, 6)]),
-                     () => Request(run, instance, 52, members: [new(1, 1), new(2, 1)]),
-                     () => Request(run, instance, 52, members: [new(1, 1), new(1, 2)])
+                     () => Request(run, instance, 52, members: [new(1, 1), new(2, 1)])
                  })
         {
             Check.True(Throws(bad), "invalid evidence is refused");
         }
+        // MULTILOGIN-POLICY ml1: two characters of one account in one run are each paid (distinct characters only).
+        Check.True(Request(run, instance, 52, members: [new(1, 1), new(1, 2)]).CharacterIds.SequenceEqual([1, 2]),
+            "ml1: two characters of one account settle one Bay Under Attack run");
     }
 
     private static bool Throws(Func<object> create)

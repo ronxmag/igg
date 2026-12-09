@@ -75,19 +75,8 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 cancellationToken);
         }
 
-        if (!pet.IsBound)
-        {
-            return await RejectPetAppearanceChangeAsync(
-                connection,
-                transaction,
-                envelope,
-                PetDurableReceiptStatus.PetAppearancePetUnbound,
-                pet,
-                item,
-                target,
-                "summoned_pet_is_unbound",
-                cancellationToken);
-        }
+        // PET-UNBOUND (the admin 26 Nov): unbound pets may change appearance too.
+        // PetAppearancePetUnbound stays decodable for stored receipts.
         if (!pet.IsCarried || !pet.IsSummoned ||
             !string.Equals(
                 pet.ActivityState,
@@ -263,7 +252,6 @@ internal sealed partial class PostgresPetDurableCommandExecutor
               AND species_id = @oldSpeciesId
               AND revision = @expectedRevision
               AND activity_state = 'owned'
-              AND bound
               AND is_carried
               AND is_summoned
               AND NOT contributes_to_character

@@ -59,8 +59,22 @@
   // ------------------------------------------------------------ API
   // GW.api(path) = GET, GW.api(path, body) = POST JSON. Errors throw Error with .status and .data
   // (.data.online for 423 "character online", .data.conflict for 409, .data.refused for 403).
+  // Staged saves (editor overhaul, P1): while GW.saveMode.when is not "now", the next save to a page that can stage
+  // ("stageable" in /api/m) is kept back instead of applied. The server answers 202 with the staged item; the mode
+  // goes back to "Apply now" after one staged save so a later save is never staged by surprise.
+  GW.saveMode = { when: "now", at: null };
+  GW.stageable = {};
+  // A page that appends "cond ? node : null" must never print the word "null" (review: the maxer and the Account tab
+  // did). The browser's own append/prepend turn null into text; skip null, undefined and false everywhere instead.
+  for (const P of [Element.prototype, DocumentFragment.prototype]) for (const k of ["append", "prepend"]) {
+    const orig = P[k];
+    if (orig && !orig.__gwSkipNull) { P[k] = function (...a) { return orig.apply(this, a.filter(x => x !== null && x !== undefined && x !== false)); }; P[k].__gwSkipNull = true; }
+  }
   GW.api = async function (path, body, opts) {
     const o = opts || {};
+    const mod = (String(path).match(/^\/api\/m\/([a-z0-9_]+)\//) || [])[1];
+    if (body !== undefined && body !== null && GW.saveMode.when !== "now" && mod && GW.stageable[mod] && !o.noStage && typeof body === "object" && !Array.isArray(body))
+      body = Object.assign({}, body, { _stage: { when: GW.saveMode.when, at: GW.saveMode.at } });
     const init = body !== undefined && body !== null
       ? { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": GW.CSRF }, body: JSON.stringify(body) }
       : {};
@@ -68,6 +82,12 @@
     try { r = await fetch(path, init); } catch (e) { const err = new Error("the editor did not answer (is the SSH tunnel up?)"); err.status = 0; throw err; }
     let j = null;
     try { j = await r.json(); } catch (e) { if (!o.raw) { const err = new Error("bad answer from the editor (HTTP " + r.status + ")"); err.status = r.status; throw err; } }
+    if (r.status === 202 && j && j.staged) {
+      GW.saveMode = { when: "now", at: null };
+      GW.emit && GW.emit("savemode", GW.saveMode);
+      GW.status(j.error, "warn");
+      const err = new Error(j.error); err.status = 202; err.staged = j.staged; err.data = j; throw err;
+    }
     if (!r.ok || (j && j.error && !o.allowError)) {
       const err = new Error((j && j.error) || ("HTTP " + r.status)); err.status = r.status; err.data = j || {}; throw err;
     }

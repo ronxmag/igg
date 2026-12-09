@@ -212,6 +212,14 @@ internal static partial class MedusaInstanceOwnershipChecks
             {
                 return current.FullName;
             }
+            // O52: run from the godswar-dev top (the documented gate command),
+            // the server tree is the "server" child; without this the whole
+            // Medusa check failed there before reaching its other steps.
+            if (File.Exists(Path.Combine(
+                    current.FullName, "server", "GodswarServer.sln")))
+            {
+                return Path.Combine(current.FullName, "server");
+            }
         }
 
         throw new InvalidOperationException(

@@ -24,9 +24,10 @@ internal sealed partial class GameClientHandler
     private static readonly string[] OperatorCommandWords =
     [
         "/announce", "/kick", "/mute", "/unmute", "/ban", "/unban",
-        "/goto", "/leave", "/testrun", "/wlclear", "/summon", "/move", "/where", "/instances", "/gm", "/panel", "/**",
+        "/goto", "/leave", "/testrun", "/wlclear", "/summon", "/move", "/where", "/instances", "/maps", "/tp", "/gm", "/panel", "/**",
         "/god", "/walls", "/speed", "/power", "/armor", "/bufflock", "/petlock", "/powers",
         "/buff", "/give", "/bag", "/bind", "/dupe", "/itemset", "/commands", "/mall",
+        "/autoskill", // AUTOSKILL-TALENTS
         .. (ProfessionBlueprintCatalog.Enabled ? new[] { "/craft" } : Array.Empty<string>()) // PROF (q09): GODSWAR_PROFESSIONS=1 only
     ];
 
@@ -88,6 +89,8 @@ internal sealed partial class GameClientHandler
                 "/move" => await OperatorMoveAsync(args, cancellationToken),
                 "/where" => OperatorWhere(args),
                 "/instances" => OperatorInstances(),
+                "/maps" => await OperatorMapsAsync(args, cancellationToken), // GM-TELEPORT
+                "/tp" => await OperatorTeleportToMapAsync(args, cancellationToken), // GM-TELEPORT
                 // The client masks "gm" to "**" before sending, so typing /gm arrives as /**.
                 "/gm" or "/panel" or "/**" => await OperatorOpenPanelAsync(cancellationToken),
                 "/god" => await OperatorTogglePowerAsync(word, args, cancellationToken),
@@ -106,6 +109,7 @@ internal sealed partial class GameClientHandler
                 "/bind" => await OperatorItemFieldAsync(word, args, cancellationToken),
                 "/itemset" => await OperatorItemFieldAsync(word, args, cancellationToken),
                 "/dupe" => await OperatorDuplicateAsync(args, cancellationToken),
+                "/autoskill" => await OperatorAutoskillAsync(args, cancellationToken), // AUTOSKILL-TALENTS
                 "/commands" => OperatorUsage,
                 _ => OperatorUsage
             };
@@ -132,13 +136,14 @@ internal sealed partial class GameClientHandler
     private const string OperatorUsage =
         "/announce <text> | /kick <name> | /mute <name> <minutes> | /unmute <name>\n" +
         "/ban <name> [reason] | /unban <name> | /goto <name> | /leave | /summon <name>\n" +
-        "/move <map> <x> <z> | /where [name] | /instances | /gm | /god on|off | /walls on|off (on = walk through) | /speed <x>|off [@name]\n" +
+        "/move <map> <x> <z> | /maps | /tp <map> | /where [name] | /instances | /bosses | /gm | /god on|off | /walls on|off (on = walk through) | /speed <x>|off [@name]\n" +
         "/power <x>|off | /armor <n>|off | /bufflock on|off | /petlock on|off | /powers [off]\n" +
         "/buff list [hostile] [page] | /buff <skill>|s<status> [minutes] [@name] | /buff info s<status>\n" + // FINALISE2
         "/give <itemId> [qty] [bound] [@name]\n" +
         "/mall [category [page] | next | prev | find <name or id>] (GM Mall shop window)\n" +
         "/bag [name] | /bind <slot> on|off [@name] | /dupe <slot> [@name]\n" +
-        "/itemset <slot> quality|grade|stack|exp <n> [@name] | /level, /talent, /zenergy ... @name";
+        "/itemset <slot> quality|grade|stack|exp <n> [@name] | /level, /talent, /zenergy ... @name\n" +
+        "/autoskill [@name] (best skills for the level + best-for-class talents)"; // AUTOSKILL-TALENTS
 
     // ---- logging -----------------------------------------------------------
 
@@ -367,22 +372,31 @@ internal sealed partial class GameClientHandler
             character.AccountId,
             OperatorControls.AccountStatusBanned,
             cancellationToken);
-        var online = _registry.FindOnlineAccount(character.AccountId);
-        if (online is not null)
+        // MULTILOGIN H5: every window of the account goes, in the world or on the character list.
+        var online = _registry.FindOnlineAccountSessions(character.AccountId);
+        foreach (var context in online)
         {
-            await TryNotifyAsync(online, "This account has been banned.", cancellationToken);
-            online.Session.EndHint ??= "banned"; // W6A
-            online.Session.Disconnect();
+            await TryNotifyAsync(context, "This account has been banned.", cancellationToken);
+        }
+        var sessions = online.Select(static context => context.Session)
+            .Concat(_registry.GetAccountSessions(character.AccountId))
+            .Distinct()
+            .ToArray();
+        foreach (var session in sessions)
+        {
+            session.EndHint ??= "banned"; // W6A
+            session.Disconnect();
         }
 
         await LogOperatorAsync(
             "ban",
             character.CharacterName,
             $"account={character.AccountId} username={character.Username} " +
-            $"kicked={online is not null} reason='{reason}'",
+            $"kicked={sessions.Length > 0} reason='{reason}'" +
+            (sessions.Length > 1 ? $" windows={sessions.Length}" : string.Empty),
             cancellationToken);
         return $"account {character.Username} ({character.CharacterName}) is banned" +
-            (online is not null ? " and was disconnected" : string.Empty);
+            (sessions.Length > 0 ? " and was disconnected" : string.Empty);
     }
 
     private async Task<string> OperatorUnbanAsync(string[] args, CancellationToken cancellationToken)
@@ -1134,29 +1148,8 @@ internal sealed partial class GameClientHandler
         return result.Detail;
     }
 
-    private static short ReadItemStackCap(string statsJson)
-    {
-        try
-        {
-            using var document = JsonDocument.Parse(statsJson);
-            if (document.RootElement.TryGetProperty("Overlap", out var overlap) &&
-                short.TryParse(
-                    overlap.ValueKind == JsonValueKind.String ? overlap.GetString() : overlap.GetRawText(),
-                    NumberStyles.None,
-                    CultureInfo.InvariantCulture,
-                    out var cap) &&
-                cap >= 1)
-            {
-                // The wire carries the stack in one byte.
-                return Math.Min(cap, (short)255);
-            }
-        }
-        catch (JsonException)
-        {
-        }
-
-        return 1;
-    }
+    // ITEM-STACKS: the shared reader clamps to 99 (the admin's hard rule: no stack above 99 anywhere).
+    private static short ReadItemStackCap(string statsJson) => ItemStackRule.ReadCap(statsJson);
 
     private async Task<string> OperatorBagAsync(string[] args, CancellationToken cancellationToken)
     {
@@ -1373,6 +1366,7 @@ internal sealed partial class GameClientHandler
                     adminEdit,
                     cancellationToken),
                 OperatorMarriageRefreshAction => await ApplyMarriageRefreshAsync(cancellationToken), // MARRIAGE
+                OperatorAutoskillAction => await ApplyAutoskillHereAsync(cancellationToken), // AUTOSKILL-TALENTS
                 PetDispatchDueAction => await CompleteDuePetDispatchesAsync(cancellationToken), // W3 Magic Bell
                 PrizeChestDeliveryAction => await NotifyPrizeChestDeliveryAsync(cancellationToken), // W5-F
                 _ => "unknown action"

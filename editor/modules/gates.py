@@ -19,11 +19,11 @@ Server side (finalise2 P1 build, branch f2-p1-gates, GodsWar-2.51/Polish/reborn-
 Times are REALM time: Australia/Brisbane (AEST) on live (the admin F-04).
 Before the P1 server build runs, GET /gate-content is missing: the page then says so and saves nothing.
 """
-from . import common, world as W
+from . import common, world as W, _b10_applies as B10
 from .common import Bad, lit
 
 M = common.module(
-    "gates", "Gates: levels & opening times",
+    "gates", "Levels & opening times",
     icon={"sprite": 684},
     order=26,
     status="ready",
@@ -36,6 +36,11 @@ TABLE = "level_band_overrides"
 WINDOWS = "event_schedule_overrides"
 MODES = ("compiled", "always", "windows", "closed")
 LEVEL_CAP = 200
+# server rates that also move a gate's times or entry (B6: shown beside the gates they touch; edited on Server rates)
+RELATED = {"battlefield": ["event.battlefield_minutes", "event.battlefield_shift_hours", "event.pindus_always_open",
+                           "event.nimini_always_open", "event.lelantine_always_open", "battlefield.pindus_band",
+                           "battlefield.pindus_igg_times", "battlefield.nimini_igg_times"],
+           "event": ["troy.entry"], "all": ["gm.obey_gates"]}
 WINDOW_MAX = 42
 
 
@@ -47,7 +52,7 @@ def _parts(gate, activity):
 def _describe(ctx):
     port = common.mgmt_port(ctx.app)
     if not port:
-        return None, "no game server management port is configured for this database"
+        return None, "Game server not connected"
     try:
         st, doc = common._http("GET", port, "/gate-content", timeout=8.0)
     except Exception as e:  # noqa: BLE001
@@ -82,6 +87,15 @@ def overview(ctx):
             g["evidence_stored"], g["evidence"] = g["evidence"], common.plain_note(g["evidence"])
         g["note"] = (notes or {}).get(g["key"], "")
         g["version"] = W._version(ctx, _parts(g["key"], g["window_activity"])) if ready else None
+    keys = sorted({k for v in RELATED.values() for k in v})
+    try:
+        vals = W._q(ctx, "(SELECT coalesce(json_object_agg(rate_key, value), '{}') FROM server_rates WHERE rate_key = ANY(ARRAY[%s]))"
+                    % ",".join(lit(k) for k in keys)) or {}
+    except Exception:          # noqa: BLE001 - a database without server_rates still shows the gates
+        vals = {}
+    doc["related"] = {g: [dict(B10.info(k), value=(str(vals[k]) if k in vals else None)) for k in ks] for g, ks in RELATED.items()}
+    doc["applies_info"] = B10.many(["level_band_overrides", "event_schedule_overrides", "compiled_gates", "client_text", "gm.obey_gates"])
+    doc["catalogue"] = B10.CATALOGUE
     doc.update(ready=ready, applies="hot_reload",
                why_missing=None if ready else "The table %s has no schedule_mode / gm_bypass columns yet: the P1 server build adds "
                                               "them at start-up." % TABLE)

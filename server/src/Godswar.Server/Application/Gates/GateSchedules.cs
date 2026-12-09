@@ -29,6 +29,15 @@ internal static class GateSchedules
         {
             return LegacyInstanceAdmissionPolicy.CheckSchedule(warrior.EntryKind, calendar, instant) == LegacyInstanceScheduleStatus.Open;
         }
+        // ENDGAME: the Isles of the Titans' three difficulties follow their own instance kinds.
+        if (TitanIslesPolicy.Difficulties.FirstOrDefault(difficulty => difficulty.GateKey == key) is { } titans)
+        {
+            return LegacyInstanceAdmissionPolicy.CheckSchedule(titans.EntryKind, calendar, instant) == LegacyInstanceScheduleStatus.Open;
+        }
+        if (key == HemlockIslePolicy.GateKey) // HEMLOCK: its own instance kind
+        {
+            return LegacyInstanceAdmissionPolicy.CheckSchedule(InstanceCallerEntryKind.HemlockIsle, calendar, instant) == LegacyInstanceScheduleStatus.Open;
+        }
         switch (key)
         {
             case "battlefield.pindus":
@@ -66,6 +75,9 @@ internal static class GateSchedules
                 return ZeusGiftPolicy.IsLuckWindow(DateOnly.FromDateTime(realm), TimeOnly.FromDateTime(realm));
             case GateKeys.ZeusClaim:
                 return ZeusGiftPolicy.IsClaimWindow(DateOnly.FromDateTime(realm), TimeOnly.FromDateTime(realm));
+            case Godswar.Server.Application.North.DelphiThebesPortals.GateKey: // DELPHI-THEBES: shut while the switch is off
+                return Godswar.Server.Application.North.DelphiThebesPortals.IsEnabled &&
+                    GateRules.IsOpen(key, realm, () => GateRules.CompiledWindowsOpen(key, realm));
             default:
                 // Ordinary transporters (Mycenae has compiled windows), Medusa, Cursed Zone 2.
                 return GateRules.IsOpen(key, realm, () => GateRules.CompiledWindowsOpen(key, realm));

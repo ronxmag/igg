@@ -164,9 +164,9 @@ internal static class PostgresLoginAwardIntegrationChecks
     private static async Task<int> CreateCharacterAsync(NpgsqlDataSource source, int accountId, string name, int level, int realm)
     {
         await using var command = source.CreateCommand("""
-            INSERT INTO public.character_base(account_id,server_id,name,gender,camp,profession,fighter_job_lv,
+            INSERT INTO public.character_base(bag_num, account_id,server_id,name,gender,camp,profession,fighter_job_lv,
                 fighter_job_exp,"SkillExp","SkillPoint",belief,"Map","Pos_X","Pos_Z","MaxHP","curHP","MaxMP","curMP",character_slot)
-            VALUES(@a,@realm,@n,'male',1,0,@l,0,0,10,1,1,165,-97,1500,1500,177,177,0) RETURNING id;
+            VALUES(4, @a,@realm,@n,'male',1,0,@l,0,0,10,1,1,165,-97,1500,1500,177,177,0) RETURNING id;
             """);
         command.Parameters.AddWithValue("a", accountId);
         command.Parameters.AddWithValue("n", name);

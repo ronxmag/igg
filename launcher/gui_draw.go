@@ -12,6 +12,7 @@ import (
 	"image/png"
 	"math"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"unsafe"
@@ -33,6 +34,7 @@ var iggAssets embed.FS
 var (
 	artOnce sync.Once
 	art     map[string]*image.RGBA
+	artName = map[*image.RGBA]string{} // HIDPI 1.0.7: which art an image is, to find its @2x / @3x versions
 )
 
 func artImg(name string) *image.RGBA {
@@ -40,8 +42,8 @@ func artImg(name string) *image.RGBA {
 		art = map[string]*image.RGBA{}
 		ents, _ := iggAssets.ReadDir("assets/igg")
 		for _, e := range ents {
-			if !strings.HasSuffix(e.Name(), ".png") {
-				continue
+			if !strings.HasSuffix(e.Name(), ".png") || strings.Contains(e.Name(), "@") {
+				continue // @2x / @3x copies are decoded only when a high-DPI frame needs them (scaledArt)
 			}
 			b, _ := iggAssets.ReadFile("assets/igg/" + e.Name())
 			im, err := png.Decode(bytes.NewReader(b))
@@ -50,7 +52,9 @@ func artImg(name string) *image.RGBA {
 			}
 			rgba := image.NewRGBA(im.Bounds())
 			draw.Draw(rgba, rgba.Bounds(), im, im.Bounds().Min, draw.Src)
-			art[strings.TrimSuffix(e.Name(), ".png")] = rgba
+			name := strings.TrimSuffix(e.Name(), ".png")
+			art[name] = rgba
+			artName[rgba] = name
 		}
 	})
 	return art[name]
@@ -67,6 +71,8 @@ func scaleFromEnv(def int) int {
 		return 1
 	case "2":
 		return 2
+	case "3":
+		return 3
 	}
 	return def
 }
@@ -280,6 +286,22 @@ var (
 	scaled   = map[[2]uintptr]*image.RGBA{}
 )
 
+// hiArt decodes assets/igg/NAME@Nx.png (nil when there is none); scaledArt caches what it makes from it, so each copy is
+// decoded at most once and only on a screen that uses it (review: decoding them all at start cost ~25 MB).
+func hiArt(name string, n int) *image.RGBA {
+	b, err := iggAssets.ReadFile("assets/igg/" + name + "@" + strconv.Itoa(n) + "x.png")
+	if err != nil {
+		return nil
+	}
+	im, err := png.Decode(bytes.NewReader(b))
+	if err != nil {
+		return nil
+	}
+	rgba := image.NewRGBA(im.Bounds())
+	draw.Draw(rgba, rgba.Bounds(), im, im.Bounds().Min, draw.Src)
+	return rgba
+}
+
 func scaledArt(src *image.RGBA) *image.RGBA {
 	if uiScale == 1 {
 		return src
@@ -292,7 +314,22 @@ func scaledArt(src *image.RGBA) *image.RGBA {
 	}
 	b := src.Bounds()
 	s := image.NewRGBA(image.Rect(0, 0, b.Dx()*uiScale, b.Dy()*uiScale))
-	xdraw.CatmullRom.Scale(s, s.Bounds(), src, b, xdraw.Src, nil)
+	// HIDPI 1.0.7: an upscaled copy shipped beside the art (name@2x.png / name@3x.png, cleaned by hand) wins over
+	// scaling the 1x art here; the nearest larger copy is preferred, then a smaller one.
+	from := src
+	if name, ok := artName[src]; ok {
+		for _, n := range []int{uiScale, uiScale + 1, 3, 2} {
+			if v := hiArt(name, n); v != nil && n > 1 {
+				from = v
+				break
+			}
+		}
+	}
+	if from.Bounds().Size() == s.Bounds().Size() {
+		draw.Draw(s, s.Bounds(), from, from.Bounds().Min, draw.Src)
+	} else {
+		xdraw.CatmullRom.Scale(s, s.Bounds(), from, from.Bounds(), xdraw.Src, nil)
+	}
 	scaled[k] = s
 	return s
 }

@@ -449,7 +449,8 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor :
     private sealed record LockedCharacter(
         int Capacity,
         long WarehouseRevision,
-        long InventoryRevision);
+        long InventoryRevision,
+        int OpenKitBagSlots); // BAGS-RETAIL
 
     private sealed record LockedItem(
         long ItemInstanceId,

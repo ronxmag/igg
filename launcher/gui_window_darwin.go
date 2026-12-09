@@ -10,6 +10,8 @@ void gwuiRun(int w, int h, const char *title);
 void gwuiPresent(const void *rgba, int w, int h);
 void gwuiQuit(void);
 int gwuiScale(void);
+void gwuiSetIcon(const void *png, int n);
+void gwuiScreenPoints(int *w, int *h);
 */
 import "C"
 
@@ -46,6 +48,14 @@ func runWindow(w, h int, title string, onEvent func(kind, x, y int) bool, ready 
 		uiScale = scaleFromEnv(2)
 	} else {
 		uiScale = scaleFromEnv(1)
+	}
+	if png, err := iggAssets.ReadFile("assets/igg/appicon.png"); err == nil && len(png) > 0 { // ICON (1.0.6)
+		C.gwuiSetIcon(unsafe.Pointer(&png[0]), C.int(len(png)))
+	}
+	{ // DISPLAY 1.0.7: read the screen once, here on the main thread (AppKit), for the window-size choices
+		var sw, sh C.int
+		C.gwuiScreenPoints(&sw, &sh)
+		screenPoints = func() (int, int) { return int(sw), int(sh) }
 	}
 	t := C.CString(title)
 	defer C.free(unsafe.Pointer(t))

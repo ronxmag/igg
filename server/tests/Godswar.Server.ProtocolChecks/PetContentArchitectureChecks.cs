@@ -29,6 +29,7 @@ internal static partial class PetContentArchitectureChecks
         {
             "src/Godswar.Server/Application/Pets/PinnedPetContentCatalog.Validation.cs",
             "src/Godswar.Server/Infrastructure/Items/PetMagicJadeItemContentBaseline.cs",
+        "src/Godswar.Server/Infrastructure/Items/PetWardrobeJadeItemContentBaseline.cs", // WARDROBE-JADES cold item baseline
             "src/Godswar.Server/Infrastructure/Pets/PetContentBaseline.cs",
             "src/Godswar.Server/Infrastructure/Pets/PetMergeRankContentBaseline.cs",
             "src/Godswar.Server/State/PetAddedSavvyPolicy.cs",

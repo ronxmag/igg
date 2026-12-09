@@ -191,7 +191,7 @@ internal static partial class Program
             209, 210, 210
         ];
 
-        var packet = PacketBuilder.AfterLogin();
+        var packet = PacketBuilder.AfterLogin(titanIsles: false);
         Check.Equal(2772, packet.Length, "login bootstrap stream length");
         Check.Equal(
             "AD4125D3F759C969487EC5C89EA3AB2D41646D073AB4BBAA88D1B3082C95EB84",

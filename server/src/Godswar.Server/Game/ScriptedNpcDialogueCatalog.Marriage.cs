@@ -301,6 +301,16 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        // MULTILOGIN-POLICY ml2: with account.multi_login = 1 two characters of one account may marry.
+        if (partner.AccountId == me.AccountId && !Godswar.Server.Application.Accounts.MultiLoginRates.Enabled)
+        {
+            // MULTILOGIN D2: two characters of one account cannot get engaged.
+            await SendMarriageLogAsync("You cannot get engaged to a character of your own account.", turn.Token);
+            await turn.Reply();
+            Console.WriteLine($"[marriage] proposal refused groom={me.Name} bride={partner.CharacterName}: same account");
+            return;
+        }
+
         if (await turn.Store.GetActiveAsync(partner.CharacterId, turn.Token) is not null)
         {
             await turn.Reply(MarriagePolicy.EngageAlreadyLinked);
@@ -548,8 +558,12 @@ internal sealed partial class GameClientHandler
             announcement = announcement[..PacketBuilder.CenteredAnnouncementMaximumTextLength];
         }
 
-        var delivered = await _registry.BroadcastToAllSessionsAsync(
-            PacketBuilder.CenteredAnnouncement(announcement), turn.Token, "MarriageWeddingNotice");
+        var delivered = Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.Marriage, out var alert) // IG2: the admin's row
+            ? await _registry.DeliverSystemAlertAsync(alert, announcement, null, "MarriageWeddingNotice", turn.Token,
+                allSessions: true) // the same sessions as BroadcastToAllSessionsAsync
+            : await _registry.BroadcastToAllSessionsAsync(
+                PacketBuilder.CenteredAnnouncement(announcement), turn.Token, "MarriageWeddingNotice");
         await SendMarriageLogAsync("You are now married. Ask Cupid for your wedding gift.", turn.Token);
         await SendMarriageLogToAsync(row.GroomId, "You are now married. Ask Cupid for your wedding gift.", turn.Token);
         Console.WriteLine($"[marriage] wedding announced to {delivered} sessions");
@@ -824,6 +838,7 @@ internal sealed partial class GameClientHandler
         _character.BindingGold = fresh.BindingGold;
         _character.MedusaHonorPoints = fresh.MedusaHonorPoints;
         _character.MedusaRewardRevision = Math.Max(_character.MedusaRewardRevision, fresh.MedusaRewardRevision);
+        _character.Reputation = fresh.Reputation; // REPUTATION-FEATURES (W59): the fines may take prestige
         _character.KitBag = fresh.KitBag;
         _character.OwnedTitleIds = fresh.OwnedTitleIds;
         _character.SelectedTitleId = fresh.SelectedTitleId;
@@ -835,6 +850,10 @@ internal sealed partial class GameClientHandler
 
         await SendKitBagRefreshAsync(cancellationToken);
         await _session.SendAsync(BuildLocalPlayerStatusUpdate(), cancellationToken, "MarriageStatus");
+        if (PacketBuilder.PlayerDetail(_character) is { Length: > 0 } detail) // W59: Honor and Repu rows
+        {
+            await _session.SendAsync(detail, cancellationToken, "MarriageDetail", framed: false);
+        }
         if (_registry.TryGetCharacterContext(_character.Id, out var self))
         {
             await PublishMarriageTitlesAsync(self, cancellationToken);
@@ -869,7 +888,7 @@ internal sealed partial class GameClientHandler
         }
 
         await context.Session.SendAsync(
-            PacketBuilder.MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds),
+            PacketBuilder.MedusaDesignationInfo(character),
             cancellationToken,
             "MarriageTitleList");
         var title = PacketBuilder.PlayerTitleInfo(character, context.ObjectId);

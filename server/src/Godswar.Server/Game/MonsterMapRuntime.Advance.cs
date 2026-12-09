@@ -34,6 +34,7 @@ internal sealed partial class MonsterMapRuntime
             {
                 if (!monster.IsAlive)
                 {
+                    monster.RetireRequested = false; // IG3: a retire asked for before a kill never touches the next spawn
                     ValidateRespawnState(monster);
                     if (deathsAnnouncedThisTick.Contains(monster.Definition.ObjectId))
                     {
@@ -64,6 +65,17 @@ internal sealed partial class MonsterMapRuntime
                     }
 
                     continue;
+                }
+
+                // IG3: a GM respawn of a live boss, taken before combat (see the ECS runtime).
+                if (monster.RetireRequested)
+                {
+                    monster.RetireRequested = false;
+                    if (ShouldRetireReturnedMonster(monster))
+                    {
+                        updates.Add(RetireReturnedMonster(monster, now));
+                        continue;
+                    }
                 }
 
                 // ROUND3: passive actors still process lifecycle above, never combat or patrol.

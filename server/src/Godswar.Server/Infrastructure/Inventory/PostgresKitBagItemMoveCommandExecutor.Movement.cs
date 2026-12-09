@@ -275,7 +275,57 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
                 "The moved item has no authoritative final state.");
     }
 
+    /// <summary>
+    /// ITEM-STACKS: the merge of a Stacked move. The shared PostgresKitBagStackMerge writes it (target filled to
+    /// min(Overlap, 99), source lowered or deleted, kitbag-stack-merge audit rows); this reads the final states for the
+    /// ledger. A null source state means the source row is gone (ledger 'delete').
+    /// </summary>
+    private async Task<MovementStates> MergeItemsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int characterId,
+        LockedKitBagSlots slots,
+        int sourceSlot,
+        int destinationSlot,
+        CancellationToken cancellationToken)
+    {
+        var source = slots.Source ??
+            throw new InvalidDataException("The merge source item is missing.");
+        var destination = slots.Destination ??
+            throw new InvalidDataException("The merge destination item is missing.");
+        if (!await PostgresKitBagStackMerge.TryMergeAsync(
+                connection,
+                transaction,
+                source.ItemInstanceId,
+                destination.ItemInstanceId,
+                cancellationToken))
+        {
+            throw new InvalidDataException("The planned kit-bag merge was refused.");
+        }
+
+        var destinationAfter = await ReadFullItemStateAsync(
+            connection,
+            transaction,
+            characterId,
+            destination.ItemInstanceId,
+            destinationSlot,
+            cancellationToken);
+        await using var read = CreateCommand(
+            """
+            SELECT to_jsonb(character_items)::text
+            FROM public.character_items
+            WHERE id = @itemInstanceId AND user_id = @characterId AND item_location = 1 AND slot_index = @slot;
+            """,
+            connection,
+            transaction);
+        read.Parameters.AddWithValue("itemInstanceId", source.ItemInstanceId);
+        read.Parameters.AddWithValue("characterId", characterId);
+        read.Parameters.AddWithValue("slot", checked((short)sourceSlot));
+        var sourceAfter = await read.ExecuteScalarAsync(cancellationToken) as string;
+        return new MovementStates(sourceAfter, destinationAfter);
+    }
+
     private sealed record MovementStates(
-        string SourceAfterState,
+        string? SourceAfterState,
         string? DestinationAfterState);
 }

@@ -65,7 +65,7 @@ internal static class LegacyByteTransportChecks
 
     private static async Task CheckCapturedGameBootstrapAsync()
     {
-        var capturedClear = PacketBuilder.AfterLogin();
+        var capturedClear = PacketBuilder.AfterLogin(titanIsles: false);
         Check.Equal(2772, capturedClear.Length, "captured game bootstrap length");
         Check.Equal(
             CapturedBootstrapClearSha256,

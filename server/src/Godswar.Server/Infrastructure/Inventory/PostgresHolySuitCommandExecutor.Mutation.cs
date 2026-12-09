@@ -47,7 +47,7 @@ internal sealed partial class PostgresHolySuitCommandExecutor
             await AdvanceDailyUsageAsync(
                 connection,
                 transaction,
-                context.Subject.AccountId,
+                context.Subject.CharacterId, // MULTICHAR mc3: per character
                 character.RealmId,
                 daily,
                 plan.DailyStoredExperienceAfter,
@@ -448,7 +448,7 @@ internal sealed partial class PostgresHolySuitCommandExecutor
     private async Task AdvanceDailyUsageAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
-        int accountId,
+        int characterId,
         Godswar.Server.Domain.World.Instances.RealmId realmId,
         DailyUsage daily,
         long after,
@@ -460,7 +460,7 @@ internal sealed partial class PostgresHolySuitCommandExecutor
             SET stored_exp = @after,
                 operation_count = operation_count + 1,
                 updated_at = now()
-            WHERE account_id = @accountId
+            WHERE character_id = @characterId
               AND realm_id = @realmId
               AND usage_day = @usageDay
               AND stored_exp = @before;
@@ -468,7 +468,7 @@ internal sealed partial class PostgresHolySuitCommandExecutor
             connection,
             transaction);
         command.Parameters.AddWithValue("after", after);
-        command.Parameters.AddWithValue("accountId", accountId);
+        command.Parameters.AddWithValue("characterId", characterId);
         command.Parameters.AddWithValue("realmId", realmId.Value);
         command.Parameters.AddWithValue("usageDay", daily.UsageDay);
         command.Parameters.AddWithValue("before", daily.StoredExperience);

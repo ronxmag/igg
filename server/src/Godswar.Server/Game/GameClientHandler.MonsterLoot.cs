@@ -37,6 +37,7 @@ internal sealed partial class GameClientHandler
             return false;
         }
 
+        _registry.MarkMonsterLootOpened(_session, corpseObjectId, dropIndex);
         MonsterLootTrace.Log(
             $"source-open character={_character.Name} corpse={corpseObjectId} dropIndex={dropIndex}");
         await _session.SendAsync(
@@ -211,6 +212,7 @@ internal sealed partial class GameClientHandler
             MonsterLootTrace.Log(
                 $"picked character={_character.Name} item={reservation.ItemId} quantity={reservation.Quantity} slot={slot} corpse={reservation.MonsterObjectId}");
             await SendNextMonsterLootPageAsync(nextPage, cancellationToken);
+            await RaiseLootSystemAlertAsync(reservation, cancellationToken); // IG2: new alerts (off by default)
         }
         finally
         {
@@ -334,6 +336,7 @@ internal sealed partial class GameClientHandler
             Console.WriteLine(
                 $"[loot] picked character={_character.Name} monster={monsterObjectId} item={reservation.ItemId} quantity={reservation.Quantity}");
             await SendNextMonsterLootPageAsync(nextPage, cancellationToken);
+            await RaiseLootSystemAlertAsync(reservation, cancellationToken); // IG2: new alerts (off by default)
         }
         finally
         {

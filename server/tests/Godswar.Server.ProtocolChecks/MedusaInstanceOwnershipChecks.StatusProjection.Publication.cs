@@ -382,9 +382,54 @@ internal static partial class MedusaInstanceOwnershipChecks
                 interrupted.AsSpan(4)));
     }
 
+    // O52: the fixture's monster tick admits a burst of 10020 appearance
+    // frames as exact batches whose transport writes finish after the call
+    // returns, so "Available == 0" could be read mid-flush and a later read
+    // took a stale 10020 for the frame under test (about 1 run in 5). The
+    // drain now sends a fence frame through the same FIFO reliable egress
+    // and reads up to it: every frame admitted before the drain is consumed.
+    private const ushort MedusaDrainFenceOpcode = 0x7DF0;
+    private static uint _medusaDrainFenceNonce;
+
     private static async Task DrainMedusaPacketsAsync(
         RuntimePolicySessionSocket socket)
     {
+        var nonce = Interlocked.Increment(ref _medusaDrainFenceNonce);
+        var fence = new byte[8];
+        BinaryPrimitives.WriteUInt16LittleEndian(fence, (ushort)fence.Length);
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            fence.AsSpan(2),
+            MedusaDrainFenceOpcode);
+        BinaryPrimitives.WriteUInt32LittleEndian(fence.AsSpan(4), nonce);
+        var fenced = false;
+        if (!socket.Session.IsDisconnected)
+        {
+            try
+            {
+                await socket.Session.SendAsync(fence, CancellationToken.None);
+                fenced = true;
+            }
+            catch (Exception)
+            {
+                // A terminal session sends nothing more; fall back below.
+            }
+        }
+
+        if (fenced)
+        {
+            while (true)
+            {
+                var packet = await socket.ReadPacketAsync();
+                if (packet.Length == fence.Length &&
+                    MedusaPacketOpcode(packet) == MedusaDrainFenceOpcode &&
+                    BinaryPrimitives.ReadUInt32LittleEndian(
+                        packet.AsSpan(4)) == nonce)
+                {
+                    return;
+                }
+            }
+        }
+
         while (socket.Available > 0)
         {
             _ = await socket.ReadPacketAsync();

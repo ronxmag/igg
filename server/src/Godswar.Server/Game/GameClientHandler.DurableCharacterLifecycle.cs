@@ -327,7 +327,12 @@ internal sealed partial class GameClientHandler
                 await _session.SendAsync(PacketBuilder.CreateRoleNameUnavailable(), cancellationToken,
                     "DurableCreateRoleNameUnavailable");
             }
-            await SendCharacterPreviewAsync(cancellationToken);
+            else
+            {
+                // CHARNAMES: a 10002 right after the name-unavailable reply closes the client's
+                // "Unavailable name" box, so only other failures resend the preview.
+                await SendCharacterPreviewAsync(cancellationToken);
+            }
         }
 
         // The secure result envelope is the secure transport's own acknowledgement;
@@ -357,7 +362,25 @@ internal sealed partial class GameClientHandler
 
         CommandMetrics.RecordUnsupportedLegacyIdentity(
             CommandFamily.CharacterCreate);
-        if (!_characterSnapshotLoaded ||
+        // MULTICHAR: with a slot limit above 1 an account that already has characters may create another until the
+        // limit; at 1 the old rule stands (a loaded character means the single slot is taken).
+        var slotLimit = Application.Characters.CharacterSlotLimits.Effective;
+        if (slotLimit > 1 && _characterSnapshotLoaded && !_characterEntryCommitted &&
+            !_session.IsSecure && _session.GatewayWorldAdmission is null)
+        {
+            if (_characterRoster.Count >= slotLimit)
+            {
+                CommandMetrics.Record(
+                    CommandFamily.CharacterCreate,
+                    CommandIdentityStrength.UnsupportedLegacyRetry,
+                    CommandOutcome.PreconditionFailed);
+                Console.WriteLine(
+                    $"[characters] create refused account={_account.Id}: {_characterRoster.Count} of {slotLimit} slots used");
+                await SendCreateRoleSlotsFullAsync(cancellationToken);
+                return;
+            }
+        }
+        else if (!_characterSnapshotLoaded ||
             _character is not null ||
             _characterLoadSnapshot is not null ||
             _characterSnapshotBootstrapPending)
@@ -391,7 +414,20 @@ internal sealed partial class GameClientHandler
                 CommandIdentityStrength.UnsupportedLegacyRetry, CommandOutcome.PreconditionFailed);
             await _session.SendAsync(PacketBuilder.CreateRoleNameUnavailable(), cancellationToken,
                 "CreateRoleNameUnavailable");
-            await SendCharacterPreviewAsync(cancellationToken);
+            // CHARNAMES (25 Nov): no 10002 preview after the name-unavailable reply. The 2.51 client
+            // closes its "Unavailable name" box when a 10002 follows (seen in the real client), and the
+            // slot is still empty, so the BlankUser it already has stays right.
+            return;
+        }
+        catch (CharacterSlotsFullException full) // MULTICHAR: the limit was reached meanwhile
+        {
+            CommandMetrics.Record(
+                CommandFamily.CharacterCreate,
+                CommandIdentityStrength.UnsupportedLegacyRetry,
+                CommandOutcome.PreconditionFailed);
+            Console.WriteLine(
+                $"[characters] create refused account={_account.Id}: {full.Message}");
+            await SendCreateRoleSlotsFullAsync(cancellationToken);
             return;
         }
         catch (CharacterSlotOccupiedException)
@@ -400,6 +436,10 @@ internal sealed partial class GameClientHandler
                 CommandFamily.CharacterCreate,
                 CommandIdentityStrength.UnsupportedLegacyRetry,
                 CommandOutcome.PreconditionFailed);
+            if (!await TryRefreshCharacterRosterAsync("compatibility_create_conflict", cancellationToken))
+            {
+                return;
+            }
             await RefreshCharacterSnapshotAsync(
                 "compatibility_create_conflict",
                 cancellationToken);
@@ -407,6 +447,17 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        // MULTICHAR: the new character joins the roster and becomes the selection (when there is a choice). With the
+        // creation-order list (W42 mc1) it is the last row; whatever row the client highlights, its 10006 names the
+        // character and SelectCharacterForEntryAsync switches to it.
+        if (!await TryRefreshCharacterRosterAsync("compatibility_create", cancellationToken))
+        {
+            return;
+        }
+        if (HasCharacterChoice)
+        {
+            _selectedCharacterId = created.Id;
+        }
         if (!await RefreshCharacterSnapshotAsync(
                 "compatibility_create",
                 cancellationToken))
@@ -456,13 +507,18 @@ internal sealed partial class GameClientHandler
             _processRealmId,
             characterName,
             cancellationToken);
+        // MULTICHAR: the roster shrinks; a deleted selection falls back to the first one left in the list (mc1: creation order).
+        if (!await TryRefreshCharacterRosterAsync("compatibility_delete", cancellationToken))
+        {
+            return;
+        }
         if (!await RefreshCharacterSnapshotAsync(
                 "compatibility_delete",
                 cancellationToken))
         {
             return;
         }
-        if (!deleted || _character is not null)
+        if (!deleted || (_characterRoster.Count == 0 && _character is not null))
         {
             CommandMetrics.Record(
                 CommandFamily.CharacterDelete,

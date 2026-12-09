@@ -61,7 +61,8 @@ internal sealed partial class GameClientHandler
             return true;
         }
 
-        if (!RookieGrowthCatalog.IsMet(id, sub, character))
+        var usePrestige = ReputationFeatures.UsePrestige; // W59: one read for the goal and the reward
+        if (!RookieGrowthCatalog.IsMet(id, sub, character, usePrestige))
         {
             Console.WriteLine($"[rookie] not met character={character.Name} sub={sub} id={id}");
             if (sub == RookieGrowthCatalog.SubRequestComplete)
@@ -76,7 +77,8 @@ internal sealed partial class GameClientHandler
 
         var zodiacCap = ZodiacEnergyCatalog.GetStorageLimit(Math.Clamp((int)character.ZodiacLevel, 1, 30));
         var outcome = await RunEventsNpcAsync(
-            tx => PayRookieGrowthAsync(tx, reward, zodiacCap), RookieGrowthOutcome.Unavailable, cancellationToken);
+            tx => PayRookieGrowthAsync(tx, reward, zodiacCap, usePrestige), RookieGrowthOutcome.Unavailable,
+            cancellationToken);
         Console.WriteLine($"[rookie] claim character={character.Name} sub={sub} id={id} outcome={outcome}");
         switch (outcome)
         {
@@ -115,7 +117,7 @@ internal sealed partial class GameClientHandler
 
     /// <summary>Records the claim and pays every non-EXP field, or nothing at all.</summary>
     private static async Task<RookieGrowthOutcome> PayRookieGrowthAsync(EventsNpcTransaction tx, RookieGrowthReward reward,
-        int zodiacCap)
+        int zodiacCap, bool usePrestige)
     {
         var recorded = await tx.ScalarAsync(
             "INSERT INTO public.rookie_growth_claims (character_id, entry_id, state) VALUES (@c, @e, @s) " +
@@ -140,13 +142,20 @@ internal sealed partial class GameClientHandler
         if (reward.BindingGold > 0) await tx.AddBindingGoldAsync(reward.BindingGold);
         if (reward.Reputation > 0)
         {
-            // Reputation = the honour balance (as the Exchange Mentor reads it).
-            await tx.ScalarAsync("""
-                UPDATE public.character_base
-                SET medusa_honor_points = LEAST(COALESCE(medusa_honor_points, 0)::bigint + @n, 2147483647)::integer,
-                    medusa_reward_revision = medusa_reward_revision + 1
-                WHERE id = @c;
-                """, ("n", (long)reward.Reputation));
+            // Reputation = the honour balance (as the Exchange Mentor reads it), or with
+            // reputation.features_use_prestige (W59) the real Reputation (prestige), like the entries' own goal.
+            await tx.ScalarAsync(usePrestige
+                ? """
+                  UPDATE public.character_base
+                  SET prestige = LEAST(GREATEST(COALESCE(prestige, 0), 0)::bigint + @n, 2147483647)::integer
+                  WHERE id = @c;
+                  """
+                : """
+                  UPDATE public.character_base
+                  SET medusa_honor_points = LEAST(COALESCE(medusa_honor_points, 0)::bigint + @n, 2147483647)::integer,
+                      medusa_reward_revision = medusa_reward_revision + 1
+                  WHERE id = @c;
+                  """, ("n", (long)reward.Reputation));
         }
 
         if (reward.ConsEnergy > 0)
@@ -167,7 +176,9 @@ internal sealed partial class GameClientHandler
     private static async Task<bool> GrantRookieEquipmentAsync(EventsNpcTransaction tx, RookieGrowthItem item)
     {
         var slot = await tx.ScalarAsync(
-            "SELECT s FROM generate_series(0, @n - 1) AS s WHERE NOT EXISTS (SELECT 1 FROM public.character_items " +
+            // BAGS-RETAIL: the lowest free cell on an open bag page (24 x bag_num), never a locked page.
+            "SELECT s FROM generate_series(0, LEAST(@n, " + KitBagCapacity.OpenSlotsSql("@c") + ") - 1) AS s " +
+            "WHERE NOT EXISTS (SELECT 1 FROM public.character_items " +
             "WHERE user_id = @c AND item_location = @l AND slot_index = s) ORDER BY s LIMIT 1;",
             ("n", RookieKitBagSlots), ("l", RookieKitBagLocation));
         if (slot is not int free) return false;

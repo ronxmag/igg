@@ -125,7 +125,8 @@ internal sealed class MedusaTitleSettlementRequest
         if (members.Length is < MedusaIslandPolicy.MinimumPartySize or
                 > MedusaIslandPolicy.MaximumPartySize ||
             members.Any(static member => !member.IsValid) ||
-            members.Select(static member => member.AccountId).Distinct().Count() !=
+            // MULTILOGIN-POLICY ml1: with account.multi_login = 1 two characters of one account may share a run.
+            !Godswar.Server.Application.Accounts.MultiLoginRates.Enabled && members.Select(static member => member.AccountId).Distinct().Count() !=
                 members.Length ||
             members.Select(static member => member.CharacterId).Distinct().Count() !=
                 members.Length)

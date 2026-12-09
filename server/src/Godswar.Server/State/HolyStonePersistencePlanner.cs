@@ -30,7 +30,8 @@ internal static class HolyStonePersistencePlanner
         int stoneKitBagSlot,
         int destinationKitBagSlot,
         out HolyStonePersistencePlan? plan,
-        out string summary)
+        out string summary,
+        int openSlots) // BAGS-RETAIL: required, 24 x bag_num
     {
         return TryCreate(
             templates,
@@ -44,7 +45,8 @@ internal static class HolyStonePersistencePlanner
             stoneKitBagSlot,
             destinationKitBagSlot,
             out plan,
-            out summary);
+            out summary,
+            openSlots);
     }
 
     public static bool TryCreate(
@@ -59,7 +61,8 @@ internal static class HolyStonePersistencePlanner
         int stoneKitBagSlot,
         int destinationKitBagSlot,
         out HolyStonePersistencePlan? plan,
-        out string summary)
+        out string summary,
+        int openSlots) // BAGS-RETAIL
     {
         plan = null;
         if (!HolyStoneItemMutator.TryApply(
@@ -75,7 +78,8 @@ internal static class HolyStonePersistencePlanner
                 destinationKitBagSlot,
                 out var updatedEquipment,
                 out var updatedKitBag,
-                out summary))
+                out summary,
+                openSlots))
         {
             return false;
         }

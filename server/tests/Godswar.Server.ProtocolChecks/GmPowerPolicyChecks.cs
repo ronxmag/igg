@@ -37,7 +37,8 @@ internal static class GmPowerPolicyChecks
                 "/announce", "/kick", "/mute", "/unmute", "/ban", "/unban", "/goto", "/leave", "/testrun", "/wlclear", "/summon",
                 "/move", "/where", "/instances", "/gm", "/panel", "/**", "/god", "/walls", "/speed", "/power", "/armor",
                 "/bufflock", "/petlock", "/powers", "/buff", "/give", "/bag", "/bind", "/dupe", "/itemset", "/commands",
-                "/mall", "/craft",
+                "/mall", "/craft", "/bosses", // IG3A
+                "/maps", "/tp", // GM-TELEPORT
                 DeveloperProgressionChatCommand.LevelPrefix, DeveloperProgressionChatCommand.TalentPointsPrefix,
                 DeveloperProgressionChatCommand.TalentAliasPrefix, DeveloperProgressionChatCommand.ZodiacEnergyPrefix,
                 DeveloperProgressionChatCommand.ZodiacEnergyAliasPrefix,

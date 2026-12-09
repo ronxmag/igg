@@ -235,7 +235,7 @@ internal static partial class PostgresFocusedGameplayStateIntegrationChecks
     {
         await using var command = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 name,
                 camp,
@@ -243,7 +243,7 @@ internal static partial class PostgresFocusedGameplayStateIntegrationChecks
                 "Map",
                 lifecycle_state
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 @name,
                 0,

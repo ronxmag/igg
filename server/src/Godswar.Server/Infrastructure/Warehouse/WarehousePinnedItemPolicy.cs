@@ -51,7 +51,7 @@ internal static class WarehousePinnedItemPolicy
             throw new InvalidDataException(
                 $"Pinned item {itemId} has no bounded stack cap.");
         }
-        return stackCap;
+        return Godswar.Server.State.ItemStackRule.ClampCap(stackCap); // ITEM-STACKS: never above 99
     }
 
     private static bool TryReadPositiveInteger(

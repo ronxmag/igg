@@ -64,7 +64,8 @@ internal static partial class CharacterSnapshotContract
             CharacterSnapshotLimits.CharacterNameLength,
             "character name");
         RequireUtc(identity.CreatedAtUtc, "character creation time");
-        if (identity.CharacterSlot != 0 ||
+        // MULTICHAR: slots 0..15 (migration 254); the snapshot still holds exactly one character.
+        if (identity.CharacterSlot is < 0 or > 15 ||
             identity.LifecycleVersion < 1 ||
             identity.FactionCrierRevision < 0 ||
             identity.OnlineAwardRevision < 0)
@@ -172,6 +173,11 @@ internal static partial class CharacterSnapshotContract
             loadout.InventoryRevision < 0)
         {
             throw Invalid("Character equipment ranks cannot be negative.");
+        }
+
+        if (loadout.BagPages is < 1 or > 4) // BAGS-RETAIL
+        {
+            throw Invalid("Character bag pages are outside 1-4.");
         }
     }
 

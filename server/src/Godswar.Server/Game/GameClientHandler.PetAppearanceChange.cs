@@ -103,49 +103,18 @@ internal sealed partial class GameClientHandler
             return true;
         }
 
-        var refreshesSummonedModel =
-            current.IsCarried && current.IsSummoned &&
-            !current.ContributesToCharacter;
-        if (!refreshesSummonedModel)
-        {
-            await _session.SendAsync(
-                PacketBuilder.PetAppearanceRefresh(
-                    RequirePetContent(),
-                    current),
-                cancellationToken,
-                "DurablePetAppearanceRefresh");
-            return true;
-        }
-
-        await _session.SendAsync(
-            PacketBuilder.PetOperationResult(
-                checked((uint)current.PetId),
-                PetOperationResultCode.RecallSucceeded),
-            cancellationToken,
-            "DurablePetAppearancePreviousModelRecall");
-
-        // The patched 72-byte 10286 refresh carries the authoritative species
-        // and bound flags without rebuilding the pet list. Stock 10237 is not
-        // safe here: its rebuild causes an unsolicited client Recall.
-        await _session.SendAsync(
-            PacketBuilder.PetAppearanceRefresh(
+        // PET-UNBOUND: Recall, 10237 list, Call Out, world presence while
+        // summoned (no 10286, which printed a false level-up line); 10286
+        // only when the pet is not summoned or a pet is owner-merged.
+        await SendPetRecordRefreshAsync(
+            current,
+            pets,
+            pet => PacketBuilder.PetAppearanceRefresh(
                 RequirePetContent(),
-                current),
-            cancellationToken,
-            "DurablePetAppearanceRefresh");
-
-        await _session.SendAsync(
-            PacketBuilder.PetOperationResult(
-                checked((uint)current.PetId),
-                PetOperationResultCode.CallOutSucceeded),
-            cancellationToken,
-            "DurablePetAppearanceCallOutRefresh");
-        await _session.SendAsync(
-            PacketBuilder.PetWorldPresence(
-                checked((uint)current.PetId),
-                LocalPlayerObjectId),
-            cancellationToken,
-            "DurablePetAppearanceWorldRefresh");
+                pet),
+            "DurablePetAppearance",
+            disposition == PetDurableExecutionDisposition.Committed,
+            cancellationToken);
         return true;
     }
 }

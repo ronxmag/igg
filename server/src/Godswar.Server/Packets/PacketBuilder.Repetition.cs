@@ -207,24 +207,37 @@ internal static partial class PacketBuilder
             // other value makes the client skip the row entirely. Only 0, 1 and 2
             // are ever written; 「在线」 and 「在线(队长)」 deliberately share 1.
             packet[offset + 40] = (byte)member.State;
-            packet[offset + 41] = member.Profession;
-            // +42 and +43 are left untouched. They were tried for the 「(队长)」
-            // suffix and provably do not decide it (the suffix did not move), and
-            // the stock capture only ever shows zero, so nothing is written there.
-            // The suffix question itself is SUSPENDED: it needs client
-            // disassembly or an original-server frame as evidence, not another
-            // guess from this side.
+            // PARTY-FIXES: Origin's row builder (0x5E6CD0) reads the level as a
+            // word at +36, the class at +39 (itoa -> Message.dat "0" War. .. "3"
+            // Mag.) and the leader flag at +41 (state 1 + flag -> RepOnline +
+            // IsRepLeader, "Online(Leader)"). The profession used to sit at +41,
+            // so every member showed "War." and any non-Warrior showed "(Leader)".
+            packet[offset + 39] = member.Profession;
+            packet[offset + 41] = member.IsLeader ? (byte)1 : (byte)0;
+            // +42 and +43 are left untouched (the stock capture only shows zero).
+            // The 「(队长)」 suffix question is settled by the client disassembly
+            // above (PARTY-FIXES): it is +41.
         }
 
         return packet;
     }
+
+    /// <summary>
+    /// PARTY-FIXES: the most players a run's "raiding party" may hold. The client
+    /// stores 10232 +12 at 0x239b8 and its only reader is the in-run invite
+    /// (Origin 0x4B54D0): roster rows + pending invites >= this value prints
+    /// "The raiding party is full." (Message.dat GroupIsFull) and sends nothing.
+    /// It used to carry the daily entry limit, so a one-entry Wonderland run was
+    /// "full" with one player inside.
+    /// </summary>
+    public const ushort RepetitionRosterCapacity = PartyProtocol.MaximumMembers;
 
     public static byte[] RepetitionSync(
         ushort repetitionId,
         ushort repetitionIndex,
         ushort groupIndex,
         ushort state,
-        ushort entryLimit)
+        ushort rosterCapacity)
     {
         if (repetitionId == 0)
         {
@@ -254,7 +267,7 @@ internal static partial class PacketBuilder
             state);
         BinaryPrimitives.WriteUInt16LittleEndian(
             packet.AsSpan(12),
-            entryLimit);
+            rosterCapacity);
         return packet;
     }
 
@@ -294,11 +307,28 @@ internal static partial class PacketBuilder
         return packet;
     }
 
-    public static byte[] RepetitionReward(int hardPoints)
+    /// <summary>Wire offset of the 10230 SimplePoint field: "Obtain N Honor" (Medusa, and Atlantis paying Honor).</summary>
+    public const int RepetitionRewardSimplePointOffset = 92;
+
+    /// <summary>
+    /// ATLANTIS-POINTS (W64): wire offset of the 10230 HardPoint field: "Obtain N Point". The stock client
+    /// (handler 0x4BEFC2, add at 0x4BF270) adds it to its Honor field GameData+0x2D4, not the Point field +0x2D8,
+    /// so a PlayerDetail (Honor at 124, Point at 128) must follow to set both rows absolutely.
+    /// </summary>
+    public const int RepetitionRewardHardPointOffset = 96;
+
+    public static byte[] RepetitionReward(int hardPoints) =>
+        RepetitionReward(hardPoints, RepetitionRewardSimplePointOffset);
+
+    public static byte[] RepetitionReward(int hardPoints, int fieldOffset)
     {
         if (hardPoints <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(hardPoints));
+        }
+        if (fieldOffset is not (RepetitionRewardSimplePointOffset or RepetitionRewardHardPointOffset))
+        {
+            throw new ArgumentOutOfRangeException(nameof(fieldOffset));
         }
 
         // The external Medusa completion capture carries its documented
@@ -315,7 +345,7 @@ internal static partial class PacketBuilder
             packet.AsSpan(4),
             17);
         BinaryPrimitives.WriteInt32LittleEndian(
-            packet.AsSpan(92),
+            packet.AsSpan(fieldOffset),
             hardPoints);
         return packet;
     }
@@ -367,4 +397,5 @@ internal readonly record struct RepetitionInstanceMember(
     string Name,
     int Level,
     RepetitionMemberState State,
-    byte Profession);
+    byte Profession,
+    bool IsLeader = false); // PARTY-FIXES: +41, the run's leader

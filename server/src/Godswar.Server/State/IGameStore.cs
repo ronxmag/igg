@@ -167,6 +167,15 @@ internal interface IGameStore : IAsyncDisposable
             : throw new NotSupportedException(
                 "This game store is Tempest-only.");
 
+    // MULTICHAR: the account's active characters in one realm, in creation order (mc1; the role-list order and
+    // the default selection). Stores that hold one character per account (test fixtures) answer with none, which
+    // keeps every caller on the old single-character path.
+    Task<IReadOnlyList<CharacterRosterEntry>> GetCharacterRosterAsync(
+        int accountId,
+        RealmId realmId,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<CharacterRosterEntry>>([]);
+
     Task<GameCharacter?> GetFirstCharacterAsync(int accountId, CancellationToken cancellationToken = default);
 
     Task<GameCharacter?> GetFirstCharacterAsync(
@@ -225,7 +234,8 @@ internal interface IGameStore : IAsyncDisposable
         int characterId,
         int sourceSlot,
         int destinationSlot,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool mergeStacks = false);
 
     Task<GameCharacter?> DeleteKitBagItemAsync(
         int accountId,

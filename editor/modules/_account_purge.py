@@ -41,6 +41,8 @@ import re
 from .common import Bad, Refused, lit, ident
 
 KIND = "account-full-delete"
+KIND_CHAR = "character-full-delete"     # NODELETE: one deleted character deleted permanently
+KINDS = (KIND, KIND_CHAR)
 VERSION = 1
 SCHEMAS = ("public", "signup")
 ACCOUNT_COLS = {"account_id"}
@@ -315,15 +317,19 @@ def restore_statements(backup):
 
 
 # ----------------------------------------------------------------------------------------------- backup files
-def backup_name(db, aid, username, stamp):
-    return "%s-%s-%d-%s-%s.json" % (KIND, re.sub(r"[^A-Za-z0-9_-]", "_", db), int(aid), re.sub(r"[^A-Za-z0-9_-]", "_", username),
-                                    stamp.strftime("%Y%m%d-%H%M%S-%f"))
+def backup_name(db, aid, username, stamp, kind=KIND, cid=None, cname=None):
+    safe = lambda x: re.sub(r"[^A-Za-z0-9_-]", "_", str(x))
+    if kind == KIND_CHAR:
+        return "%s-%s-%d-%s-c%d-%s-%s.json" % (kind, safe(db), int(aid), safe(username), int(cid), safe(cname),
+                                               stamp.strftime("%Y%m%d-%H%M%S-%f"))
+    return "%s-%s-%d-%s-%s.json" % (KIND, safe(db), int(aid), safe(username), stamp.strftime("%Y%m%d-%H%M%S-%f"))
 
 
 def write_backup(backup_dir, doc):
     os.makedirs(backup_dir, exist_ok=True)
     path = os.path.join(backup_dir, backup_name(doc["database"], doc["account_id"], doc["username"],
-                                                datetime.datetime.fromisoformat(doc["created"])))
+                                                datetime.datetime.fromisoformat(doc["created"]), doc.get("kind", KIND),
+                                                doc.get("character_id"), doc.get("character_name")))
     tmp = path + ".part"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False)
@@ -334,15 +340,19 @@ def write_backup(backup_dir, doc):
 def list_backups(backup_dir, db):
     """Newest first: [{file, account_id, username, characters, created, rows, tables}] (the JSON bodies are not returned)."""
     out = []
-    for p in glob.glob(os.path.join(backup_dir, "%s-%s-*.json" % (KIND, re.sub(r"[^A-Za-z0-9_-]", "_", db)))):
+    paths = []
+    for kind in KINDS:
+        paths += glob.glob(os.path.join(backup_dir, "%s-%s-*.json" % (kind, re.sub(r"[^A-Za-z0-9_-]", "_", db))))
+    for p in paths:
         try:
             with open(p, encoding="utf-8") as f:
                 d = json.load(f)
         except (OSError, ValueError):
             continue
-        if d.get("kind") != KIND or d.get("database") != db:
+        if d.get("kind") not in KINDS or d.get("database") != db:
             continue
-        out.append({"file": os.path.basename(p), "account_id": d.get("account_id"), "username": d.get("username"),
+        out.append({"file": os.path.basename(p), "kind": d.get("kind"), "account_id": d.get("account_id"), "username": d.get("username"),
+                    "character_id": d.get("character_id"), "character_name": d.get("character_name"),
                     "characters": d.get("characters") or [], "created": d.get("created"), "rows": d.get("total_rows"),
                     "tables": len([t for t in d.get("tables") or [] if t.get("rows")]), "change": d.get("change")})
     out.sort(key=lambda x: x.get("created") or "", reverse=True)
@@ -351,7 +361,7 @@ def list_backups(backup_dir, db):
 
 def load_backup(backup_dir, name, db):
     base = os.path.basename(str(name or ""))
-    if base != name or not base.startswith(KIND + "-") or not base.endswith(".json"):
+    if base != name or not any(base.startswith(k + "-") for k in KINDS) or not base.endswith(".json"):
         raise Bad("choose a backup from the list")
     p = os.path.join(backup_dir, base)
     try:
@@ -361,7 +371,7 @@ def load_backup(backup_dir, name, db):
         raise Bad("backup %s is not in the backup folder any more" % base)
     except ValueError:
         raise Bad("backup %s is damaged (not JSON)" % base)
-    if d.get("kind") != KIND or d.get("version") != VERSION:
+    if d.get("kind") not in KINDS or d.get("version") != VERSION or not base.startswith(d.get("kind") + "-"):
         raise Bad("%s is not a full-delete backup this editor can restore" % base)
     if d.get("database") != db:
         raise Refused("backup %s belongs to database %s; this editor uses %s" % (base, d.get("database"), db))

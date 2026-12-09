@@ -47,9 +47,31 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 D = Decimal
 
 LOC_EQUIP, LOC_BAG, LOC_TEMP, LOC_WAREHOUSE = 0, 1, 2, 3
-LOC_NAMES = {0: "equipment", 1: "bag", 2: "temp", 3: "warehouse"}
+LOC_POST = 5  # MAIL-PARCEL step C (migration 263): posted by this character, waiting at the recipient's Prize Chest
+LOC_NAMES = {0: "equipment", 1: "bag", 2: "temp", 3: "warehouse", 5: "in the post"}
 BAG_SLOTS = 96                     # KitBagProjectionSlots
 BAG_PAGE = 24
+BAG_PAGES = 4
+
+
+def open_bag_slots(d):
+    """BAGS-RETAIL (2026-11-25): the open kit-bag cells, 24 x character_base.bag_num (1-4). d = a dump or a
+    character_base row. A missing or NULL bag_num counts as 4 pages, like the server (KitBagCapacity) and the
+    database trigger (migration 248), which refuses a bag row on a locked page."""
+    b = d
+    if isinstance(d, dict) and "character_base" in d:
+        b = (d.get("character_base") or [{}])[0]
+    pages = (b or {}).get("bag_num")
+    pages = BAG_PAGES if pages is None else max(1, min(BAG_PAGES, int(pages)))
+    return BAG_PAGE * pages
+
+
+def locked_bag_text(d, slot=None):
+    """The plain refusal for a bag cell on a locked page."""
+    n = open_bag_slots(d)
+    where = "Bag cell %d is on a locked bag page: " % (slot + 1) if slot is not None else ""
+    return ("%sthis character has %d of %d bag pages open (%d cells). Open more pages first (Bag pages on the "
+            "character page, or use Parcel Stones in game)." % (where, n // BAG_PAGE, BAG_PAGES, n))
 EQUIP_SLOTS = {0: "Head", 1: "Amulet", 2: "Glove", 3: "Armor", 4: "Cuff", 5: "Girdle", 6: "Shoes", 7: "Leggins",
                8: "Ring1", 9: "Ring2", 10: "MainHand", 11: "OffHand", 12: "Fashion",
                15: "Mount Coronet", 16: "Mount Armor", 17: "Mount Soul", 18: "Mount Saddle", 19: "Mount Tassels",
@@ -145,6 +167,9 @@ SERVER_FROZEN = {
     #   without an outbox event left a hole the server waited on forever (live character 13 talent 150, 31 Oct);
     #   the server now numbers its talent events from the stream, so the editor must never write this column.
     "character_talents": {"outbox_revision"},
+    # TITLE-EXPIRY: the end date of a timed title is the server's (stamped by its sweep, moved by a new win); the
+    #   editor role has no UPDATE on it, so a restore never writes it.
+    "character_title_grants": {"expires_at"},
 }
 # columns ignored when comparing "has the server changed this row since the admin write" (no game data)
 NOISE_COLS = {"updated_at"}
@@ -306,12 +331,16 @@ def pet_egg_info(cat, pid):
 
 def slot_label(loc, slot):
     loc, slot = int(loc), int(slot)
-    if loc == LOC_EQUIP:
-        return "equipment %s" % EQUIP_SLOTS.get(slot, "slot %d" % slot)
+    if loc == LOC_EQUIP:          # plain words for the pages: "worn: Leggings", "Bag II, cell 3", "warehouse box 1, cell 31"
+        name = EQUIP_SLOTS.get(slot, "slot %d" % slot)
+        return "worn: %s" % {"Leggins": "Leggings", "Glove": "Gloves", "Cuff": "Cuffs", "Ring1": "Ring", "Ring2": "Ring",
+                             "MainHand": "Weapon", "OffHand": "Shield", "Armor": "Armour"}.get(name, name)
     if loc == LOC_BAG:
-        return "bag %s-%d" % (["I", "II", "III", "IV"][slot // BAG_PAGE] if 0 <= slot < BAG_SLOTS else "?", slot % BAG_PAGE + 1)
+        return "Bag %s, cell %d" % (["I", "II", "III", "IV"][slot // BAG_PAGE] if 0 <= slot < BAG_SLOTS else "?", slot % BAG_PAGE + 1)
     if loc == LOC_WAREHOUSE:
-        return "warehouse SB-%d #%d" % (slot // 40 + 1, slot % 40 + 1)
+        return "warehouse box %d, cell %d" % (slot // 40 + 1, slot % 40 + 1)
+    if loc == LOC_POST:
+        return "in the post (mailed, not yet collected; read only)"
     return "%s slot %d" % (LOC_NAMES.get(loc, loc), slot)
 
 
@@ -322,6 +351,12 @@ def to_bool(v):
 
 
 # --------------------------------------------------------------------------- psql
+# Set by the editor (modules/common.py): called with every script before it runs, so a save being STAGED (kept back, not
+# applied) can never write through a path that skipped the staging capture points. None outside the editor.
+WRITE_GUARD = None
+READ_ONLY_PREFIX = "SET default_transaction_read_only = on;"
+
+
 class Psql:
     def __init__(self, base_cmd, db):
         self.base = shlex.split(base_cmd) if isinstance(base_cmd, str) else list(base_cmd)
@@ -331,6 +366,8 @@ class Psql:
         return self.base + ["-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-d", self.db]
 
     def run(self, script, timeout=60):
+        if WRITE_GUARD is not None and not script.startswith(READ_ONLY_PREFIX):
+            WRITE_GUARD(script)
         try:
             p = subprocess.run(self.cmd(), input=script.encode("utf-8"), capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -345,7 +382,7 @@ class Psql:
 
     def json(self, expr, timeout=60):
         """Evaluate one SQL expression that yields json/jsonb, read-only."""
-        out = self.run("SET default_transaction_read_only = on;\nSELECT 'GWJSON|' || coalesce((%s)::jsonb::text, 'null');\n" % expr, timeout)
+        out = self.run(READ_ONLY_PREFIX + "\nSELECT 'GWJSON|' || coalesce((%s)::jsonb::text, 'null');\n" % expr, timeout)
         for line in out.splitlines():
             if line.startswith("GWJSON|"):
                 return json.loads(line[7:], parse_float=Decimal)
@@ -803,6 +840,9 @@ class Reborn:
                 f("warn", where, "stack %s exceeds Overlap %s of %s" % (it["stack"], m["overlap"], m["name"]))
             if it["item_location"] == LOC_BAG and it["slot_index"] >= BAG_SLOTS:
                 f("warn", where, "bag slot %s is beyond the 96 slots the server projects (invisible)" % it["slot_index"])
+            elif it["item_location"] == LOC_BAG and open_bag_slots(b) <= it["slot_index"] < BAG_SLOTS:
+                f("warn", where, "bag cell %s is on a locked bag page (bag_num %s = %d open cells): the player cannot see "
+                  "or use it until enough pages are open" % (it["slot_index"] + 1, b.get("bag_num"), open_bag_slots(b)))
             if it["item_location"] == LOC_WAREHOUSE and it["slot_index"] >= int(b["warehouse_capacity"]):
                 f("error", where, "warehouse slot beyond warehouse_capacity %s" % b["warehouse_capacity"])
             if it["item_location"] == LOC_EQUIP:
@@ -867,10 +907,8 @@ class Reborn:
                     f("warn", where, "skill %s has no Pet_Skill.xml entry in the client" % s["skill_id"])
                 if cat["pet_skill_ids"] and s["skill_id"] not in cat["pet_skill_ids"]:
                     f("warn", where, "skill %s is not a published runtime pet skill (no effect)" % s["skill_id"])
-                rs = self.petskill_species(s["skill_id"])
-                if rs and int(p["species_id"]) not in rs["species"]:
-                    f("warn", where, "skill %s is for %s only (species %s), this pet is species %s" % (
-                        s["skill_id"], rs["family"], ",".join(map(str, rs["species"])), p["species_id"]))
+                # PET-ANY-SKILL (the admin 26 Nov): a skill of another species' family is legal on any pet (magic jades
+                # change the species; the server's skill books accept every family), so no finding here
             st = stats.get(p["id"], [])
             for s in st:
                 exp = (D(str(s["base_growth_rate"])) + D(str(s["growth_acceleration"]))) * p["level"]
@@ -1077,7 +1115,7 @@ class Reborn:
         Normal triggers stay on; only three guarded cases run inside a short session_replication_role=replica window
         (restoring a lower warehouse_capacity, a pet's aptitude/hatch evidence, re-inserting a pet without hatch
         evidence) because those triggers forbid exactly the reversal an undo needs."""
-        dels, ups, ins = [], [], []
+        dels, ups, ins, late = [], [], [], []
         if tables is None:
             pkmap = {t: pk for t, _, pk in DUMP_TABLES}
             order_list = list(PARENT_FIRST)
@@ -1125,13 +1163,21 @@ class Reborn:
                                                                                "hatch_rank_outcome_order", "hatch_rank_content_revision"))))
                     if need and t == "character_pets":
                         replica_pets.append(br["id"])
+                    if (t == "character_base" and "bag_num" in cols and nr.get("bag_num") is not None and
+                            br.get("bag_num") is not None and int(br["bag_num"]) < int(nr["bag_num"])):
+                        # BAGS-RETAIL: closing bag pages again (e.g. undoing a maxer run) must wait until the item
+                        # rows have moved back off those pages, or the database trigger refuses it.
+                        cols = [c for c in cols if c != "bag_num"]
+                        late.append((t, "UPDATE %s AS tt SET bag_num = r.bag_num FROM %s AS r WHERE %s" % (t, rec, cond), False))
+                        if not cols and not bump:
+                            continue
                     sets = ["%s = r.%s" % (ident(c), ident(c)) for c in cols] + ["%s = tt.%s + 1" % (ident(c), ident(c)) for c in bump]
                     ups.append((t, "UPDATE %s AS tt SET %s FROM %s AS r WHERE %s" % (t, ", ".join(sets), rec, cond), need))
         order = {t: i for i, t in enumerate(order_list)}
         dels.sort(key=lambda x: -order[x[0]])          # children first
         ins.sort(key=lambda x: order[x[0]])            # parents first
         stmts = []
-        for _, sql, need in dels + ups + ins:
+        for _, sql, need in dels + ups + ins + late:
             if need:
                 stmts += ["SET LOCAL session_replication_role = replica", sql, "SET LOCAL session_replication_role = origin"]
             else:
@@ -1568,6 +1614,8 @@ def check_place(rb, d, loc, slot, meta, force, moving_row=None):
     elif loc == LOC_BAG:
         if not (0 <= slot < BAG_SLOTS):
             raise RebornError("bag slot must be 1..96")
+        if slot >= open_bag_slots(d):           # BAGS-RETAIL: plain message instead of the trigger's error
+            raise RebornError(locked_bag_text(d, slot))
     elif loc == LOC_WAREHOUSE:
         if not (0 <= slot < int(b["warehouse_capacity"])):
             raise RebornError("warehouse slot must be 1..%s (warehouse_capacity)" % b["warehouse_capacity"])
@@ -1600,7 +1648,7 @@ def item_values(rb, p, old, force):
     if not meta["server"] and not force:
         raise RebornError("item %d is not in item_templates (the server would not load it); tick force (needs --allow-force)" % pid)
     vals = {"prop_id": pid}
-    vals["stack"] = to_int(p.get("stack", 1), 1, 32767, "stack")
+    vals["stack"] = to_int(p.get("stack", 1), 1, 99, "stack")   # ITEM-STACKS: the admin's hard rule, no stack above 99
     if vals["stack"] > meta["overlap"] and not force:
         raise RebornError("%s stacks to %d (Overlap); tick force to exceed it" % (meta["name"], meta["overlap"]))
     dflt = old if old is not None else meta["defaults"]
@@ -2017,11 +2065,7 @@ def op_pet_skill(rb, cid, p):
                 raise RebornError("no free opened skill cell (opened %s); raise 'opened skill cells' first" % pet["opened_skill_slots"])
         if active and slot >= int(pet["opened_skill_slots"]):
             raise RebornError("cell %d is not opened (the pet has %s opened cells)" % (slot + 1, pet["opened_skill_slots"]))
-        rs = rb.petskill_species(sid)
-        if rs and int(pet["species_id"]) not in rs["species"] and not p.get("force"):
-            names = ", ".join((rb.cat()["species"].get(str(x)) or {}).get("display_name", str(x)) for x in rs["species"])
-            raise RebornError("%s is for %s only (species %s); this pet is species %s. Tick force (needs --allow-force) to add it anyway" % (
-                (rb.client()["petskills"].get(str(sid)) or {}).get("name", sid), rs["family"], names, pet["species_id"]))
+        # PET-ANY-SKILL (the admin 26 Nov): any pet skill on any pet; no species refusal
         other = next((s for s in cur if s["slot_index"] == slot and s["skill_id"] != sid), None)
         if other:
             raise RebornError("cell %d already holds skill %d; remove it first" % (slot + 1, other["skill_id"]))

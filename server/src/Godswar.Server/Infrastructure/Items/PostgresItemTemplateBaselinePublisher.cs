@@ -139,6 +139,12 @@ internal static partial class PostgresItemTemplateBaselinePublisher
                     transaction,
                     existing.Revision,
                     cancellationToken);
+            var hasWardrobeJades = // WARDROBE-JADES
+                await PublishedWardrobeJadeItemsAreCompleteAsync(
+                    connection,
+                    transaction,
+                    existing.Revision,
+                    cancellationToken);
             // The published release is only reusable while it still matches the
             // reviewed baselines. A baseline that grew (a newly reviewed stock
             // item) leaves the sealed revision one entry short, so validating it
@@ -165,6 +171,7 @@ internal static partial class PostgresItemTemplateBaselinePublisher
                 hasMountSpeedProfile &&
                 hasClientCatalogItems &&
                 hasGearTiers && // B22
+                hasWardrobeJades && // WARDROBE-JADES
                 publishedHolySuit.OperationPolicy.Equals(
                     ReviewedHolySuitPolicy.OperationPolicy))
             {
@@ -222,6 +229,11 @@ internal static partial class PostgresItemTemplateBaselinePublisher
                 await EnsureGearTierMutableRankCompatibilityAsync(
                     connection,
                     transaction,
+                    cancellationToken);
+                await EnsureWardrobeJadeMutableTemplateCompatibilityAsync( // WARDROBE-JADES
+                    connection,
+                    transaction,
+                    existing.Revision,
                     cancellationToken);
                 await transaction.CommitAsync(cancellationToken);
                 return new ItemTemplatePublicationResult(
@@ -341,6 +353,11 @@ internal static partial class PostgresItemTemplateBaselinePublisher
         await EnsureGearTierMutableRankCompatibilityAsync(
             connection,
             transaction,
+            cancellationToken);
+        await EnsureWardrobeJadeMutableTemplateCompatibilityAsync( // WARDROBE-JADES
+            connection,
+            transaction,
+            revision,
             cancellationToken);
         await PublishRevisionAsync(
             connection,

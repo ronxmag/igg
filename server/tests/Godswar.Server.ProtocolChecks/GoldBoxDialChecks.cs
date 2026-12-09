@@ -49,8 +49,8 @@ internal static class GoldBoxDialChecks
         Check.True(Throws(() => PacketBuilder.GoldBoxInDial(96, PacketBuilder.GoldBoxDialItemCount == 17 ?
             Enumerable.Repeat(box, 17).ToArray() : [])), "reward slot past the bag refused");
 
-        Check.Equal(2, GoldBoxDialPlan.RewardSlot("", 2, box with { Stack = 1 }), "last box: its own slot");
-        Check.Equal(0, GoldBoxDialPlan.RewardSlot("", 2, box), "stack of boxes: first empty slot");
+        Check.Equal(2, GoldBoxDialPlan.RewardSlot("", 2, box with { Stack = 1 }, openSlots: KitBagCapacity.TotalSlots), "last box: its own slot");
+        Check.Equal(0, GoldBoxDialPlan.RewardSlot("", 2, box, openSlots: KitBagCapacity.TotalSlots), "stack of boxes: first empty slot");
         Check.True(GoldBoxDialPlan.IsEnabledFor("all", 8) && GoldBoxDialPlan.IsEnabledFor("3, 8", 8) &&
             !GoldBoxDialPlan.IsEnabledFor("3", 8) && !GoldBoxDialPlan.IsEnabledFor(null, 8), "account gate");
         return Task.CompletedTask;

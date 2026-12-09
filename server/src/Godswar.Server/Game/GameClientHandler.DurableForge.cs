@@ -150,6 +150,9 @@ internal sealed partial class GameClientHandler
             $"silver={receipt.SilverSpent} " +
             $"walletRevision={receipt.WalletRevision} " +
             $"inventoryRevision={receipt.InventoryRevision}");
+        if (receipt.Succeeded && execution.Disposition == EquipmentForgeExecutionDisposition.Committed) // IG2: new alert
+            await RaiseCompactItemSystemAlertAsync(Godswar.Server.Application.SystemAlerts.SystemAlertHooks.Forge,
+                receipt.EquipmentAfterCompactItemState, cancellationToken, receipt.EquipmentBeforeCompactItemState);
     }
 
     private async Task<EquipmentForgeExecutionResult>

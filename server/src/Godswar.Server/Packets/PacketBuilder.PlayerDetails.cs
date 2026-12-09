@@ -9,6 +9,11 @@ internal static partial class PacketBuilder
 {
     private const int PlayerDetailMapIdOffset = 38;
     private const int PlayerDetailMedusaHonorOffset = 124;
+    // KILL-REPUTATION: GameData+0x294 (the character window's Reputation row) = wire 60 (client RE 30 Nov).
+    private const int PlayerDetailReputationOffset = 60;
+    // POINT-ROW: GameData+0x2D8 (the character window's "Point" row, HardText; the Point Exchanger's HardPoint
+    // balance) = wire 128 (GameData = wire + 0x258; client RE 4 Dec, atlantis-points-2026-12-04/STUDY.md).
+    private const int PlayerDetailExchangePointOffset = 128;
     private const int PlayerDetailBindingGoldOffset = 132;
 
     public static byte[] PlayerDetail(GameCharacter character)
@@ -43,6 +48,13 @@ internal static partial class PacketBuilder
         BinaryPrimitives.WriteInt32LittleEndian(
             packet.AsSpan(PlayerDetailMedusaHonorOffset, 4),
             Math.Max(0, character.MedusaHonorPoints));
+        BinaryPrimitives.WriteInt32LittleEndian(
+            packet.AsSpan(PlayerDetailReputationOffset, 4),
+            Math.Max(0, character.Reputation));
+        // POINT-ROW: without this the template's 0 blanked the Point row on every PlayerDetail until the next 10166.
+        BinaryPrimitives.WriteInt32LittleEndian(
+            packet.AsSpan(PlayerDetailExchangePointOffset, 4),
+            Math.Max(0, character.ExchangePoint));
         BinaryPrimitives.WriteInt32LittleEndian(
             packet.AsSpan(PlayerDetailBindingGoldOffset, 4),
             Math.Max(0, character.BindingGold));

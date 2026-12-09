@@ -46,7 +46,8 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore(NpgsqlDataSo
         }
         var finishers = characters.Where(character => request.CharacterIds.Contains(character.CharacterId)).ToArray();
         if (finishers.Any(character => !character.IsActive || character.Camp is < 0 or > 1 ||
-            character.Honor > int.MaxValue - request.Award.HardPoints || character.RewardRevision == long.MaxValue))
+            character.Balance(request.Award.Currency) > int.MaxValue - request.Award.HardPoints ||
+            character.RewardRevision == long.MaxValue))
         {
             return Failed(request, AtlantisCompletionRewardStatus.CharacterUnavailable);
         }
@@ -66,9 +67,12 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore(NpgsqlDataSo
         var members = new List<AtlantisCompletionRewardMember>(finishers.Length);
         foreach (var character in finishers)
         {
+            // ATLANTIS-POINTS (W64): the award pays Honor or Point; the medusa_reward_revision bump is kept in
+            // both cases (title selection and the in-memory projection fence on it).
+            var balance = character.Balance(request.Award.Currency);
             var reward = new AtlantisCompletionRewardMember(character.AccountId, character.CharacterId, checked((byte)character.Camp),
-                character.Honor, checked(character.Honor + request.Award.HardPoints),
-                checked(character.RewardRevision + 1), request.Award.TitleId);
+                balance, checked(balance + request.Award.HardPoints),
+                checked(character.RewardRevision + 1), request.Award.TitleId, request.Award.Currency);
             await WriteMemberAsync(connection, transaction, request, reward, cancellationToken);
             members.Add(reward);
         }
@@ -80,5 +84,9 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore(NpgsqlDataSo
         AtlantisCompletionRewardStatus status) => new(status, request.WorldInstanceId, request.Award, []);
 
     private sealed record LockedCharacter(int AccountId, int CharacterId, short Camp,
-        int Honor, long RewardRevision, bool IsActive);
+        int Honor, int Point, long RewardRevision, bool IsActive)
+    {
+        public int Balance(AtlantisRewardCurrency currency) =>
+            currency == AtlantisRewardCurrency.Point ? Point : Honor;
+    }
 }

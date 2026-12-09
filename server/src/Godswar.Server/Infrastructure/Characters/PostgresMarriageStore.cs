@@ -536,9 +536,13 @@ internal sealed class PostgresMarriageStore(NpgsqlDataSource dataSource) : IMarr
             return new(MarriageOutcome.Stale, row);
         }
 
+        // REPUTATION-FEATURES (W59): the Reputation fines use the real Reputation (prestige) while
+        // reputation.features_use_prestige is on, Honor otherwise. Read once for this change.
+        var usePrestige = Godswar.Server.Game.ReputationFeatures.UsePrestige;
+        var reputationColumn = Godswar.Server.Game.ReputationFeatures.Column(usePrestige);
         if (fine.Reputation > 0)
         {
-            if (!await DebitAsync(connection, transaction, initiatorId, "medusa_honor_points", fine.Reputation, cancellationToken))
+            if (!await DebitAsync(connection, transaction, initiatorId, reputationColumn, fine.Reputation, cancellationToken))
             {
                 return new(MarriageOutcome.CannotPayFine, row);
             }
@@ -553,12 +557,18 @@ internal sealed class PostgresMarriageStore(NpgsqlDataSource dataSource) : IMarr
         {
             // IGG/wiki: both lose 100 Rep. Clamped at zero (design choice; the sources do not say).
             await using var both = new NpgsqlCommand(
-                """
-                UPDATE public.character_base
-                SET medusa_honor_points = GREATEST(COALESCE(medusa_honor_points, 0) - @rep, 0),
-                    medusa_reward_revision = medusa_reward_revision + 1
-                WHERE id = ANY(@ids);
-                """,
+                usePrestige
+                    ? """
+                      UPDATE public.character_base
+                      SET prestige = GREATEST(COALESCE(prestige, 0) - @rep, 0)
+                      WHERE id = ANY(@ids);
+                      """
+                    : """
+                      UPDATE public.character_base
+                      SET medusa_honor_points = GREATEST(COALESCE(medusa_honor_points, 0) - @rep, 0),
+                          medusa_reward_revision = medusa_reward_revision + 1
+                      WHERE id = ANY(@ids);
+                      """,
                 connection,
                 transaction);
             both.Parameters.AddWithValue("rep", MarriagePolicy.MutualDivorceReputation);
@@ -596,7 +606,7 @@ internal sealed class PostgresMarriageStore(NpgsqlDataSource dataSource) : IMarr
         await LogAsync(connection, transaction, initiatorId, row.PartnerOf(initiatorId),
             $"ended couple={marriageId} kind={kindText} by={initiatorId} fine-rep={fine.Reputation} fine-silver={fine.Silver}",
             cancellationToken);
-        var wallet = await ReadWalletAsync(connection, transaction, initiatorId, cancellationToken);
+        var wallet = await ReadWalletAsync(connection, transaction, initiatorId, cancellationToken, usePrestige);
         await transaction.CommitAsync(cancellationToken);
         return new(MarriageOutcome.Done, row, wallet);
     }
@@ -674,11 +684,15 @@ internal sealed class PostgresMarriageStore(NpgsqlDataSource dataSource) : IMarr
     }
 
     private static async Task<MarriageWallet?> ReadWalletAsync(
-        NpgsqlConnection connection, NpgsqlTransaction? transaction, int characterId, CancellationToken cancellationToken)
+        NpgsqlConnection connection, NpgsqlTransaction? transaction, int characterId, CancellationToken cancellationToken,
+        bool? usePrestige = null)
     {
+        // REPUTATION-FEATURES (W59): MarriageWallet.Reputation is the balance the fines are taken from.
+        var column = Godswar.Server.Game.ReputationFeatures.Column(
+            usePrestige ?? Godswar.Server.Game.ReputationFeatures.UsePrestige);
         await using var command = new NpgsqlCommand(
-            """
-            SELECT "Money", "Stone", COALESCE(medusa_honor_points, 0)
+            $"""
+            SELECT "Money", "Stone", COALESCE({column}, 0)
             FROM public.character_base WHERE id = @id;
             """,
             connection,
@@ -700,11 +714,17 @@ internal sealed class PostgresMarriageStore(NpgsqlDataSource dataSource) : IMarr
             return true;
         }
 
-        var revision = column == "medusa_honor_points" ? "medusa_reward_revision" : "wallet_revision";
+        // prestige (W59) has no revision column; Honor and the wallet keep theirs.
+        var revision = column switch
+        {
+            "medusa_honor_points" => ", medusa_reward_revision = medusa_reward_revision + 1",
+            "prestige" => "",
+            _ => ", wallet_revision = wallet_revision + 1"
+        };
         await using var command = new NpgsqlCommand(
             $"""
             UPDATE public.character_base
-            SET {column} = COALESCE({column}, 0) - @amount, {revision} = {revision} + 1
+            SET {column} = COALESCE({column}, 0) - @amount{revision}
             WHERE id = @id AND COALESCE({column}, 0) >= @amount;
             """,
             connection,
@@ -755,7 +775,9 @@ internal sealed class PostgresMarriageStore(NpgsqlDataSource dataSource) : IMarr
         }
 
         short slot = -1;
-        for (short candidate = 0; candidate < KitBagSlots; candidate++)
+        var openSlots = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(
+            connection, transaction, characterId, cancellationToken); // BAGS-RETAIL
+        for (short candidate = 0; candidate < Math.Min(KitBagSlots, openSlots); candidate++)
         {
             if (!used.Contains(candidate))
             {

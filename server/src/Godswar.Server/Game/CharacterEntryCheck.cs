@@ -26,22 +26,64 @@ internal static class CharacterEntryCheck
 
     public static bool Available => _snapshots is not null;
 
-    public static void Configure(ICharacterSnapshotReader snapshots, RealmId realmId, IPetContentCatalog? petContent)
+    // MULTICHAR: lists the account's characters, so an account with several is checked character by character.
+    private static Func<int, RealmId, CancellationToken, Task<IReadOnlyList<Godswar.Server.State.CharacterRosterEntry>>>? _roster;
+
+    public static void Configure(
+        ICharacterSnapshotReader snapshots,
+        RealmId realmId,
+        IPetContentCatalog? petContent,
+        Func<int, RealmId, CancellationToken, Task<IReadOnlyList<Godswar.Server.State.CharacterRosterEntry>>>? roster = null)
     {
         _snapshots = snapshots ?? throw new ArgumentNullException(nameof(snapshots));
         _realmId = realmId;
         _petContent = petContent;
+        _roster = roster;
     }
 
     public static async Task<JsonObject> RunAsync(int accountId, CancellationToken cancellationToken)
     {
+        var snapshots = _snapshots ?? throw new InvalidOperationException("The login check is not configured.");
+        var roster = _roster is null ? [] : await _roster(accountId, _realmId, cancellationToken);
+        if (roster.Count <= 1)
+        {
+            return await RunOneAsync(accountId, null, snapshots, cancellationToken);
+        }
+
+        // MULTICHAR: one result per character; the top level is the first in the list, canEnter is all.
+        var each = new JsonArray();
+        JsonObject? first = null;
+        var all = true;
+        foreach (var entry in roster)
+        {
+            var one = await RunOneAsync(accountId, entry.Id, snapshots, cancellationToken);
+            all &= (bool?)one["canEnter"] == true;
+            first ??= one;
+            each.Add(one);
+        }
+
+        var combined = first!.DeepClone().AsObject();
+        combined["canEnter"] = all;
+        combined["characters"] = each;
+        combined["note"] = $"{roster.Count} characters: the top level is the first in the list; canEnter is " +
+            "true only when every character can enter (see characters).";
+        return combined;
+    }
+
+    private static async Task<JsonObject> RunOneAsync(
+        int accountId,
+        int? characterId,
+        ICharacterSnapshotReader snapshots,
+        CancellationToken cancellationToken)
+    {
         var findings = new JsonArray();
         var result = new JsonObject { ["accountId"] = accountId };
-        var snapshots = _snapshots ?? throw new InvalidOperationException("The login check is not configured.");
         HydratedCharacterLoadSnapshot? hydrated = null;
         try
         {
-            var snapshot = await snapshots.ReadAsync(accountId, _realmId, cancellationToken);
+            var snapshot = characterId is int id
+                ? await snapshots.ReadCharacterAsync(accountId, _realmId, id, cancellationToken)
+                : await snapshots.ReadAsync(accountId, _realmId, cancellationToken);
             hydrated = CharacterLoadSnapshotHydrator.Hydrate(snapshot);
         }
         catch (OperationCanceledException)
@@ -96,7 +138,7 @@ internal static class CharacterEntryCheck
         Try(findings, "bag_index", () => PacketBuilder.KitBagSlotIndexes(character));
         Try(findings, "equipment", () => PacketBuilder.EnterEquipmentSummary(character));
         Try(findings, "player_detail", () => PacketBuilder.PlayerDetail(character));
-        Try(findings, "titles", () => PacketBuilder.MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds));
+        Try(findings, "titles", () => PacketBuilder.MedusaDesignationInfo(character));
         if (petContent is not null)
         {
             try

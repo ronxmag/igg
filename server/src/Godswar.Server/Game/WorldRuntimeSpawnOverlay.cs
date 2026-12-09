@@ -21,7 +21,10 @@ internal sealed record WorldRuntimeSpawnSpec(
     string Source,
     int OwnerLimit = 1,
     byte? Camp = null,
-    System.Collections.Concurrent.ConcurrentDictionary<int, byte>? Attackers = null)
+    System.Collections.Concurrent.ConcurrentDictionary<int, byte>? Attackers = null,
+    bool RollTemplateTable = false)
+// HERCULES-WAVES: RollTemplateTable = true makes the kill roll the template's own loot table (template@map first)
+// instead of Drops, as a layout monster would; every other caller keeps the default false (own Drops only).
 // W2 F-27 TROY (slice 2): Attackers, when given, collects every character whose damage landed (the Troy boss chests
 // pay only those). Null for every other caller, which then behaves exactly as before.
 {
@@ -337,6 +340,16 @@ internal sealed class WorldRuntimeSpawnOverlay : IMonsterMapRuntime
         _entries.TryGetValue(objectId, out var entry)
             ? entry.Runtime.TrySetMovementSpeedBasisPoints(objectId, expectedSpawnGeneration, speedBasisPoints)
             : _base.TrySetMovementSpeedBasisPoints(objectId, expectedSpawnGeneration, speedBasisPoints);
+
+    public bool TryScheduleRespawn(uint objectId, DateTimeOffset respawnAt) => // IG3
+        _entries.TryGetValue(objectId, out var entry)
+            ? entry.Runtime.TryScheduleRespawn(objectId, respawnAt)
+            : _base.TryScheduleRespawn(objectId, respawnAt);
+
+    public bool TryRetireForRespawn(uint objectId) => // IG3
+        _entries.TryGetValue(objectId, out var entry)
+            ? entry.Runtime.TryRetireForRespawn(objectId)
+            : _base.TryRetireForRespawn(objectId);
 
     public bool TrySetCorpseDespawnAt(uint objectId, uint expectedSpawnGeneration, DateTimeOffset? despawnAt) =>
         _entries.TryGetValue(objectId, out var entry)

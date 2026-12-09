@@ -96,7 +96,13 @@ internal enum MonsterCastStartAdmissionOutcome
     AdmittedTerminal,
     Canceled,
     MembershipStale,
-    AdmissionFailed
+    AdmissionFailed,
+    // O48: another player's cast-start was left out for a busy viewer
+    // (network.coalesce_cosmetic = 1); nothing was queued, nobody disconnected.
+    SkippedBusyViewer,
+    // O48: the viewer's visibility gate was busy; the caller waits 5 ms and
+    // tries again (network.coalesce_cosmetic = 1 only). Nothing was claimed.
+    GateBusyRetry
 }
 
 internal enum MonsterCastStartLeaseOutcome

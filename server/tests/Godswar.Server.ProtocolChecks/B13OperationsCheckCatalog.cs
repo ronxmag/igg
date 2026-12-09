@@ -23,6 +23,9 @@ internal static class B13OperationsCheckCatalog
             "B13 bounded management HTTP surface",
             ManagementHttpServerChecks.RunAsync),
         (
+            "Management admin body read in one segment", // MGMT-READ
+            ManagementHttpBodyReadChecks.RunAsync),
+        (
             "B13 in-image management health probe",
             ManagementProbeCommandChecks.RunAsync),
         (

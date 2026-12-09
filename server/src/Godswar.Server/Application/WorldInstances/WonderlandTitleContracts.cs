@@ -162,8 +162,10 @@ internal sealed class WonderlandTitleRequest
 
     private static bool ValidRoster(WonderlandTitleMember[] members) => members.Length is >= 1 and <= 5 &&
         members.All(member => member.AccountId > 0 && member.CharacterId > 0 && member.Ownership.IsValid) &&
-        members.Select(member => member.CharacterId).Distinct().Count() == members.Length &&
-        members.Select(member => member.AccountId).Distinct().Count() == members.Length;
+        // MULTILOGIN-POLICY ml1: distinct characters only. Admission (gated by account.multi_login) decides whether two
+        // characters of one account may share a run; a run admitted that way must still settle if the switch is
+        // turned off before it ends, so the settlement roster does not re-check accounts.
+        members.Select(member => member.CharacterId).Distinct().Count() == members.Length;
 
     private static void WriteRoster(BinaryWriter writer, WonderlandTitleMember[] members)
     {
