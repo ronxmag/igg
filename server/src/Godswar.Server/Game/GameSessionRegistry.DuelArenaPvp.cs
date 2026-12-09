@@ -103,7 +103,10 @@ internal sealed partial class GameSessionRegistry
     {
         ArgumentNullException.ThrowIfNull(attacker);
         ArgumentNullException.ThrowIfNull(target);
-        if (IsPeaceProtectionBlockingPlayerPvp(attacker, target, now))
+        // PVP-FACTION (K, F2, 8 Dec 2026): a peace item protects on every path through this gate (basic attacks,
+        // skills, area skills, splash, DoT ticks, controls), not only basic attacks. Kept in EvaluatePvpBasicAttack
+        // too, for the training-dummy branch that never reaches here.
+        if (attacker.PeaceUntil > now || target.PeaceUntil > now)
         {
             return PvpEligibilityResult.Denied(PvpEligibilityFailure.SafeZone);
         }
