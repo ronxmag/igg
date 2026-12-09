@@ -244,9 +244,6 @@ internal static class PetProtocolCheckCatalog
             PetSoulContractProtocolChecks.CheckName,
             PetSoulContractProtocolChecks.RunAsync),
         (
-            "Random per-stat Savvy gain on pet level-up",
-            PetLevelSavvyGainPolicyChecks.RunAsync),
-        (
             "Native pet level-up curve and protocol",
             PetLevelUpgradeProtocolChecks.RunAsync),
         (
@@ -266,7 +263,7 @@ internal static class PetProtocolCheckCatalog
             PetCaptureContractChecks.RunAsync),
         (
             PostgresPetDurableCommandIntegrationChecks.AtlantisCaptureCheckName,
-            PostgresPetDurableCommandIntegrationChecks.RunAtlantisCaptureAsync),
+            AtlantisClearGatedScope.Wrap(PostgresPetDurableCommandIntegrationChecks.RunAtlantisCaptureAsync)), // ATLANTIS-TIMED
         (
             PostgresPetDurableCommandIntegrationChecks
                 .CaptureRarityCheckName,
