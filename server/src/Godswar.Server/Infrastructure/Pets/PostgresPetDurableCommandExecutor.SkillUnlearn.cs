@@ -359,11 +359,20 @@ internal sealed partial class PostgresPetDurableCommandExecutor
         command.Parameters.AddWithValue(
             "availableSkillSlots",
             pet.AvailableSkillSlots);
-        return await command.ExecuteScalarAsync(cancellationToken)
+        var advanced = await command.ExecuteScalarAsync(cancellationToken)
             is long revision && revision == checked(pet.Revision + 1)
             ? revision
             : throw new InvalidDataException(
                 "The pet revision was not advanced exactly once.");
+        // PET-MARK (8 Dec 2026): a merged pet's owner bonus rows follow its
+        // learned Mark skills in this same transaction (no-op when unmerged).
+        await PostgresPetOwnerMergeBonusReconciler.RebuildMergedPetAsync(
+            connection,
+            transaction,
+            pet.PetId,
+            _ownerMergeContent,
+            cancellationToken);
+        return advanced;
     }
 
     private static PetTransition FromSkillUnlearnPet(

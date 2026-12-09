@@ -25,13 +25,16 @@
   <label class="gw-zoom" data-help="Page zoom (the game's windows are drawn at 1 design pixel = 1 screen pixel).">Zoom
     <select id="gw-zoom" aria-label="Page zoom"><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option></select></label>
 </header>
-<div id="gw-statusline" class="gw-statusline"><span id="gw-status" class="gw-status" role="status" aria-live="polite"></span></div>
+<div id="gw-statusline" class="gw-statusline"><span id="gw-status" class="gw-status" role="status" aria-live="polite"></span>
+  <span id="gw-savemode" class="gw-savemode" hidden></span>
+  <a id="gw-staged" class="gw-staged" href="#/staged" hidden data-help="Saves kept back (drafts, dated, queued) and any that could not be applied. Opens Server > Staged changes."></a></div>
 <div class="gw-body">
   <nav id="gw-side" class="gw-side" aria-label="Game systems"></nav>
   <main id="gw-page" class="gw-page" tabindex="-1"></main>
 </div>
 <script src="/static/shared/core.js"></script>
 <script src="/static/shared/attribute-families.js"></script>
+<script src="/static/shared/best-stats.js"></script>
 <script src="/static/shared/render.js"></script>
 <script src="/static/shared/tooltip.js"></script>
 <script src="/static/shared/picker.js"></script>

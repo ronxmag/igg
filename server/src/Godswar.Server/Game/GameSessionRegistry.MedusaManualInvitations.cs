@@ -166,7 +166,10 @@ internal sealed partial class GameSessionRegistry
                 out var invitee) ||
             invitee.CharacterId == inviter.CharacterId ||
             ReferenceEquals(invitee.Session, inviterSession) ||
-            invitee.WorldInstanceId == inviter.WorldInstanceId)
+            invitee.WorldInstanceId == inviter.WorldInstanceId ||
+            // MULTILOGIN D1: one character per account per run.
+            invitee.AccountId == inviter.AccountId && OneCharacterPerAccountPerRun || // MULTILOGIN-POLICY ml1
+            HasOtherAccountCharacterInRunLocked(invitee.AccountId, invitee.CharacterId, inviter.WorldInstanceId))
         {
             return false;
         }

@@ -152,7 +152,10 @@ class Auth:
                 self.sessions.pop(key, None)
                 self._persist()
             return None
-        return dict(session)
+        out = dict(session)
+        # the role is read from the account on every request, so a demotion applies at once
+        out['role'] = 'controller' if session['bootstrap'] else role_of(account)
+        return out
 
     def logout(self, cookie):
         try:
@@ -165,7 +168,14 @@ class Auth:
             pass
 
 
+def role_of(account):
+    """'gm' only when the account row says so; NULL, a missing column or anything else = 'controller'."""
+    return 'gm' if (account or {}).get('editor_role') == 'gm' else 'controller'
+
+
 def account_lookup(rb, *, username=None, aid=None):
     from modules.common import lit
     where = 'id = %d' % int(aid) if aid is not None else 'username = %s' % lit(username)
-    return rb.pg.json('(SELECT row_to_json(a) FROM (SELECT id, username, password, status, editor_admin FROM accounts WHERE %s) a)' % where)
+    # editor_role (gm | controller) is read tolerantly: before the data step adds the column it is NULL = controller.
+    return rb.pg.json("(SELECT row_to_json(a) FROM (SELECT id, username, password, status, editor_admin, "
+                      "to_jsonb(x)->>'editor_role' AS editor_role FROM accounts x WHERE %s) a)" % where)

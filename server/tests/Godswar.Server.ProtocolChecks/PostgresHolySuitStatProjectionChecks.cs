@@ -155,8 +155,8 @@ internal static class PostgresHolySuitStatProjectionChecks
         account.Parameters.AddWithValue("name", "b09hsstat_" + token);
         var accountId = Convert.ToInt32(await account.ExecuteScalarAsync());
         await using var character = new NpgsqlCommand("""
-            INSERT INTO character_base(account_id,server_id,name,profession,fighter_job_lv,"MaxHP","MaxMP",holy_suit_points)
-            VALUES(@accountId,1,@name,0,160,1000,500,0) RETURNING id;
+            INSERT INTO character_base(bag_num, account_id,server_id,name,profession,fighter_job_lv,"MaxHP","MaxMP",holy_suit_points)
+            VALUES(4, @accountId,1,@name,0,160,1000,500,0) RETURNING id;
             """, connection, transaction);
         character.Parameters.AddWithValue("accountId", accountId);
         character.Parameters.AddWithValue("name", "HSStat" + token);

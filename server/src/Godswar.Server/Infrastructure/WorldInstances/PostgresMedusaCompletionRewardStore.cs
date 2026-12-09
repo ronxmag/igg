@@ -395,15 +395,22 @@ internal sealed class PostgresMedusaCompletionRewardStore(
         uint titleId,
         CancellationToken cancellationToken)
     {
+        // TITLE-REWARDS W65: a title this completion really added gets its reward row.
         await using var command = new NpgsqlCommand(
-            """
-            INSERT INTO character_title_ownership (
-                character_id, title, title_id,
-                source_world_instance_id, acquired_at)
-            VALUES (
-                @characterId, @title, @titleId,
-                @worldInstanceId, @acquiredAt)
-            ON CONFLICT (character_id, title) DO NOTHING;
+            $"""
+            WITH granted AS (
+                INSERT INTO character_title_ownership (
+                    character_id, title, title_id,
+                    source_world_instance_id, acquired_at)
+                VALUES (
+                    @characterId, @title, @titleId,
+                    @worldInstanceId, @acquiredAt)
+                ON CONFLICT (character_id, title) DO NOTHING
+                RETURNING character_id, title_id
+            ), eligible AS (
+                {Godswar.Server.Application.Titles.TitleRewardPolicy.EligibilityInsertSql("granted", Godswar.Server.Application.Titles.TitleRewardPolicy.SourceMedusa)}
+            )
+            SELECT count(*) FROM granted;
             """,
             connection,
             transaction);

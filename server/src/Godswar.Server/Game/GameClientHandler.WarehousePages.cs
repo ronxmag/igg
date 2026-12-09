@@ -76,7 +76,7 @@ internal sealed partial class GameClientHandler
         }
 
         var kitBag = _character.KitBag;
-        var parking = Enumerable.Range(0, SortKitBagSlotCount)
+        var parking = Enumerable.Range(0, KitBagCapacity.OpenSlots(_character)) // BAGS-RETAIL: open pages only
             .Where(slot => KitBagSlots.GetEntry(kitBag, slot) == "[]")
             .Select(static slot => (int?)slot)
             .FirstOrDefault();

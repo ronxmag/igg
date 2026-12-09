@@ -957,6 +957,14 @@
         "nullable": false,
         "edit_class": "free",
         "applies": "per_use"
+      },
+      "editor_role": {
+        "label": "Editor role",
+        "description": "What this account may do in the editor: GM (lookups, item grants, bans, support) or server controller (everything).",
+        "type": "text",
+        "nullable": true,
+        "edit_class": "free",
+        "applies": "per_use"
       }
     },
     "note": "The login server reads the row at every login; login_status and login_presence_token are the server's own presence fence and must not be edited while the server runs.",
@@ -2165,7 +2173,7 @@
       },
       "bag_num": {
         "label": "Bags",
-        "description": "Number of kit bags (1-4).",
+        "description": "Open bag pages, 24 cells each (1-4). New characters start with 1; each Parcel Stone opens one more.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": false,
@@ -14108,7 +14116,7 @@
     "description": "GM overrides of a monster type's combat stats on one map (level, HP, attack, defence ...).",
     "system": "world_content",
     "edit_class": "free",
-    "applies": "startup",
+    "applies": "hot_reload",
     "rows_live": 0,
     "primary_key": [
       "map_id",
@@ -14178,7 +14186,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((level IS NULL) OR ((level >= 1) AND (level <= 10000))))"
         ]
@@ -14226,7 +14234,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((physical_attack IS NULL) OR (physical_attack >= 0)))"
         ]
@@ -14242,7 +14250,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((magic_attack IS NULL) OR (magic_attack >= 0)))"
         ]
@@ -14258,7 +14266,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((physical_defense IS NULL) OR (physical_defense >= 0)))"
         ]
@@ -14274,7 +14282,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((magic_defense IS NULL) OR (magic_defense >= 0)))"
         ]
@@ -14290,7 +14298,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((hit IS NULL) OR (hit >= 0)))"
         ]
@@ -14306,7 +14314,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((dodge IS NULL) OR (dodge >= 0)))"
         ]
@@ -14322,7 +14330,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((critical IS NULL) OR (critical >= 0)))"
         ]
@@ -14338,7 +14346,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((critical_resistance IS NULL) OR (critical_resistance >= 0)))"
         ]
@@ -14386,8 +14394,252 @@
         "default": "''::character varying"
       }
     },
-    "note": "Applied last, over the formulas. NULL = keep the normal value. Read at start-up.",
+    "note": "Applied last, over the formulas and over a curve. NULL = keep the normal value. Reloaded within seconds since W27.",
     "db_comment": "Per map+template monster combat-rating overrides. Attack, defence, hit, dodge and critical are code formulas (MonsterCombatProfileCatalog) and only critical resistance was previously database-tunable, so this table is what makes the rest operator-configurable. It is applied as the LAST step of the resolve chain, after the passive-monster attack clamp. NULL means \"use the formula value\", never zero."
+  },
+  "monster_curves": {
+    "schema": "public",
+    "description": "Monster stat curves: per map, a multiplier by level for HP, attack, defence or ratings (100 = unchanged).",
+    "system": "world_content",
+    "edit_class": "free",
+    "applies": "hot_reload",
+    "rows_live": 0,
+    "primary_key": [
+      "map_id",
+      "grp",
+      "stat"
+    ],
+    "unique": [],
+    "foreign_keys": [],
+    "table_checks": [
+      "points: 1-16 [level, percent] pairs, level 1-200, percent 10-500"
+    ],
+    "triggers": [],
+    "columns": {
+      "map_id": {
+        "label": "Map id",
+        "description": "The map.",
+        "desc_source": "manual",
+        "type": "smallint",
+        "nullable": false,
+        "min": 0,
+        "max": 255,
+        "range_source": "check",
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": true,
+        "ref": "map"
+      },
+      "grp": {
+        "label": "Group",
+        "description": "all, normal, elite, boss, or island1-8 (Wonderland); a group curve replaces the all curve for that group.",
+        "desc_source": "manual",
+        "type": "varchar(16)",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": true
+      },
+      "stat": {
+        "label": "Stat",
+        "description": "hp, attack, defence or ratings.",
+        "desc_source": "manual",
+        "type": "varchar(16)",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": true
+      },
+      "points": {
+        "label": "Points",
+        "description": "[[level, percent], ...], straight lines between points, flat outside them.",
+        "desc_source": "manual",
+        "type": "jsonb",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      },
+      "note": {
+        "label": "Note",
+        "description": "Free text.",
+        "desc_source": "manual",
+        "type": "text",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      },
+      "updated_at": {
+        "label": "Updated at",
+        "description": "When it was saved.",
+        "desc_source": "manual",
+        "type": "timestamptz",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "internal",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      },
+      "updated_by": {
+        "label": "Updated by",
+        "description": "Who saved it.",
+        "desc_source": "manual",
+        "type": "varchar(64)",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "internal",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      }
+    },
+    "note": "Read by the game server at start, every 10 s when it changed and on POST /monsters/reload. Explicit GM values are never scaled.",
+    "db_comment": "MONSTER-CURVES (W27): hot per-map monster stat multipliers by level."
+  },
+  "monster_template_percent": {
+    "schema": "public",
+    "description": "Hand edits on the code-built maps (Atlantis, Wonderland, Medusa): a percent per monster template for HP and attack, after the map curve (100 = unchanged).",
+    "system": "world_content",
+    "edit_class": "free",
+    "applies": "hot_reload",
+    "rows_live": 0,
+    "primary_key": [
+      "map_id",
+      "template_key",
+      "stat"
+    ],
+    "unique": [],
+    "foreign_keys": [],
+    "table_checks": [
+      "stat hp or attack; percent 10-500"
+    ],
+    "triggers": [],
+    "columns": {
+      "map_id": {
+        "label": "Map id",
+        "description": "The map.",
+        "desc_source": "manual",
+        "type": "smallint",
+        "nullable": false,
+        "min": 0,
+        "max": 255,
+        "range_source": "check",
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": true,
+        "ref": "map"
+      },
+      "template_key": {
+        "label": "Monster template",
+        "description": "The monster's template key on that map.",
+        "desc_source": "manual",
+        "type": "varchar(128)",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": true
+      },
+      "stat": {
+        "label": "Stat",
+        "description": "hp or attack (attack = the damage of every hit).",
+        "desc_source": "manual",
+        "type": "varchar(16)",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": true
+      },
+      "percent": {
+        "label": "Percent",
+        "description": "100 = unchanged.",
+        "desc_source": "manual",
+        "type": "numeric(6,2)",
+        "nullable": false,
+        "min": 10,
+        "max": 500,
+        "range_source": "check",
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      },
+      "note": {
+        "label": "Note",
+        "description": "Free text.",
+        "desc_source": "manual",
+        "type": "text",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "free",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      },
+      "updated_at": {
+        "label": "Updated at",
+        "description": "When it was saved.",
+        "desc_source": "manual",
+        "type": "timestamptz",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "internal",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      },
+      "updated_by": {
+        "label": "Updated by",
+        "description": "Who saved it.",
+        "desc_source": "manual",
+        "type": "varchar(64)",
+        "nullable": false,
+        "min": null,
+        "max": null,
+        "range_source": null,
+        "edit_class": "internal",
+        "applies": "hot_reload",
+        "checks": [],
+        "primary_key": false
+      }
+    },
+    "note": "Read by the game server at start, every 10 s when it changed and on POST /monsters/reload. Explicit GM values are never scaled.",
+    "db_comment": "MONSTER-CURVES (W27): hot per-map monster stat multipliers by level."
   },
   "gm_monster_spawn_edits": {
     "schema": "public",
@@ -14553,7 +14805,7 @@
       },
       "physical_attack": {
         "label": "Physical attack",
-        "description": "Physical attack override; empty = keep the published value.",
+        "description": "Physical attack override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14562,14 +14814,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((physical_attack IS NULL) OR (physical_attack >= 0)))"
         ]
       },
       "magic_attack": {
         "label": "Magic attack",
-        "description": "Magic attack override; empty = keep the published value.",
+        "description": "Magic attack override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14578,14 +14830,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((magic_attack IS NULL) OR (magic_attack >= 0)))"
         ]
       },
       "physical_defense": {
         "label": "Physical defense",
-        "description": "Physical defence override; empty = keep the published value.",
+        "description": "Physical defence override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14594,14 +14846,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((physical_defense IS NULL) OR (physical_defense >= 0)))"
         ]
       },
       "magic_defense": {
         "label": "Magic defense",
-        "description": "Magic defence override; empty = keep the published value.",
+        "description": "Magic defence override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14610,14 +14862,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((magic_defense IS NULL) OR (magic_defense >= 0)))"
         ]
       },
       "hit": {
         "label": "Hit",
-        "description": "Hit override; empty = keep the published value.",
+        "description": "Hit override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14626,14 +14878,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((hit IS NULL) OR (hit >= 0)))"
         ]
       },
       "dodge": {
         "label": "Dodge",
-        "description": "Dodge override; empty = keep the published value.",
+        "description": "Dodge override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14642,14 +14894,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((dodge IS NULL) OR (dodge >= 0)))"
         ]
       },
       "critical": {
         "label": "Critical",
-        "description": "Critical override; empty = keep the published value.",
+        "description": "Critical override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14658,14 +14910,14 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((critical IS NULL) OR (critical >= 0)))"
         ]
       },
       "critical_resistance": {
         "label": "Critical resistance",
-        "description": "Critical resistance override; empty = keep the published value.",
+        "description": "Critical resistance override; empty = keep the published value. Applies live (within seconds); position, on/off and HP need a restart.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
@@ -14674,7 +14926,7 @@
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
-        "applies": "startup",
+        "applies": "hot_reload",
         "checks": [
           "CHECK (((critical_resistance IS NULL) OR (critical_resistance >= 0)))"
         ]
@@ -22630,13 +22882,13 @@
         ]
       },
       "movement_speed_basis_points": {
-        "label": "Movement speed basis points",
-        "description": "Speed (10000 = normal).",
+        "label": "Speed %",
+        "description": "How fast the monster moves: 100 = normal speed.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": false,
-        "min": 1,
-        "max": 10000,
+        "min": 0.01,
+        "max": 100,
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
@@ -22646,13 +22898,13 @@
         ]
       },
       "corpse_without_loot_ms": {
-        "label": "Corpse without loot ms",
-        "description": "Corpse time without loot (ms).",
+        "label": "Body stays, without loot (s)",
+        "description": "How long the body stays on the ground without loot, in seconds.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
-        "min": 1000,
-        "max": 300000,
+        "min": 1,
+        "max": 300,
         "range_source": "check",
         "ref": null,
         "edit_class": "free",
@@ -22663,13 +22915,13 @@
         ]
       },
       "corpse_with_loot_ms": {
-        "label": "Corpse with loot ms",
-        "description": "Corpse time with loot (ms).",
+        "label": "Body stays, with loot (s)",
+        "description": "How long the body stays on the ground with loot, in seconds.",
         "desc_source": "hand",
         "type": "integer",
         "nullable": true,
-        "min": 1000,
-        "max": 300000,
+        "min": 1,
+        "max": 300,
         "range_source": "check",
         "ref": null,
         "edit_class": "free",

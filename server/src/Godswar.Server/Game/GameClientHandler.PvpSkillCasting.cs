@@ -179,8 +179,14 @@ internal sealed partial class GameClientHandler
             var definition = new SkillStatusEffectDefinition(
                 (int)skillId, statusId, StunStatusKind(statusId), 1, false,
                 TimeSpan.FromMilliseconds(durationMs), TimeSpan.Zero, 0, 0);
+            var appliedAt = DateTimeOffset.UtcNow;
             var applied = await _registry.ApplyRuntimeStatusAndPublishAsync(
-                target.Session, definition, DateTimeOffset.UtcNow, "pvp-skill-stun", cancellationToken);
+                target.Session, definition, appliedAt, "pvp-skill-stun", cancellationToken);
+            if (applied && _character is { } source)
+            {
+                // PVP-FACTION (K, G2): a ring stun ends when either player leaves the ring.
+                _registry.TrackDuelArenaControl(target.Session, hit.Eligibility, source.Id, definition, appliedAt);
+            }
             Console.WriteLine(
                 $"[pvp-skill] stun status={statusId} skill={skillId} target={target.Character.Name} {durationMs} ms applied={applied}");
         }
@@ -239,6 +245,18 @@ internal sealed partial class GameClientHandler
             return true;
         }
 
+        // STUN-COOLDOWN (8 Dec 2026): the PvP control route never claimed the
+        // skill cooldown, so Stun could be chained every cast. Retail Magic.ini
+        // CoolingTime (Stun 30-18 s, Freeze 60-40 s, Silence/Shackle 50-38 s)
+        // is the catalogue Cooldown; the claim uses the same per-skill authority
+        // as the monster and training-dummy routes, so one cooldown covers all.
+        if (!TryClaimHostileSkillCooldown(character, combat with { Cooldown = control.Cooldown }, now,
+                out var cooldownLease))
+        {
+            await SendSkillCooldownRejectionAsync(cancellationToken, "PvpControlCooldown");
+            return true;
+        }
+
         int mana;
         lock (character.VitalsSync)
         {
@@ -256,6 +274,7 @@ internal sealed partial class GameClientHandler
 
         if (mana < 0)
         {
+            ReleaseHostileSkillCooldown(cooldownLease); // STUN-COOLDOWN: a refused cast starts no cooldown
             await SendInsufficientManaRejectionAsync(character.CurrentMp, cancellationToken, "PvpControlManaRejected");
             return true;
         }
@@ -279,11 +298,17 @@ internal sealed partial class GameClientHandler
         var applied = false;
         if (roll < chance)
         {
+            var definition = new SkillStatusEffectDefinition(control.SkillId, control.StatusId, control.Kind,
+                control.Priority, false, control.Duration, TimeSpan.Zero, 0, 0);
             applied = await _registry.ApplyRuntimeStatusAndPublishAsync(
                 target.Session,
-                new SkillStatusEffectDefinition(control.SkillId, control.StatusId, control.Kind, control.Priority,
-                    false, control.Duration, TimeSpan.Zero, 0, 0),
+                definition,
                 now, "pvp-skill-control", cancellationToken);
+            if (applied)
+            {
+                // PVP-FACTION (K, G2): a ring control ends when either player leaves the ring.
+                _registry.TrackDuelArenaControl(target.Session, admission, character.Id, definition, now);
+            }
         }
 
         Console.WriteLine(

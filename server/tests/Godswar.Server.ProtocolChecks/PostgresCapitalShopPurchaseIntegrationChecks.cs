@@ -248,11 +248,11 @@ internal static partial class PostgresCapitalShopPurchaseIntegrationChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession,
                 fighter_job_lv, "Money", "Stone", "BindingGold",
                 wallet_revision, inventory_revision)
-            VALUES (
+            VALUES (4,
                 @accountId, @realmId, @name, 1, 0,
                 80, @silver, @gold, @bindingGold, 0, 0)
             RETURNING id;

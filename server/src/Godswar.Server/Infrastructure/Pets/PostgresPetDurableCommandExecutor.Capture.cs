@@ -291,7 +291,8 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             connection,
             transaction);
         command.Parameters.AddWithValue("characterId", characterId);
-        command.Parameters.AddWithValue("lastSlot", KitBagSlotCount - 1);
+        command.Parameters.AddWithValue("lastSlot", Math.Min(KitBagSlotCount,
+            await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken)) - 1); // BAGS-RETAIL
         var value = await command.ExecuteScalarAsync(cancellationToken);
         return value is null or DBNull ? null : Convert.ToInt32(value);
     }

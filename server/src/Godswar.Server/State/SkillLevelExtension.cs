@@ -52,6 +52,22 @@ internal static class SkillLevelExtension
         return factor;
     }
 
+    // SKILL-CONTROLS-L6-10: the K1 generator scaled MP x1.08 per level above 5
+    // (half away from zero). Catalogues that carry their own ManaCost must
+    // match the published row exactly (IsExactStatusOnlyDefinition).
+    public const decimal ManaStepMultiplier = 1.08m;
+
+    public static int ScaleMana(int mana, int steps)
+    {
+        var factor = 1m;
+        for (var i = 0; i < steps; i++)
+        {
+            factor *= ManaStepMultiplier;
+        }
+
+        return (int)Math.Round(mana * factor, MidpointRounding.AwayFromZero);
+    }
+
     public static int Scale(int value, int steps) =>
         (int)Math.Clamp(Math.Round(value * Factor(steps), MidpointRounding.AwayFromZero), int.MinValue, int.MaxValue);
 

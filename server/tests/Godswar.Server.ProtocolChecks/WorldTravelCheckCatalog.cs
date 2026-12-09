@@ -2,10 +2,13 @@ namespace Godswar.Server.ProtocolChecks;
 
 internal static class WorldTravelCheckCatalog
 {
-    public static readonly (string Name, Func<Task> Run)[] All =
+    // ATLANTIS-TIMED: the older Atlantis checks run with clear-gated waves (AtlantisClearGatedScope).
+    public static readonly (string Name, Func<Task> Run)[] All = AtlantisClearGatedScope.WrapAtlantis(
     [
         (InstanceCallerHandlerChecks.TitleSelectionCheckName,
             InstanceCallerHandlerChecks.RunTitleSelectionAsync),
+        (InstanceCallerHandlerChecks.TitleExpiryRefreshCheckName,
+            InstanceCallerHandlerChecks.RunTitleExpiryRefreshAsync), // TITLE-EXPIRY
         (MedusaRewardProjectionRevisionChecks.CheckName,
             MedusaRewardProjectionRevisionChecks.RunAsync),
         (PostgresAtlantisCompletionRewardChecks.TitleSelectionCheckName,
@@ -16,6 +19,8 @@ internal static class WorldTravelCheckCatalog
             AtlantisCompletionRewardPolicyChecks.RunAsync),
         (InstanceCallerHandlerChecks.AtlantisCompletionRewardsCheckName,
             InstanceCallerHandlerChecks.RunAtlantisCompletionRewardsAsync),
+        (InstanceCallerHandlerChecks.AtlantisPointsCheckName, // ATLANTIS-POINTS (W64)
+            InstanceCallerHandlerChecks.RunAtlantisPointsAsync),
         (InstanceCallerHandlerChecks.AtlantisCompletionUiCheckName,
             InstanceCallerHandlerChecks.RunAtlantisCompletionUiAsync),
         (InstanceCallerHandlerChecks.AtlantisPetCaptureCheckName,
@@ -38,6 +43,7 @@ internal static class WorldTravelCheckCatalog
         (AtlantisWavePlanChecks.CheckName, AtlantisWavePlanChecks.RunAsync),
         (AtlantisWaveRuntimeChecks.CheckName, AtlantisWaveRuntimeChecks.RunAsync),
         (AtlantisMonsterTemplatePolicyChecks.CheckName, AtlantisMonsterTemplatePolicyChecks.RunAsync),
+        (AtlantisTimedWaveChecks.CheckName, AtlantisTimedWaveChecks.RunAsync), // ATLANTIS-TIMED
         (AtlantisEncounterPolicyChecks.CheckName, AtlantisEncounterPolicyChecks.RunAsync),
         (AtlantisRunRuntimeChecks.CheckName, AtlantisRunRuntimeChecks.RunAsync),
         (AtlantisMonsterKillScoringChecks.CheckName, AtlantisMonsterKillScoringChecks.RunAsync),
@@ -51,6 +57,9 @@ internal static class WorldTravelCheckCatalog
         (HarborAttackCompletionRewardChecks.CheckName, HarborAttackCompletionRewardChecks.RunAsync), // BAY2
         (HarborAttackCompletionRewardChecks.PostgresCheckName, HarborAttackCompletionRewardChecks.RunPostgresCheckAsync), // BAY2
         (TrainingGroundChecks.CheckName, TrainingGroundChecks.RunAsync), // TRAINING
+        (HerculesTrialChecks.CheckName, HerculesTrialChecks.RunAsync), // HERCULES-WAVES
+        (TitanFerryChecks.CheckName, TitanFerryChecks.RunAsync), // TITAN-FERRY
+        (PostgresWonderlandTitleChecks.TitanFerryCheckName, PostgresWonderlandTitleChecks.RunTitanFerryAsync), // TITAN-FERRY store
         (WarriorTrainingGroundChecks.CheckName, WarriorTrainingGroundChecks.RunAsync), // WARRIOR (F-51)
         (B21FollowupChecks.CheckName, B21FollowupChecks.RunAsync), // B21
         (WarriorTrainingScrollChecks.CheckName, WarriorTrainingScrollChecks.RunAsync), // WARRIOR scrolls (F-146 b)
@@ -115,5 +124,5 @@ internal static class WorldTravelCheckCatalog
         (
             WorldRuntimeSpawnChecks.CheckName, // ROUND3 runtime spawns
             WorldRuntimeSpawnChecks.RunAsync)
-    ];
+    ]);
 }

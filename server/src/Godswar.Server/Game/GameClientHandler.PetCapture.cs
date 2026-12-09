@@ -239,7 +239,7 @@ internal sealed partial class GameClientHandler
         }
 
         return net.Stack == 1 ||
-            Enumerable.Range(0, 96).Any(slot =>
+            Enumerable.Range(0, KitBagCapacity.OpenSlots(character)).Any(slot => // BAGS-RETAIL
                 KitBagSlots.GetItem(
                     character.KitBag,
                     slot).IsEmpty);

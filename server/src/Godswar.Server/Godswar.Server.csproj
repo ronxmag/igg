@@ -13,6 +13,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- IG2 system alerts catalogue (editor/data/system_alerts_catalog.json is an identical copy) -->
+    <EmbeddedResource
+      Include="Application/SystemAlerts/system-alerts.json"
+      LogicalName="Godswar.Server.Application.SystemAlerts.system-alerts.json" />
     <EmbeddedResource
       Include="State/DatabaseMigrations/LegacySchemaBootstrap.001.sql"
       LogicalName="Godswar.Server.State.DatabaseMigrations.LegacySchemaBootstrap.001.sql" />

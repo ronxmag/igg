@@ -246,8 +246,11 @@ internal static partial class PlayerTradeStore
             // Free slots after the swap: today's empty slots plus the ones this side gives away.
             var occupiedA = await ReadOccupiedAsync(connection, transaction, first.CharacterId, cancellationToken);
             var occupiedB = await ReadOccupiedAsync(connection, transaction, second.CharacterId, cancellationToken);
-            var freeA = FreeSlots(occupiedA, first.Items.Select(static i => i.KitBagSlot));
-            var freeB = FreeSlots(occupiedB, second.Items.Select(static i => i.KitBagSlot));
+            // BAGS-RETAIL: each side receives only into its open bag pages.
+            var freeA = FreeSlots(occupiedA, first.Items.Select(static i => i.KitBagSlot),
+                await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, first.CharacterId, cancellationToken));
+            var freeB = FreeSlots(occupiedB, second.Items.Select(static i => i.KitBagSlot),
+                await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, second.CharacterId, cancellationToken));
             if (freeA.Count < second.Items.Count)
                 return await Refuse(transaction, PlayerTradeCommitStatus.BagFull, first.CharacterId, cancellationToken);
             if (freeB.Count < first.Items.Count)
@@ -367,7 +370,8 @@ internal static partial class PlayerTradeStore
             if (b.Gold < goldCost) return await Refuse(transaction, PlayerTradeCommitStatus.NotEnoughGold, buyerId, cancellationToken);
             if (s.Silver + silverCost > int.MaxValue || s.Gold + goldCost > int.MaxValue)
                 return await Refuse(transaction, PlayerTradeCommitStatus.WalletOverflow, sellerId, cancellationToken);
-            var free = FreeSlots(await ReadOccupiedAsync(connection, transaction, buyerId, cancellationToken), []);
+            var free = FreeSlots(await ReadOccupiedAsync(connection, transaction, buyerId, cancellationToken), [],
+                await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, buyerId, cancellationToken)); // BAGS-RETAIL
             if (free.Count == 0) return await Refuse(transaction, PlayerTradeCommitStatus.BagFull, buyerId, cancellationToken);
             var slot = free[0];
 
@@ -454,7 +458,7 @@ internal static partial class PlayerTradeStore
 
     // ---- helpers ----------------------------------------------------------------------------
 
-    private readonly record struct LockedWallet(int AccountId, int Silver, int Gold, long WalletRevision, long InventoryRevision);
+    internal readonly record struct LockedWallet(int AccountId, int Silver, int Gold, long WalletRevision, long InventoryRevision);
 
     private static async Task<Dictionary<int, LockedWallet>?> LockWalletsAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction,
@@ -523,11 +527,12 @@ internal static partial class PlayerTradeStore
         return occupied;
     }
 
-    internal static List<int> FreeSlots(IReadOnlySet<int> occupied, IEnumerable<int> leaving)
+    internal static List<int> FreeSlots(IReadOnlySet<int> occupied, IEnumerable<int> leaving,
+        int openSlots) // BAGS-RETAIL: cells on locked bag pages are never free
     {
         var gone = leaving.ToHashSet();
         var free = new List<int>();
-        for (var slot = 0; slot < KitBagSlots; slot++)
+        for (var slot = 0; slot < Math.Min(KitBagSlots, openSlots); slot++)
         {
             if (!occupied.Contains(slot) || gone.Contains(slot)) free.Add(slot);
         }

@@ -24,6 +24,17 @@ internal static class ZodiacDefensiveSkillProjection
     internal const int PercentageTrainingLastGrid = 15;
     internal const int BasisPointScale = 10_000;
 
+    // ZODIAC-DEF-CAP (8 Dec 2026): the client's Type-4 SkillEff table is the
+    // offensive one (+2 percent per level to 10, +3 to 15, +5 to 20, then +2
+    // to 50 = 120 percent). As a damage reduction it reached 100 percent at
+    // grid level 40, i.e. PvP immunity to the trained family. Levels 1-20
+    // keep the shipped values (60 percent at 20); above 20 each level adds
+    // 0.5 percent, ending at 75 percent at level 50, and no projection may
+    // ever remove more than 75 percent. See
+    // server/docs/zodiac-defensive-curve-20261208.md.
+    internal const int MaximumPercentageReductionBasisPoints = 7_500;
+    internal const int PercentagePerLevelAboveTwentyBasisPoints = 50;
+
     public static ZodiacDefensiveSkillAdjustment ResolveAdjustment(
         GameCharacter defender,
         uint runtimeSkillId)
@@ -111,7 +122,11 @@ internal static class ZodiacDefensiveSkillProjection
             <= 10 => checked(bounded * 200),
             <= 15 => checked(2_000 + ((bounded - 10) * 300)),
             <= 20 => checked(3_500 + ((bounded - 15) * 500)),
-            _ => checked(6_000 + ((bounded - 20) * 200))
+            // ZODIAC-DEF-CAP: was 6_000 + 200 per level (10_000 at 40).
+            _ => Math.Min(
+                MaximumPercentageReductionBasisPoints,
+                checked(6_000 + ((bounded - 20) *
+                    PercentagePerLevelAboveTwentyBasisPoints)))
         };
     }
 
@@ -131,7 +146,7 @@ internal static class ZodiacDefensiveSkillProjection
         var reduction = Math.Clamp(
             adjustment.DamageReductionBasisPoints,
             0,
-            BasisPointScale);
+            MaximumPercentageReductionBasisPoints); // ZODIAC-DEF-CAP
         var projected = (uint)((afterFlatReduction *
             (BasisPointScale - reduction)) / BasisPointScale);
         return resolution with { Damage = projected };

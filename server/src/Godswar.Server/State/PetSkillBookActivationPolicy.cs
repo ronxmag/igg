@@ -52,19 +52,22 @@ internal static partial class PetSkillBookActivationPolicy
             : 0;
 
     /// <summary>
-    /// Whether the carried pet may consume this book. A restricted family is
-    /// open to its owning species and to any pet that was born with that
-    /// family as its species starter skill, so an innate skill can always be
-    /// advanced. The pet's current species decides, and a species change never
-    /// invalidates a family the pet already learned.
+    /// Whether the carried pet may consume this book. Since PET-ANY-SKILL every
+    /// pet may learn every family (species-exclusive families included): pet
+    /// jades change the species, so a family is never tied to the current look.
     /// </summary>
+    // PET-ANY-SKILL (the admin 26 Nov): every pet skill is legal on every pet. A pet's magic jade changes its
+    // species/appearance, so any pet could have learned any family under an earlier look; the old
+    // species-exclusive gate (owning species or innate family only) is lifted. RestrictedSpeciesId is kept as
+    // information (receipts, text) but no longer refuses a book.
     public static bool CanSpeciesLearn(
         int petSpeciesId,
         int petInnateFamilyType,
-        PetSkillBookActivationDefinition book) =>
-        book.RestrictedSpeciesId == 0 ||
-        book.RestrictedSpeciesId == petSpeciesId ||
-        book.FamilyType == petInnateFamilyType;
+        PetSkillBookActivationDefinition book)
+    {
+        ArgumentNullException.ThrowIfNull(book);
+        return true;
+    }
 
     public static bool TryResolve(
         IItemTemplateCatalog items,

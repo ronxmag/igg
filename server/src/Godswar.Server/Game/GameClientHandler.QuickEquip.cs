@@ -81,7 +81,9 @@ internal sealed partial class GameClientHandler
             return;
         }
 
-        foreach (var frame in PacketBuilder.QuickEquipWornIdentities(_character))
+        foreach (var frame in PacketBuilder.QuickEquipWornIdentities(
+                     _character,
+                     Godswar.Server.Application.Items.DeerHornFashion.IncludeToolCell(_character, _clientBuild))) // WARDROBE-JADES + DEER-HORN-FASHION
         {
             await _session.SendAsync(frame, cancellationToken, "QuickEquipWornIdentity");
         }

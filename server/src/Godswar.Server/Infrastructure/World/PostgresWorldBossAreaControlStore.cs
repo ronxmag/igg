@@ -9,7 +9,8 @@ namespace Godswar.Server.Infrastructure.World;
 
 internal sealed class PostgresWorldBossAreaControlStore :
     IWorldBossAreaControlStore,
-    IWorldBossRespawnReader
+    IWorldBossRespawnReader,
+    IWorldBossAdminStore // IG3
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly RealmId _realmId;
@@ -134,6 +135,61 @@ internal sealed class PostgresWorldBossAreaControlStore :
             await transaction.RollbackAsync(CancellationToken.None);
             return WorldBossAreaActivationResult.Invalid();
         }
+    }
+
+    // IG3: the editor's World bosses page. Read-only list of running timers, and one guarded UPDATE of a timer's end.
+    // IG3B: a row runs while its area bonus (expires_at) or its boss's return (respawn_at, else expires_at) is ahead.
+    public async Task<IReadOnlyList<WorldBossAdminTimer>> ReadTimersAsync(
+        DateTimeOffset readAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var command = _dataSource.CreateCommand(
+            """
+            SELECT map_id, boss_template_key, controlling_camp, bonus_basis_points, activated_at, expires_at, respawn_at
+            FROM public.faction_area_experience_control
+            WHERE realm_id = @realmId AND (expires_at > @readAt OR COALESCE(respawn_at, expires_at) > @readAt)
+            ORDER BY map_id
+            """);
+        command.Parameters.AddWithValue("realmId", _realmId.Value);
+        command.Parameters.Add("readAt", NpgsqlDbType.TimestampTz).Value = CanonicalizeUtc(readAtUtc).UtcDateTime;
+        var rows = new List<WorldBossAdminTimer>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            rows.Add(new WorldBossAdminTimer(
+                reader.GetInt16(0),
+                reader.GetString(1),
+                (byte)reader.GetInt16(2),
+                reader.GetInt32(3),
+                AsUtc(reader.GetDateTime(4)),
+                AsUtc(reader.GetDateTime(5)),
+                reader.IsDBNull(6) ? null : AsUtc(reader.GetDateTime(6))));
+        }
+
+        return rows;
+    }
+
+    // IG3B: moves only the boss's return (respawn_at); expires_at, the end of the area bonus, is never written here.
+    public async Task<bool> SetTimerEndAsync(
+        short mapId,
+        string bossTemplateKey,
+        DateTimeOffset endsAtUtc,
+        DateTimeOffset readAtUtc,
+        CancellationToken cancellationToken = default)
+    {
+        await using var command = _dataSource.CreateCommand(
+            """
+            UPDATE public.faction_area_experience_control
+            SET respawn_at = @endsAt
+            WHERE realm_id = @realmId AND map_id = @mapId AND boss_template_key = @key
+              AND COALESCE(respawn_at, expires_at) > @readAt
+            """);
+        command.Parameters.AddWithValue("realmId", _realmId.Value);
+        command.Parameters.AddWithValue("mapId", mapId);
+        command.Parameters.AddWithValue("key", bossTemplateKey);
+        command.Parameters.Add("endsAt", NpgsqlDbType.TimestampTz).Value = CanonicalizeUtc(endsAtUtc).UtcDateTime;
+        command.Parameters.Add("readAt", NpgsqlDbType.TimestampTz).Value = CanonicalizeUtc(readAtUtc).UtcDateTime;
+        return await command.ExecuteNonQueryAsync(cancellationToken) == 1;
     }
 
     public async Task<WorldBossRespawnSnapshot?> ReadActiveAsync(
@@ -345,7 +401,7 @@ internal sealed class PostgresWorldBossAreaControlStore :
             @killedAt,
             @killedAt +
                 (area.respawn_interval_seconds * interval '1 second'),
-            @deathToken
+            @deathToken -- respawn_at: NULL (IG3B)
         FROM public.gameplay_world_boss_definitions area
         WHERE area.map_id = @mapId
           AND area.template_key = @bossTemplateKey
@@ -363,7 +419,8 @@ internal sealed class PostgresWorldBossAreaControlStore :
             bonus_basis_points = EXCLUDED.bonus_basis_points,
             activated_at = EXCLUDED.activated_at,
             expires_at = EXCLUDED.expires_at,
-            death_token = EXCLUDED.death_token
+            death_token = EXCLUDED.death_token,
+            respawn_at = NULL -- IG3B: a new kill starts a new cycle; a GM-moved return of the last one never carries over
         WHERE faction_area_experience_control.death_token <>
                   EXCLUDED.death_token
           AND faction_area_experience_control.activated_at <
@@ -383,7 +440,7 @@ internal sealed class PostgresWorldBossAreaControlStore :
         SELECT
             control.map_id,
             control.boss_template_key,
-            control.expires_at
+            COALESCE(control.respawn_at, control.expires_at) -- IG3B: the boss's return, GM-moved or natural
         FROM public.faction_area_experience_control control
         JOIN public.gameplay_world_boss_definitions area
           ON area.map_id = control.map_id
@@ -399,6 +456,6 @@ internal sealed class PostgresWorldBossAreaControlStore :
         WHERE control.map_id = @mapId
           AND control.realm_id = @realmId
           AND control.activated_at <= @readAt
-          AND control.expires_at > @readAt;
+          AND COALESCE(control.respawn_at, control.expires_at) > @readAt;
         """;
 }

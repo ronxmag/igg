@@ -20,6 +20,19 @@
   // the name is the in-game word (text.lua PETAPTITUDE<n>); the reborn server renamed natures 6-10 and added 15/16
   const aptAlso = a => !a ? "" : (a.client_name && a.client_name !== a.name ? "in game: " + a.client_name + "; " : !a.client_name ? "no in-game text; " : "") +
     (a.server_name && a.server_name !== a.name ? "server: " + a.server_name : "").replace(/; $/, "");
+  // PET-MAX: a pet skill's effect line (Pet_Skill.xml Info with %Values% filled in at a rank) and where it comes from
+  const fmtVal = (e, v) => v === null || v === undefined ? "?" : e && e.pct ? (Math.round(Number(v) * 10000) / 100) + "%" : String(Number(v));
+  function effLine(e, rank) {
+    if (!e) return "";
+    const st = effectAt(e, rank === undefined ? 655.35 : rank);
+    const t = e.effect_text || "";
+    if (!t) return st ? "+" + fmtVal(e, st.value) : "";
+    return t.indexOf("%Values%") >= 0 ? t.replace("%Values%", st ? fmtVal(e, st.value) : "?") : t;
+  }
+  const srcLine = e => (e && e.source) || "any pet";
+  // name / effect / source as three short lines (the skill cells' list, the pickers)
+  const skillLines = (e, rank, name) => h("span", { class: "pt-sklines" }, h("span", { class: "pt-skname" }, name || (e && e.name) || "?"),
+    h("span", { class: "pt-skeff" }, effLine(e, rank)), h("span", { class: "pt-sksrc gw-dim" }, srcLine(e)));
   // modals live under <body>: wrap them so this page's CSS (every rule starts with .gw-mod-pets) applies
   const modal = (content, opts) => GW.modal(h("div", { class: "gw-mod-pets" }, content), opts);
 
@@ -44,7 +57,7 @@
   function blocked() {
     if (!S.data.writable) return "This editor is read-only for database " + S.data.database + ".";
     if (online()) return S.data.character.name + " is online. " + S.data.live.why_pets.replace(/^./, c => c.toUpperCase()) + "." +
-      (S.data.live.kick ? " Use 'Kick to edit everything' on the banner first." : " Live edits of other fields arrive with the round-2 server update.");
+      (S.data.live.kick ? " Use 'Kick to edit everything' on the banner first." : " Other fields need the character logged out (or a server update).");
     return "";
   }
   async function guard() {
@@ -161,7 +174,7 @@
     S.root.append(head, tabs);
     if (blocked()) S.root.append(h("div", { class: "gw-online " + (online() ? "on" : "warn") + " pt-block" }, S.tab === "mounts" && online() && d.writable
       ? (d.live.bag_add ? ch.name + " is online. Giving a mount or gear to the bag and deleting one from the bag go live (the game server does it and the player sees it at once). The riding slot, gear slots, quality and other places need the character logged out" + (d.live.kick ? ": use 'Kick to edit everything' on the banner." : ".")
-        : ch.name + " is online. Live edits arrive with the round-2 server update; this character must be logged out to change mounts.")
+        : ch.name + " is online. Log the character out to change mounts (live changes need a server update).")
       : blocked()));
     S.legalBox = null;
     if (S.tab === "pets") renderPets(); else if (S.tab === "sim") renderSim(); else renderMounts();
@@ -296,8 +309,10 @@
       onclick: () => { setPend("f", "bound", !!p.bound, !boundNow, "bound", F("bound")); render(); } });
     win.append(h("div", { class: "pt-facts" },
       lab(F("name"), "Name:"), nameIn,
-      lab(F("species_id"), "Type:", "The species. It decides the model, food and starter skill; to change it, delete the pet and add one of the new species."),
-      h("span", { class: "pt-species", "data-tip-type": "pet", "data-tip-id": String(p.species_id) }, GW.icon(p.sprite, { name: p.species_name }), val(p.species_name + " #" + p.species_id)),
+      lab(F("species_id"), "Type:", "The species: it decides the model the game draws and the food. Change appearance turns it into another species and keeps everything else, like a Magic Jade in game."),
+      h("span", { class: "pt-species pt-inline", "data-tip-type": "pet", "data-tip-id": String(p.species_id) }, GW.icon(p.sprite, { name: p.species_name }), val(p.species_name + " #" + p.species_id),
+        h("button", { class: "gw-btnx small", type: "button", disabled: ro ? true : null, "data-help": "Give this pet another look (any species), like a Magic Jade: level, nature, savvy, rank, skills, talents and bars stay.",
+          onclick: () => changeLook(p) }, "Change appearance…")),
       lab(F("sex"), "Gender:"), sexBtns,
       lab(F("aptitude"), "Nature:", "The aptitude (Weak ... Transcendent). It decides the innate talents, the savvy bracket and the starting skill cells."), aptBtn,
       lab(null, "Food Type:", "What the pet eats (from the species): Herbivore, Carnivore or Omnivore food restores satiety and amity."), val(p.food || "?"),
@@ -331,7 +346,10 @@
       S.pend.fields.aptitude !== undefined ? h("div", { class: "gw-dim" }, "Shown for the new nature (" + aptRow.name + "); saved with it.") : null));
 
     // ---- skills
-    win.append(sec(h("span", null, "Pet's Skills: ", h("span", { class: "gw-dim" }, "May only learn 1 of each type")), skillGrid(p)));
+    win.append(h("div", { class: "pt-row pt-maxrow" }, h("button", { class: "gw-btnx", type: "button", disabled: ro ? true : null,
+      "data-help": "One click to the best legal state: top nature, every rebirth and the merges through the pet calculator, level 120, contract 6, full bars, 12 cells, optional Auto-skill. Shows the plan first.",
+      onclick: () => maxPet(p) }, "Max this pet")));
+    win.append(sec(h("span", null, "Pet's Skills: ", h("span", { class: "gw-dim" }, "May only learn 1 of each type; any skill on any pet")), skillGrid(p)));
 
     // ---- numbers
     const req = num(p.exp_to_next);
@@ -474,7 +492,7 @@
       let c;
       if (s) {
         c = GW.cell({ sprite: s.sprite, name: s.name, corner: ROMAN[s.tier] || "", tipType: "petskill", tipId: s.skill_id, label: "cell " + (i + 1) + ": " + s.name,
-          class: (!s.species_ok ? "pt-warn" : "") + (!s.published ? " pt-warn" : ""), onclick: () => skillCell(p, s) });
+          class: !s.published ? "pt-warn" : "", onclick: () => skillCell(p, s) });
       } else if (i < opened) {
         c = GW.cell({ empty: true, label: "cell " + (i + 1) + ": empty, opened", help: "Cell " + (i + 1) + ": opened and empty. Click to teach the pet a skill (the whole pet-skill library).", onclick: () => learn(p, null) });
       } else if (i < avail) {
@@ -494,9 +512,14 @@
       GW.numberField({ field: F("available_skill_slots"), label: "Available cells", value: avail, min: 1, max: 12, slider: false,
         onChange: (v, ok) => { if (ok && v !== null) { setPend("f", "available_skill_slots", p.available_skill_slots, v, "available skill cells", F("available_skill_slots")); } } }), GW.appliesChip("next_login"));
     const probs = p.skill_problems || [];
-    return h("div", null, grid,
+    const libE = s => (S.lib && S.lib.byId.get(s.skill_id)) || s;
+    const lines = h("div", { class: "pt-sklist" }, p.skills.slice().sort((a, b) => a.slot_index - b.slot_index).map(s =>
+      h("button", { class: "pt-skrow", type: "button", onclick: () => skillCell(p, s), "data-tip-type": "petskill", "data-tip-id": String(s.skill_id) },
+        h("span", { class: "pt-skcell gw-dim" }, String(s.slot_index + 1)), skillLines(libE(s), p.rank, s.name))));
+    return h("div", null, grid, p.skills.length ? lines : null,
       h("div", { class: "pt-row" },
-        h("button", { class: "gw-btnx small", type: "button", disabled: p.sealed || used >= opened ? true : null, "data-help": used >= opened ? "All opened cells are used: open another cell first." : "Teach the pet a skill in the next free cell.", onclick: () => learn(p, null) }, "+ Learn a skill"),
+        h("button", { class: "gw-btnx small", type: "button", disabled: p.sealed || used >= opened ? true : null, "data-help": used >= opened ? "All opened cells are used: open another cell first." : "Teach the pet one or more skills (tick several to add them in one go, into the free cells in order).", onclick: () => learn(p, null) }, "+ Learn skills"),
+        h("button", { class: "gw-btnx small", type: "button", disabled: p.sealed ? true : null, "data-help": "Auto-skill: replace the skills with the strongest set for this character's class: one family per opened cell, each at its top tier that a skill book teaches (any family, any pet). Shows the picks first.", onclick: () => autoSkill(p) }, "Auto-skill"),
         h("span", { class: "gw-dim" }, used + " of " + opened + " opened cells used · " + avail + " available · 12 max")),
       cellsRow,
       probs.length ? h("div", { class: "pt-probs" }, probs.map(x => h("div", { class: "tt-bad" }, x)),
@@ -522,7 +545,8 @@
       h("div", { class: "pt-facts" },
         lab(null, "Family:", "Pet_Skill.xml Type: a pet can have one skill of each family. Learning another tier of the same family replaces it."), val((e.family || "?") + " (type " + e.type + ")"),
         lab(null, "Tier:", "Priority: the skill book tier. The game stores the tier's first id with rank = tier."), h("span", { class: "pt-seg" }, tiers),
-        lab(null, "Only for:", "Skills whose client text says 'Available to ... only' belong to one species family."), val(e.only ? e.only : "any pet", s.species_ok ? "" : "tt-bad"),
+        lab(null, "Effect:", "Pet_Skill.xml: the value at this pet's rank."), val(effLine(e, p.rank) || "-"),
+        lab(null, "Comes from:", "The species family the client text names ('Available to ... only'). Any pet may have it: pet jades change the species, so every skill is legal on every pet."), val(srcLine(e)),
         lab("character_pet_skills.slot_index", "Cell:"), val(String(s.slot_index + 1)),
         lab("character_pet_skills.skill_id", "Id:"), val("#" + s.skill_id + (e.head && e.head !== s.skill_id ? " (canonical #" + e.head + ")" : ""))),
       h("div", { class: "pt-row" }, exp, h("button", { class: "gw-btnx small", type: "button", onclick: async () => { m.close(); await skillWrite(p, { action: "set", skill: s.skill_id, experience: exp.value || 0 }, "skill EXP"); } }, "Save EXP")),
@@ -541,34 +565,57 @@
     return out;
   }
 
-  // the skill picker: one row per family (the combined name, no I-VI), click it to pick the level (tier)
+  // the skill picker: one row per family (the combined name, no I-VI), click it to pick the level (tier); tick several
+  // rows to add them in one go (PET-MAX multi-select: each ticked family at its shown tier, into the free cells in order).
+  // Any family on any pet (PET-ANY-SKILL): the source species is shown, never a refusal.
   async function learn(p, cell) {
     if (!await guard()) return;
     const lib = await library();
     const have = new Map(p.skills.map(s => [s.type, s]));
     const opt = { fits: true, q: "" };
-    const starterType = ((lib.byId.get(Number((lib.species.find(x => x.id === Number(p.species_id)) || {}).starter)) || {}).type);
-    const famOk = f => !f.species || f.species.includes(Number(p.species_id)) || f.type === starterType;
     const heads = f => Object.entries(f.tiers).map(([t, id]) => [Number(t), lib.byId.get(Number(id)) || { id: Number(id), name: "#" + id }]);
+    const booked = f => heads(f).filter(([t]) => (f.books || {})[t] && (f.books || {})[t].length).map(([t]) => t);
+    const defTier = f => { const cur = have.get(f.type); if (cur) return Number(cur.tier); const b = booked(f); return b.length ? Math.max(...b) : heads(f)[0][0]; };
     const fams = [...lib.fam.values()].sort((a, b) => (have.has(b.type) - have.has(a.type)) || String(a.name).localeCompare(String(b.name)));
-    const list = h("div", { class: "pt-famlist", role: "listbox", "aria-label": "pet skill families" });
-    const detail = h("div", { class: "pt-libdetail" }, h("p", { class: "gw-dim" }, "Pick a skill on the left, then its level (tier I, II, ...)."));
+    const list = h("div", { class: "pt-famlist", role: "listbox", "aria-label": "pet skill families", "aria-multiselectable": "true" });
+    const detail = h("div", { class: "pt-libdetail" }, h("p", { class: "gw-dim" }, "Pick a skill on the left, then its level (tier I, II, ...). Tick the boxes to add several at once."));
     const expF = GW.numberField({ field: "character_pet_skills.skill_experience", label: "Skill EXP", value: 0, min: 0, max: 2147483647, slider: false });
+    const ticked = new Map();          // family type -> tier
+    const opened = Number(p.opened_skill_slots), free = Math.max(0, opened - p.skills.length);
+    const addBtn = h("button", { class: "gw-btnx", type: "button", disabled: true, onclick: () => addTicked() }, "Add ticked");
+    const tickInfo = h("span", { class: "gw-dim", "aria-live": "polite" });
+    function drawTicks() {
+      const newOnes = [...ticked.keys()].filter(t => !have.has(t)).length;
+      addBtn.disabled = !ticked.size || newOnes > free ? true : null;
+      addBtn.textContent = ticked.size ? "Add " + ticked.size + " ticked" : "Add ticked";
+      tickInfo.textContent = ticked.size ? ticked.size + " ticked (" + newOnes + " new, " + free + " free cell" + (free === 1 ? "" : "s") + ")" +
+        (newOnes > free ? ": open more cells first" : "") : free + " free cell" + (free === 1 ? "" : "s");
+    }
+    async function addTicked() {
+      const ids = [...ticked.entries()].map(([t, tier]) => { const f = lib.fam.get(t); return Number(f.tiers[String(tier)]); });
+      m.close();
+      await skillWrite(p, { action: "set", skills: ids, experience: expF.value || 0 }, "learn " + ids.length + " skills");
+    }
     let sel = null;
     function drawList() {
       GW.clear(list);
       const q = opt.q.trim().toLowerCase();
       for (const f of fams) {
-        if (opt.fits && !famOk(f)) continue;
         if (opt.fits && !heads(f).some(([, e]) => e.published !== false)) continue;
-        if (q && !String(f.name).toLowerCase().includes(q) && !heads(f).some(([, e]) => String(e.info || "").toLowerCase().includes(q))) continue;
+        if (q && !String(f.name).toLowerCase().includes(q) && !String(f.source || "").toLowerCase().includes(q) &&
+          !heads(f).some(([, e]) => String(e.info || e.effect_text || "").toLowerCase().includes(q))) continue;
         const cur = have.get(f.type);
-        const first = heads(f)[0][1];
-        list.append(h("button", { class: "pt-famrow" + (sel === f.type ? " on" : "") + (cur ? " pt-has" : ""), type: "button", role: "option", "aria-selected": sel === f.type ? "true" : "false",
-          onclick: () => { sel = f.type; drawList(); showFam(f, cur ? Number(cur.tier) : null); } },
-          GW.icon(first.sprite, { name: f.name }), h("span", { class: "pt-famname" }, f.name),
-          h("span", { class: "pt-famtiers" }, heads(f).map(([t]) => h("span", { class: "pt-tierpip" + (cur && Number(cur.tier) === t ? " cur" : "") + ((f.books || {})[t] && (f.books || {})[t].length ? "" : " nobook") }, ROMAN[t] || t))),
-          f.only ? h("span", { class: "gw-dim pt-famonly" }, f.only) : null));
+        const t0 = ticked.has(f.type) ? ticked.get(f.type) : defTier(f);
+        const shown = (heads(f).find(([t]) => t === t0) || heads(f)[0])[1];
+        const tick = h("input", { type: "checkbox", class: "pt-famtick", "aria-label": "tick " + f.name, checked: ticked.has(f.type) ? "" : null,
+          onclick: ev => { if (ev.stopPropagation) ev.stopPropagation(); if (ev.target.checked) ticked.set(f.type, t0); else ticked.delete(f.type); drawTicks(); } });
+        list.append(h("div", { class: "pt-famrow" + (sel === f.type ? " on" : "") + (cur ? " pt-has" : "") + (ticked.has(f.type) ? " pt-ticked" : ""), role: "option", tabindex: 0,
+          "aria-selected": ticked.has(f.type) ? "true" : "false",
+          onclick: () => { sel = f.type; drawList(); showFam(f, ticked.get(f.type) || (cur ? Number(cur.tier) : defTier(f))); },
+          onkeydown: ev => { if (ev.key === " ") { ev.preventDefault(); tick.click(); } else if (ev.key === "Enter") { ev.currentTarget.click(); } } },
+          tick, GW.icon(shown.sprite, { name: f.name }),
+          h("span", { class: "pt-famname" }, skillLines(shown, p.rank, f.name + " " + (ROMAN[t0] || t0))),
+          h("span", { class: "pt-famtiers" }, heads(f).map(([t]) => h("span", { class: "pt-tierpip" + (cur && Number(cur.tier) === t ? " cur" : "") + ((f.books || {})[t] && (f.books || {})[t].length ? "" : " nobook") }, ROMAN[t] || t)))));
       }
       if (!list.children.length) list.append(h("p", { class: "gw-dim" }, "No skill matches."));
     }
@@ -580,41 +627,113 @@
       const eff = effectAt(e, p.rank);
       const trait = (e.trait || []).map((v, i) => [v, p.stats[i]]).filter(([v]) => v > 0);
       const books = (f.books || {})[t] || [];
+      if (ticked.has(f.type)) { ticked.set(f.type, t); drawTicks(); }
       const chips = h("span", { class: "pt-seg" }, tiers.map(([x, ex]) => h("button", { class: "gw-chipbtn" + (x === t ? " on" : ""), type: "button", "data-tip-type": "petskill", "data-tip-id": String(ex.id),
-        onclick: () => showFam(f, x) }, ROMAN[x] || x)));
+        onclick: () => { showFam(f, x); drawList(); } }, ROMAN[x] || x)));
       GW.clear(detail).append(...[
         h("div", { class: "pt-row" }, h("b", null, f.name), chips),
         h("div", { class: "pt-facts" },
           lab(null, "Level:", "Pet_Skill.xml Priority: the skill-book tier. The game stores the tier's first id with rank = tier; learning tier N needs tier N-1 first (a skill book each)."), val(e.name + " (tier " + (ROMAN[t] || t) + " of " + tiers.length + ")"),
           lab(null, "Effect now:", "At this pet's rank (" + p.rank + "): the highest Restrict step not above the rank gives the absolute value. Rank rises only by merging pets."),
-          val(eff ? eff.value + " (step " + eff.step + " of " + eff.steps + ", from rank " + eff.restrict + ")" : "-"),
+          val(eff ? effLine(e, p.rank) + " (step " + eff.step + " of " + eff.steps + ", from rank " + eff.restrict + ")" : "-"),
           lab(null, "Trait need:", "The savvy the game asks for when the book is used (Agility ... Luck). A learned skill keeps working if savvy drops later."),
           h("span", null, trait.length ? trait.map(([v, st]) => h("span", { class: (Number(st && st.total) >= v ? "gw-good" : "tt-bad") + " pt-trait" }, (st ? st.stat_name : "?") + " " + v)) : val("none")),
-          lab(null, "Skill book:", "The item that teaches this tier in game (ItemBaseAttribute.xml PetSkill). No book = not reachable in game (except the species' starter family)."),
-          val(books.length ? books.map(x => "#" + x).join(", ") : "none", books.length || f.type === starterType ? "" : "tt-bad"),
-          lab(null, "Only for:"), val(f.only || "any pet", famOk(f) ? "" : "tt-bad"),
+          lab(null, "Skill book:", "The item that teaches this tier in game (ItemBaseAttribute.xml PetSkill). No book = not reachable in game (except a starter family)."),
+          val(books.length ? books.map(x => "#" + x).join(", ") : "none", books.length ? "" : "tt-bad"),
+          lab(null, "Comes from:", "The species family the client text names. Any pet may have it (pet jades change the species)."), val(srcLine(f)),
           lab(null, "Server:"), val(e.published === false ? "not published (no effect)" : "published", e.published === false ? "tt-bad" : "")),
         h("div", { class: "pt-libtip" }),
         cur ? h("div", { class: cur.tier === t ? "gw-dim" : "gw-online warn" }, cur.tier === t ? "The pet has this level now (cell " + (cur.slot_index + 1) + ")." : "The pet has " + cur.name + " in cell " + (cur.slot_index + 1) + ": this replaces it there (one of each type).") : null,
-        h("div", { class: "pt-row" }, expF,
+        h("div", { class: "pt-row" },
           h("button", { class: "gw-btnx", type: "button", disabled: cur && cur.tier === t && cur.skill_id === e.id ? true : null,
             onclick: async () => { m.close(); const body = { action: "set", skill: e.id, experience: expF.value || 0 }; if (cell !== null && !cur) body.cell = cell; await skillWrite(p, body, (cur ? "set " : "learn ") + e.name); } },
             cur ? "Set to " + (ROMAN[t] || t) : cell === null ? "Learn " + e.name : "Put " + e.name + " in cell " + (cell + 1)))].filter(Boolean));
       GW.render.tooltip("petskill", e.id).then(tip => { const box = detail.querySelector && detail.querySelector(".pt-libtip"); if (box) GW.clear(box).append(tip); }).catch(() => {});
     }
-    const search = h("input", { class: "pt-input", type: "search", placeholder: "search skills", "aria-label": "search skills", oninput: () => { opt.q = search.value; drawList(); } });
-    const fitsBtn = h("button", { class: "gw-chipbtn on", type: "button", "data-help": "Hides other species' families and unpublished skills.",
-      onclick: () => { opt.fits = !opt.fits; fitsBtn.classList.toggle("on", opt.fits); drawList(); } }, "Only skills a " + p.species_name + " can learn");
+    const search = h("input", { class: "pt-input", type: "search", placeholder: "search skills, effects, species", "aria-label": "search skills", oninput: () => { opt.q = search.value; drawList(); } });
+    const fitsBtn = h("button", { class: "gw-chipbtn on", type: "button", "data-help": "Hides skills the server does not publish (no effect in game). Every family is shown for every pet: pet jades change the species, so any skill is legal on any pet.",
+      onclick: () => { opt.fits = !opt.fits; fitsBtn.classList.toggle("on", opt.fits); drawList(); } }, "Only published skills");
     drawList();
+    drawTicks();
     if (cell !== null) { const s = p.skills.find(x => x.slot_index === cell); if (s) { const f = lib.fam.get(s.type); if (f) { sel = f.type; drawList(); showFam(f, Number(s.tier)); } } }
     const body = h("div", { class: "pt-libwrap" },
       h("div", { class: "pt-row" }, search, fitsBtn,
         h("button", { class: "gw-chipbtn", type: "button", "data-help": "The old view: every one of the 1,655 pet-skill ids in a grid.", onclick: () => { m.close(); learnById(p, cell); } }, "Every id ..."),
         h("span", { class: "gw-dim" }, "Pips: the levels; a struck-out pip has no skill book in game.")),
       h("div", { class: "pt-libcols" }, list, detail),
-      h("div", { class: "pt-row pt-libfoot" }, h("button", { class: "gw-btnx", type: "button", onclick: () => m.close() }, "Close")));
+      h("div", { class: "pt-row pt-libfoot" }, expF, tickInfo, addBtn, h("button", { class: "gw-btnx", type: "button", onclick: () => m.close() }, "Close")));
     const m = modal(body, { title: (cell === null ? "Teach " : "Change cell " + (cell + 1) + " of ") + p.name + ": pet skills", full: true });
     setTimeout(() => search.focus && search.focus(), 30);
+  }
+
+  // Auto-skill: the server's pick (modules/_pet_max.py auto_skills), shown first, then one write
+  async function autoSkill(p) {
+    if (!await guard()) return;
+    const lib = await library();
+    let r;
+    try { r = await S.ctx.api("pet/" + S.ctx.cid + "/autoskill-plan", { pet: p.id }); } catch (e) { await GW.alert(String(e.message || e), "Auto-skill"); return; }
+    const cells = Number(p.opened_skill_slots);
+    const picks = r.picks.slice(0, cells);
+    const body = h("div", { class: "pt-autobox" },
+      h("p", null, "The strongest set for a " + (r.class || "character") + " at this pet's rank (" + p.rank + "), one family per cell, each at its top tier that a skill book teaches. " +
+        (cells < 12 ? "The pet has " + cells + " opened cell" + (cells === 1 ? "" : "s") + ", so only the first " + cells + " are used (Max this pet opens all 12)." : "")),
+      h("ol", { class: "pt-autolist" }, picks.map(x => h("li", { "data-tip-type": "petskill", "data-tip-id": String(x.id) },
+        skillLines(lib.byId.get(Number(x.id)) || x, p.rank, x.name), h("span", { class: "gw-dim" }, " · " + x.channel.replace(/_/g, " "))))),
+      h("details", null, h("summary", null, "The rule"), h("pre", { class: "pt-rule" }, r.rule)),
+      h("p", { class: "gw-dim" }, "This replaces every skill the pet has now. Undo in the change log puts them back."));
+    if (!await GW.confirm({ title: "Auto-skill " + p.name, el: h("div", { class: "gw-mod-pets" }, body), wide: true, ok: "Replace the skills" })) return;
+    await skillWrite(p, { action: "auto" }, "auto-skill");
+  }
+
+  // Max this pet: preview (dry run with the legal-pet checks), then one write
+  async function maxPet(p) {
+    if (!await guard()) return;
+    if (S.bar.size && !await GW.confirm({ title: "Unsaved changes", message: "This pet has unsaved changes. Max this pet reloads the pet and discards them. Continue?", ok: "Continue" })) return;
+    const st = { partner: "twin", merges: "", autoskill: true };
+    const out = h("div", { class: "pt-maxout" }, h("p", { class: "gw-dim" }, "Working out the plan ..."));
+    const partnerSeg = h("span", { class: "pt-seg" }, [["twin", "Twin partner (best)"], ["fresh", "Fresh hatchling"]].map(([v, t]) => h("button", { class: "gw-chipbtn" + (st.partner === v ? " on" : ""), type: "button",
+      "data-help": v === "twin" ? "Before every merge the partner is a generated pet just like this one at that moment (the best partner a player can bring), so every merge gives the most the Pet Manager formulas allow." : "Every merge uses a generated top hatchling (best nature, best hatch, level 120, 100 rebirths). Real values too, but the gains fall off as the pet outgrows it.",
+      onclick: ev => { st.partner = v; [...partnerSeg.children].forEach(b => b.classList.toggle("on", b === ev.currentTarget)); preview(); } }, t)));
+    const mergesIn = h("input", { class: "pt-input", type: "number", min: 0, max: 65535, placeholder: "to rank 655.35", "aria-label": "merges",
+      onchange: () => { st.merges = mergesIn.value; preview(); } });
+    const autoChk = h("input", { type: "checkbox", checked: "", "aria-label": "auto-skill", onchange: () => { st.autoskill = autoChk.checked; preview(); } });
+    let plan = null;
+    async function preview() {
+      GW.clear(out).append(h("p", { class: "gw-dim" }, "Working out the plan ..."));
+      try {
+        const r = await S.ctx.api("pet/" + S.ctx.cid + "/max", { pet: p.id, dry: true, partner: st.partner, merges: st.merges === "" ? "rank" : Number(st.merges), autoskill: st.autoskill });
+        plan = r;
+        const t = r.plan, sum = a => a.reduce((x, y) => x + Number(y), 0).toFixed(2);
+        const lib = await library();
+        GW.clear(out).append(h("div", { class: "pt-facts" },
+          lab(null, "Nature:"), val(r.aptitude_name + " (" + t.aptitude + "), all five innate talents"),
+          lab(null, "Level / rank:"), val("Lv " + t.level + ", rank " + t.rank + " (hatched at " + t.best_hatch_rank + ")"),
+          lab(null, "Merges:"), val(t.merges + " (" + t.partner + " partner, " + t.spirits + " Merge Spirits, top roll)"),
+          lab(null, "Basic savvy:"), val(t.basic.join(" / ") + " = " + sum(t.basic) + " (hatch " + t.basic_hatch_total + ")"),
+          lab(null, "Growth:"), val(t.growth.join(" / ") + " = " + sum(t.growth) + " (revealed)"),
+          lab(null, "Rebirths:"), val(t.rebirths + " done, 0 left; acceleration " + t.accel[0] + " per stat"),
+          lab(null, "Added at Lv " + t.level + ":"), val(t.added.map(x => Number(x).toFixed(2)).join(" / ")),
+          lab(null, "Bars:"), val("contract " + t.soul_contract_stage + ", energy " + t.energy + "/" + t.energy + ", amity " + t.amity + ", satiety " + t.satiety + ", lifetime " + t.lifetime + ", " + t.cells + "/" + t.cells + " skill cells")),
+          r.autoskill ? h("div", null, h("b", null, "Auto-skill: "), h("ol", { class: "pt-autolist" }, r.autoskill.map(x => h("li", null, skillLines(lib.byId.get(Number(x.id)) || x, Number(t.rank), x.name))))) :
+            h("p", { class: "gw-dim" }, "Skills kept as they are."),
+          h("div", { class: "pt-legal" }, h("b", null, "Legal pet checks: "), r.legal.checks.map(c => h("div", { class: c.level === "ok" ? "gw-good" : c.level === "warn" ? "gw-online warn" : "tt-bad" }, c.msg))),
+          h("details", null, h("summary", null, "Merge trail"), h("div", { class: "gw-dim" }, t.merge_trail.map(x => x.stalled ? "merge " + x.merge + ": no more gain" : "merge " + x.merge + ": Basic " + x.basic_total + ", rank " + x.rank).join(" · "))));
+      } catch (e) { plan = null; GW.clear(out).append(h("div", { class: "tt-bad" }, String(e.message || e))); }
+    }
+    const go = h("button", { class: "gw-btnx", type: "button", onclick: async () => {
+      if (!plan) return;
+      m.close();
+      await write("pet/" + S.ctx.cid + "/max", { pet: p.id, revision: p.revision, partner: st.partner, merges: st.merges === "" ? "rank" : Number(st.merges), autoskill: st.autoskill }, "Max " + p.name);
+    } }, "Max this pet");
+    const body = h("div", { class: "pt-maxbox" },
+      h("p", null, "Sets " + p.name + " to the best state real Pet Manager play reaches: the top nature and hatch, every rebirth and the merges run through the pet calculator (real Basic, rank, growth acceleration), level 120, Soul Contract 6, full bars and all 12 skill cells."),
+      h("div", { class: "pt-row" }, lab(null, "Merge partner:"), partnerSeg),
+      h("div", { class: "pt-row" }, lab(null, "Merges:", "Empty = as many as it takes to reach the rank cap 655.35. More merges give more Basic savvy (the game has no other cap on it)."), mergesIn),
+      h("label", { class: "pt-row" }, autoChk, " Auto-skill (the strongest 12 skills for this class)"),
+      out,
+      h("div", { class: "pt-row pt-libfoot" }, go, h("button", { class: "gw-btnx", type: "button", onclick: () => m.close() }, "Cancel")));
+    const m = modal(body, { title: "Max this pet: " + p.name });
+    preview();
   }
 
   // the pet-skill library by id: every pet skill, filtered for this pet, with family / tier / Trait facts
@@ -628,7 +747,7 @@
       if (!e) return !opt.fits;
       if (opt.heads && !e.is_head) return false;
       if (!opt.fits) return true;
-      return e.published && (!e.species || e.species.includes(Number(p.species_id)));
+      return e.published;            // PET-ANY-SKILL: every family on every pet
     };
     const detail = h("div", { class: "pt-libdetail" }, h("p", { class: "gw-dim" }, "Click a skill to see what it does; double-click or 'Learn' to teach it."));
     const expF = GW.numberField({ field: "character_pet_skills.skill_experience", label: "Skill EXP", value: 0, min: 0, max: 2147483647, slider: false });
@@ -645,7 +764,8 @@
       GW.clear(detail).append(...[tip, h("div", { class: "pt-facts" },
         lab(null, "Family:"), val((e.family || "?") + " · tier " + (ROMAN[e.tier] || e.tier)),
         lab(null, "Stored as:", "The game stores the tier's first id with rank = tier; picking any rank step of a tier stores that."), val("#" + e.head + ", rank " + e.tier),
-        lab(null, "Only for:"), val(e.only || "any pet", e.species && !e.species.includes(Number(p.species_id)) ? "tt-bad" : ""),
+        lab(null, "Effect:"), val(effLine(e, p.rank) || "-"),
+        lab(null, "Comes from:", "Any pet may have it (pet jades change the species)."), val(srcLine(e)),
         lab(null, "Trait need:", "Pet_Skill.xml Trait: the savvy the game asks for when the book is used. A learned skill keeps working if savvy drops later; the editor does not enforce it."),
         h("span", null, trait.length ? trait.map(([v, st]) => h("span", { class: (Number(st && st.total) >= v ? "gw-good" : "tt-bad") + " pt-trait" }, (st ? st.stat_name : "?") + " " + v)) : val("none")),
         lab(null, "Server:", "Published runtime pet skills (pet_skill_curve_steps) have an effect in game."), val(e.published ? "published" : "not published (no effect)", e.published ? "" : "tt-bad")),
@@ -665,7 +785,7 @@
       return b;
     };
     const body = h("div", { class: "pt-libwrap" },
-      h("div", { class: "pt-row" }, tog("fits", "Only skills a " + p.species_name + " can learn", "Hides skills of other species' families and unpublished ids. Turn off to see all 1,655."),
+      h("div", { class: "pt-row" }, tog("fits", "Only published skills", "Hides unpublished ids (no effect in game). Every family is listed for every pet. Turn off to see all 1,655."),
         tog("heads", "One entry per tier", "Each tier has several ids (one per rank step); the game stores the first. Turn off to list every id."),
         h("span", { class: "gw-dim" }, "Pet skills from the client's Pet_Skill.xml, English names from Message_Pet.dat.")),
       h("div", { class: "pt-libcols" }, grid.el, detail),
@@ -735,6 +855,46 @@
     });
     drawForm();
     const m = modal(h("div", { class: "pt-libcols" }, grid.el, form), { title: "Add a pet to " + ch.name, full: true });
+  }
+  // PET-LOOK (the admin 26 Nov): another species (model), everything else kept, like the in-game Magic Jade
+  async function changeLook(p) {
+    if (!await guard()) return;
+    if (S.bar.size && !await GW.confirm({ title: "Unsaved changes", message: "This pet has unsaved changes. Changing the appearance reloads the pet and discards them. Continue?", ok: "Continue" })) return;
+    const d = S.data, spInfo = new Map(d.species.map(s => [s.id, s]));
+    const st = { species: null, rename: true };
+    const form = h("div", { class: "pt-addform" });
+    const okBtn = h("button", { class: "gw-btnx", type: "button", disabled: true }, "Change appearance");
+    let seq = 0;
+    async function draw() {
+      const sp = spInfo.get(st.species), my = ++seq;
+      const cur = spInfo.get(Number(p.species_id)) || {};
+      const top = h("div", { class: "pt-top" },
+        GW.cell({ sprite: Number(p.sex) ? cur.sprite_male : cur.sprite_female, name: p.species_name, tipType: "pet", tipId: p.species_id }),
+        h("span", { class: "gw-dim" }, " → "),
+        sp ? GW.cell({ sprite: Number(p.sex) ? sp.sprite_male : sp.sprite_female, name: sp.name, tipType: "pet", tipId: sp.id }) : GW.cell({ empty: true }));
+      const ren = h("label", { class: "pt-row" }, h("input", { type: "checkbox", checked: st.rename || null, onchange: ev => { st.rename = ev.target.checked; draw(); } }),
+        " Rename it to the new species too (only when its name is the old species name)");
+      const notes = h("div", null);
+      GW.clear(form).append(top, h("p", null, p.name + " (" + p.species_name + ", Lv " + p.level + ") " + (sp ? "becomes a " + sp.name + "." : "- pick the new look on the left.")), ren, notes,
+        h("div", { class: "pt-row" }, okBtn, h("button", { class: "gw-btnx", type: "button", onclick: () => m.close() }, "Cancel"), GW.appliesChip("next_login")));
+      okBtn.disabled = true;
+      if (!sp) return;
+      try {
+        const r = await S.ctx.api("pet/" + S.ctx.cid + "/appearance", { pet: p.id, species: sp.id, rename: st.rename, dry: true });
+        if (my !== seq) return;
+        notes.append(h("ul", { class: "pt-autolist" }, r.plan.notes.map(x => h("li", null, x))));
+        okBtn.disabled = false;
+      } catch (e) { if (my === seq) notes.append(h("div", { class: "tt-bad" }, String(e.message || e))); }
+    }
+    const grid = GW.grid({ type: "pet", height: "calc(100vh - 300px)", filter: r => Number(r.id) !== Number(p.species_id),
+      onSelect: r => { st.species = Number(r.id); draw(); }, onPick: r => { st.species = Number(r.id); draw(); } });
+    okBtn.addEventListener("click", async () => {
+      if (!st.species) return;
+      m.close();
+      await write("pet/" + S.ctx.cid + "/appearance", { pet: p.id, revision: p.revision, species: st.species, rename: st.rename }, "appearance of " + p.name);
+    });
+    draw();
+    const m = modal(h("div", { class: "pt-libcols" }, grid.el, form), { title: "Change the appearance of " + p.name, full: true });
   }
   async function deletePet(p) {
     if (!await guard()) return;
@@ -1094,6 +1254,40 @@
     return true;
   }
 
+  // several mounts / mount gear to the bag: one quality / grade / bound for all, then one write each through the same
+  // route and checks as a single add (each its own Undo); the page reloads once at the end
+  async function addMountsMany(rows) {
+    const d = S.data;
+    const st = { quality: 1, grade: 1, bound: 0 };
+    const qBox = h("div"), warnBox = h("div");
+    const drawW = () => { GW.clear(warnBox); const w = capWarn(st); if (w) warnBox.append(w); };
+    const drawQ = () => { GW.clear(qBox).append(qualityChips(st.quality, q => { st.quality = q; drawQ(); })); drawW(); };
+    const gF = GW.numberField({ field: "character_items.item_grade", label: "Grade", value: 1, min: 0, max: 25, onChange: (v, ok) => { if (ok && v !== null) { st.grade = v; drawW(); } } });
+    const bBtn = h("button", { class: "gw-sprite gw-check", type: "button", role: "checkbox", "aria-label": "bound", onclick: () => { st.bound = st.bound ? 0 : 1; bBtn.classList.toggle("on", !!st.bound); } });
+    const free = d.character.bag_free;
+    const ok = h("button", { class: "gw-btnx", type: "button", disabled: rows.length > free ? true : null, onclick: async () => {
+      if (!await capOk(st)) return;
+      m.close();
+      const bad = [];
+      let n = 0;
+      for (const r of rows) {
+        try { await S.ctx.api("mount/" + S.ctx.cid + "/add", { item: Number(r.id), quality: st.quality, grade: st.grade, bound: st.bound, to: "bag" }); n++; }
+        catch (e) { bad.push(r.name + ": " + (e.message || e)); }
+      }
+      GW.status(n + " of " + rows.length + " added to the bag", bad.length ? "err" : "ok");
+      if (bad.length) await GW.alert("Not added:\n" + bad.join("\n"), "Add mounts");
+      await load(true);
+    } }, "Add " + rows.length);
+    drawQ();
+    const m = modal(h("div", null,
+      h("p", null, "Put " + rows.length + " new mounts / mount gear in the first free bag cells" + (rows.length > free ? " - only " + free + " bag cells are free: free some first." : ".")),
+      h("ul", { class: "pt-autolist" }, rows.map(r => h("li", null, r.name + " #" + r.id))),
+      h("div", { class: "pt-label2" }, lab("character_items.item_quality", "Quality (all):")), qBox, h("div", { class: "pt-row" }, gF), warnBox,
+      h("div", { class: "pt-row" }, lab("character_items.bound", "Bound:"), bBtn),
+      h("div", { class: "pt-row" }, ok, h("button", { class: "gw-btnx", type: "button", onclick: () => m.close() }, "Cancel"),
+        GW.appliesChip(online() && d.live.bag_add ? "live" : "next_login"))), { title: "New mounts (" + rows.length + ")", wide: true });
+  }
+
   async function addMount(to, gearSlot) {
     const d = S.data, mo = d.mounts;
     if (to !== "bag" && !await mountGuard(false)) return;
@@ -1104,7 +1298,15 @@
       kindFilter = r => r.key === kind;
       group = "Mount gear"; title = "Pick a " + mo.slot_names[String(gearSlot)] + " (mount gear)";
     }
-    const id = await GW.pick("item", { title, group, filter: kindFilter || (to === "bag" ? (r => r.key in mo.kinds) : (r => r.key === "mount")) });
+    let id;
+    if (to === "bag") {          // PET-MAX multi-select (shared GW.pickMany): several mounts / gear into the bag at once
+      const rows = await GW.pickMany("item", { title: "Pick mounts and mount gear for the bag (tick several to add them together)", group, filter: r => r.key in mo.kinds, max: 20, okLabel: "Next" });
+      if (!rows || !rows.length) return;
+      if (rows.length > 1) { await addMountsMany(rows); return; }
+      id = rows[0].id;
+    } else {
+      id = await GW.pick("item", { title, group, filter: kindFilter || (r => r.key === "mount") });
+    }
     if (id === null || id === "") return;
     const e = await GW.catalog.get("item", id).catch(() => ({}));
     const st = { quality: 1, grade: 1, bound: 0 };

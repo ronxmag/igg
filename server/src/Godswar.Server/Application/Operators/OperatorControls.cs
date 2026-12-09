@@ -57,6 +57,22 @@ internal enum OperatorItemOutcome
     Refused
 }
 
+/// <summary>AUTOSKILL-TALENTS: what /autoskill wrote (Done) or why it wrote nothing.</summary>
+internal sealed record OperatorAutoskillResult(
+    OperatorItemOutcome Outcome,
+    string Detail,
+    Godswar.Server.Application.Talents.AutoskillSkillPlan? Skills,
+    Godswar.Server.Application.Talents.AutoskillTalentPlan? Talents,
+    int PointsBefore,
+    int Level,
+    int Profession)
+{
+    public static OperatorAutoskillResult Refused(OperatorItemOutcome outcome, string detail) =>
+        new(outcome, detail, null, null, 0, 0, 0);
+
+    public bool Changed => (Skills?.Changes.Count ?? 0) + (Talents?.Changes.Count ?? 0) > 0;
+}
+
 internal sealed record OperatorItemResult(
     OperatorItemOutcome Outcome,
     string Detail,
@@ -75,6 +91,10 @@ internal enum OperatorItemField
 internal interface IOperatorStore
 {
     Task<bool> ReadCharacterGmAsync(int accountId, int characterId, CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>AUTOSKILL-TALENTS: /autoskill's database write (the editor's Auto-skill rule), one transaction.</summary>
+    Task<OperatorAutoskillResult> ApplyAutoskillAsync(int characterId, CancellationToken cancellationToken) =>
+        Task.FromResult(OperatorAutoskillResult.Refused(OperatorItemOutcome.Refused, "this store cannot auto-skill"));
 
     Task<OperatorCharacterRef?> FindCharacterAsync(
         string characterName,

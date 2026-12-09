@@ -85,7 +85,7 @@ internal sealed partial class GameClientHandler
         }
 
         // The pack needs room: the net's own slot frees up when it is the last one, otherwise an empty slot.
-        if (net.Stack != 1 && !Enumerable.Range(0, 96).Any(slot => KitBagSlots.GetItem(character.KitBag, slot).IsEmpty))
+        if (net.Stack != 1 && !Enumerable.Range(0, KitBagCapacity.OpenSlots(character)).Any(slot => KitBagSlots.GetItem(character.KitBag, slot).IsEmpty))
         {
             return "bag-full";
         }

@@ -39,12 +39,12 @@ internal static partial class PostgresWarehouseCommandIntegrationChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession,
                 fighter_job_lv, "Money", "Stone", wallet_revision,
                 inventory_revision, warehouse_capacity,
                 warehouse_revision)
-            VALUES (
+            VALUES (4,
                 @accountId, 1, @name, 1, 0, 80, 1000, 100,
                 0, 0, 40, 0)
             RETURNING id;

@@ -117,20 +117,29 @@ internal sealed partial class GameSessionRegistry
                         continue;
                     }
 
-                    source = FindCurrentElementalSourceLocked(
+                    // PVP-FACTION (K, the admin 8 Dec 2026: "never able to hurt own faction unless in the duel arena
+                    // ring"): every tick is admitted again, per source, through the same PvP gate as a direct hit.
+                    // A source that is gone (logged out, dead, another map) or no longer admitted (left the ring,
+                    // target in a safe zone or under a peace item, pvp switch off) loses its tick and the rest of
+                    // its Burn and skill DoTs on this player. Before, only kill credit read the gate.
+                    var admitted = AdmitPlayerPeriodicSourcesLocked(
+                        state,
                         target,
-                        due[0].SourceCharacterId);
-                    if (source is not null &&
-                        !_playerLifeRevisions.ContainsKey(source.Session))
+                        due,
+                        now);
+                    if (admitted.Count == 0)
                     {
-                        source = null;
+                        continue;
                     }
-                    eligibility = source is null
-                        ? default
-                        : EvaluatePlayerPvpAdmission(
-                                source.Character,
-                                target.Character,
-                                now);
+
+                    if (admitted.Count != due.Count)
+                    {
+                        due = due
+                            .Where(intent => admitted.ContainsKey(intent.SourceCharacterId))
+                            .ToArray();
+                    }
+
+                    (source, eligibility) = admitted[due[0].SourceCharacterId];
                     var remainingHealth = target.Character.CurrentHp;
                     long totalApplied = 0;
                     fatalIntent = default;
@@ -168,6 +177,11 @@ internal sealed partial class GameSessionRegistry
                     }
 
                     killed = remainingHealth == 0;
+                    if (killed &&
+                        admitted.TryGetValue(fatalIntent.SourceCharacterId, out var fatalSource))
+                    {
+                        (source, eligibility) = fatalSource; // PVP-FACTION: credit the source of the fatal tick.
+                    }
                     if (killed)
                     {
                         interruption = RequestSkillCastInterruptionAsync(
@@ -195,11 +209,12 @@ internal sealed partial class GameSessionRegistry
                         fatalIntent,
                         eligibility,
                         now);
+                var lead = killed ? fatalIntent : due[0]; // PVP-FACTION: same source as `source`
                 commits.Add(new(
                     target,
                     source,
-                    checked((int)due[0].SourceCharacterId),
-                    due[0].SourceEventId,
+                    checked((int)lead.SourceCharacterId),
+                    lead.SourceEventId,
                     killed ? fatalIntent.TickOrdinal : due[^1].TickOrdinal,
                     appliedDamage,
                     killed,
@@ -210,6 +225,48 @@ internal sealed partial class GameSessionRegistry
         }
 
         return commits.AsReadOnly();
+    }
+
+    /// <summary>
+    /// PVP-FACTION (K): the sources of these due ticks that may still hurt the target, with their admission.
+    /// Every other source's Burn and skill DoTs are removed from the target (callers hold _gate, the target's
+    /// vitals lock and the state gate).
+    /// </summary>
+    private Dictionary<long, (GameSessionContext Source, PvpEligibilityResult Eligibility)>
+        AdmitPlayerPeriodicSourcesLocked(
+            ElementalCombatSessionState state,
+            GameSessionContext target,
+            IReadOnlyList<ElementalPeriodicDamageIntent> due,
+            DateTimeOffset now)
+    {
+        var admitted = new Dictionary<long, (GameSessionContext, PvpEligibilityResult)>();
+        foreach (var sourceCharacterId in due.Select(static intent => intent.SourceCharacterId).Distinct())
+        {
+            var source = FindCurrentElementalSourceLocked(target, sourceCharacterId);
+            if (source is not null &&
+                !_playerLifeRevisions.ContainsKey(source.Session))
+            {
+                source = null;
+            }
+
+            var eligibility = source is null
+                ? default
+                : EvaluatePlayerPvpAdmission(source.Character, target.Character, now);
+            if (source is not null && eligibility.Allowed)
+            {
+                admitted[sourceCharacterId] = (source, eligibility);
+                continue;
+            }
+
+            var dots = state.SkillDots.RemoveSource(sourceCharacterId);
+            var burn = state.Statuses.RemoveBurnFromSource(sourceCharacterId);
+            Console.WriteLine(
+                $"[pvp-faction] dot stopped target={target.Character.Name} source={sourceCharacterId} " +
+                $"reason={(source is null ? "source-gone" : eligibility.Failure.ToString())} " +
+                $"skillDots={dots} burn={burn}");
+        }
+
+        return admitted;
     }
 
     private GameSessionContext? FindCurrentElementalSourceLocked(

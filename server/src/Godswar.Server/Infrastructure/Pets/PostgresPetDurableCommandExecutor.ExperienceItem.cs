@@ -43,13 +43,9 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 PetDurableReceiptStatus.PetNotTaken,
                 KitBagSlot: bagSlot);
         }
-        if (definition.RequiresBoundPet && !pet.IsBound)
-        {
-            return FromExperiencePet(
-                PetDurableReceiptStatus.PetExperienceRestrictedPetUnbound,
-                pet,
-                bagSlot);
-        }
+        // PET-UNBOUND (the admin 26 Nov): restricted Morning Dew no longer needs a
+        // bound pet. RequiresBoundPet stays as item metadata only and
+        // PetExperienceRestrictedPetUnbound stays decodable for stored receipts.
         if (pet.Experience >
             PetExperienceItemPolicy.MaximumNativePetExperience -
                 definition.Experience)

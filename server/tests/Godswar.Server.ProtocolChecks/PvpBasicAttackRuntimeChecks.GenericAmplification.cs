@@ -13,6 +13,7 @@ internal static partial class PvpBasicAttackRuntimeChecks
 
     public static async Task RunGenericAmplificationAsync()
     {
+        using var factionPvp = PvpFactionTestRates.FactionPvpOn(); // PVP-FACTION (K, F1): live switches
         foreach (var id in Enumerable.Range(130, 8).Concat(Enumerable.Range(140, 4)))
             Check.True(GenericStatusCatalog.TryResolve(id, out _, out _), $"ordinary amplifier {id} resolves");
         foreach (var id in new[] { 450, 451 })

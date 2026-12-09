@@ -164,6 +164,10 @@ internal static class MonsterEcsDamageSystem
             StunnedUntil = killed
                 ? null
                 : beforeSnapshot.StunnedUntil,
+            // MONSTER-CONTROLS: death clears native controls (legacy parity).
+            Controls = killed && beforeSnapshot.Controls.Active(now).Any()
+                ? beforeSnapshot.Controls.Cleared()
+                : beforeSnapshot.Controls,
             HealthRevision = afterHealthRevision
         };
         var mutation = new MonsterHealthMutation(
@@ -197,6 +201,7 @@ internal static class MonsterEcsDamageSystem
         {
             vitals.IsAlive = false;
             combat.StunnedUntil = null;
+            combat.Controls = afterSnapshot.Controls; // MONSTER-CONTROLS
             combat.AggroCharacterId = null;
             combat.FirstHitCharacterId = null;
             combat.DamageThreat = null;

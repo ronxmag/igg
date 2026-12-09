@@ -51,6 +51,10 @@ internal sealed partial class GameSessionRegistry
 
     internal async Task<int> PublishEventOpeningNoticeAsync(EventOpeningNotice notice, CancellationToken cancellationToken)
     {
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.EventOpening, out var alert)) // IG2: the admin's row
+            return await DeliverSystemAlertAsync(alert, SnapshotWorldReadySessions(),
+                context => notice.TextFor(context.Character.Camp), "EventOpeningNotice", cancellationToken);
         var delivered = 0;
         var chat = Finalise2Rates.On(Finalise2RateKeys.EventChatLines);
         foreach (var context in SnapshotWorldReadySessions())

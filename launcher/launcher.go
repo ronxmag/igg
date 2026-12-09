@@ -24,7 +24,7 @@ import (
 )
 
 // Version is this binary's own version. Bump it for every published launcher.
-const Version = "1.0.5"
+const Version = "1.0.8"
 
 // PublicKey is the raw Ed25519 public key (same trust root as gwupdate).
 // Both are set at build time: go build -ldflags "-X main.PublicKey=... -X main.DefaultManifestURL=..." (see build.sh).
@@ -67,6 +67,20 @@ type State struct {
 	NewsHidden []string `json:"news_hidden,omitempty"`
 	// Models (1.0.5+): the client's config.ini [SYSTEM] Avatar chosen in Settings ("1" original, "2" new; "" = untouched).
 	Models string `json:"models,omitempty"`
+	// Display / Sound (1.0.6+): window size ("1024x768"... or "full") and sound ("on"/"off") chosen in Settings; "" = untouched.
+	Display string `json:"display,omitempty"`
+	Sound   string `json:"sound,omitempty"`
+	// Music / Effects (1.0.7+): volumes in percent chosen in Settings; "" = untouched.
+	Music   string `json:"music,omitempty"`
+	Effects string `json:"effects,omitempty"`
+	// DisplaySavedAt (1.0.8+): Unix time of the last window-size choice (launcher Settings or the game's own Display
+	// window, Settings/User/Display.ini); the newer one wins at the next START.
+	DisplaySavedAt int64 `json:"display_saved_at,omitempty"`
+	// ModelsDefaulted (1.0.8+): the one-time switch of a Mac Wine app's default-written GW_AVATAR="1" to the new models
+	// has run (only when the player never saved a models choice in Settings).
+	ModelsDefaulted bool `json:"models_defaulted,omitempty"`
+	// UI (1.0.8+): interface size from the game's Display window (normal / compact / large); "" = untouched.
+	UI string `json:"ui,omitempty"`
 }
 
 // Engines. Native is the Mac-only exe-port app; Windows always runs GodsWar.exe itself.
@@ -559,6 +573,9 @@ func (c *Config) patchFirst(cf File, st *State) {
 	if gameRunning(st.ClientRoot) {
 		c.logf("GodsWar is running; close it to update")
 		return
+	}
+	if err := setUISet(st.ClientRoot, UINormal); err != nil { // the channel's file hashes are of the stock layouts
+		c.logf("could not put the interface back to normal before updating: %v", err)
 	}
 	got, err := c.PatchClient(st.ClientRoot, cur, cf.Release)
 	if err != nil {

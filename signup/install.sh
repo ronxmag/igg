@@ -81,8 +81,8 @@ PSQL="runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1"
 if [ "$REMOVE" = 1 ]; then
   [ "$MODE" = test ] || die "--remove is only for --test installs; remove the live site by hand"
   say "removing $NAME (database $DB keeps its signup schema and any accounts made)"
-  systemctl disable --now "$NAME.service" 2>/dev/null || true
-  rm -f "$UNIT"; systemctl daemon-reload
+  systemctl disable --now "$NAME.service" "$NAME-drops.timer" 2>/dev/null || true
+  rm -f "$UNIT" "/etc/systemd/system/$NAME-drops.service" "/etc/systemd/system/$NAME-drops.timer"; systemctl daemon-reload
   rm -rf "$PREFIX" "$ETC"
   if $PSQL -d postgres -Atc "SELECT 1 FROM pg_roles WHERE rolname='$ROLE'" | grep -q 1; then
     $PSQL -d "$DB" -c "DROP OWNED BY \"$ROLE\"" || true
@@ -124,8 +124,8 @@ if [ -d "$PREFIX" ]; then
   echo "backup of the old $PREFIX (and $ETC) -> $BK"
 fi
 say "copying the site to $PREFIX (owned by root, read-only for the service)"
-install -d -o root -g root -m 755 "$PREFIX" "$PREFIX/app" "$PREFIX/templates" "$PREFIX/static" "$PREFIX/sql"
-for d in app templates static sql; do
+install -d -o root -g root -m 755 "$PREFIX" "$PREFIX/app" "$PREFIX/templates" "$PREFIX/static" "$PREFIX/sql" "$PREFIX/tools" "$PREFIX/data"
+for d in app templates static sql tools data; do
   find "$PREFIX/$d" -mindepth 1 -maxdepth 1 -type f -delete
   for f in "$SRC/$d"/*; do
     [ -f "$f" ] || continue
@@ -164,6 +164,8 @@ SERVER_NAME=$(sed -n 's/^GWSIGNUP_SERVER_NAME=//p' "$ETC/gwsignup.env" 2>/dev/nu
 [ -n "$SERVER_NAME" ] || SERVER_NAME=GodsWar
 # Mail settings added by hand (GWSIGNUP_MAIL, _MAIL_FROM, _MAIL_REPLY_TO, _RESEND_*, _LIMIT_MAIL*): keep them.
 MAIL_LINES=$(grep -E '^GWSIGNUP_(MAIL|MAIL_[A-Z_]+|RESEND_[A-Z_]+|LIMIT_MAIL[A-Z_]*)=' "$ETC/gwsignup.env" 2>/dev/null || true)
+# The public drop list switch (GWSIGNUP_DROPS_DIR, added by hand when the admin says yes): keep it.
+DROPS_LINES=$(grep -E '^GWSIGNUP_DROPS_DIR=' "$ETC/gwsignup.env" 2>/dev/null || true)
 cat > "$ETC/gwsignup.env" <<EOF
 # Settings for $NAME (written by install.sh; secrets are NOT here, see LoadCredential in the unit).
 GWSIGNUP_BIND=127.0.0.1
@@ -182,6 +184,9 @@ GWSIGNUP_SERVER_NAME=$SERVER_NAME
 EOF
 if [ -n "$MAIL_LINES" ]; then
   { echo "# Mail settings (kept from the previous file):"; printf '%s\n' "$MAIL_LINES"; } >> "$ETC/gwsignup.env"
+fi
+if [ -n "$DROPS_LINES" ]; then
+  { echo "# Public drop list (kept from the previous file):"; printf '%s\n' "$DROPS_LINES"; } >> "$ETC/gwsignup.env"
 fi
 chmod 600 "$ETC/gwsignup.env"
 umask 022
@@ -214,9 +219,27 @@ else
   rm -f "$DROPIN/mail.conf"
   rmdir "$DROPIN" 2>/dev/null || true
 fi
+# Public drop list (/drops): a read-only refresh every 5 minutes into $DROPS_DIR. The page itself shows only when
+# GWSIGNUP_DROPS_DIR is in $ETC/gwsignup.env (kept above). Needs the editor at /opt/gweditor and node.
+DROPS_DIR=/var/lib/$NAME/drops
+if [ "$MODE" = live ] && [ -d /opt/gweditor/tools/gwadmin-web ] && command -v node >/dev/null 2>&1; then
+  say "public drop list: refresh timer $NAME-drops.timer -> $DROPS_DIR"
+  install -d -o root -g root -m 755 "/var/lib/$NAME" "$DROPS_DIR"
+  sed -e "s#@PREFIX@#$PREFIX#g" -e "s#@DROPS_DIR@#$DROPS_DIR#g" "$SRC/systemd/gwsignup-drops.service.in" > "/etc/systemd/system/$NAME-drops.service"
+  install -m 644 "$SRC/systemd/gwsignup-drops.timer" "/etc/systemd/system/$NAME-drops.timer"
+  chmod 644 "/etc/systemd/system/$NAME-drops.service"
+  DROPS_TIMER=1
+else
+  say "public drop list: refresh timer only on a --live install with the editor and node"
+  DROPS_TIMER=0
+fi
 systemctl daemon-reload
 systemctl enable "$NAME.service" >/dev/null 2>&1
 systemctl restart "$NAME.service"
+if [ "$DROPS_TIMER" = 1 ]; then
+  systemctl enable --now "$NAME-drops.timer" >/dev/null 2>&1
+  systemctl start "$NAME-drops.service" || echo "WARNING: the drop list refresh failed: journalctl -u $NAME-drops.service"
+fi
 
 i=0; health=""
 while [ $i -lt 20 ]; do

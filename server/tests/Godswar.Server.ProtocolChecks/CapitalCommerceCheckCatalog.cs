@@ -10,6 +10,8 @@ internal static class CapitalCommerceCheckCatalog
             WarehouseContractChecks.RunAsync),
         (CapitalNpcServiceProtocolChecks.CheckName,
             CapitalNpcServiceProtocolChecks.RunAsync),
+        (NorthPortalPostRouteChecks.CheckName, // NORTH-PORTAL-POSTS
+            NorthPortalPostRouteChecks.RunAsync),
         (CapitalShopInventoryPlannerChecks.CheckName,
             CapitalShopInventoryPlannerChecks.RunAsync),
         (PostgresCapitalShopPurchaseIntegrationChecks.CheckName,
@@ -66,6 +68,8 @@ internal static class CapitalCommerceCheckCatalog
             PetQuestDispatchChecks.RunAsync),
         (HermesHoodPetRenameChecks.CheckName, // ITEMS-HERMES F-55 / F-56
             HermesHoodPetRenameChecks.RunAsync),
+        (PetDetailsNoticeChecks.CheckName, // O26 pet Details notice
+            PetDetailsNoticeChecks.RunAsync),
         (QuestLevelCapRaiseChecks.CheckName, // FINALISE2b
             QuestLevelCapRaiseChecks.RunAsync),
         (QuestLevelCapRaise120Checks.CheckName, // ROUND3 F-123

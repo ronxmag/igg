@@ -2,9 +2,10 @@
 
 Preview first. Apply needs the character's name typed back. It stays within what the game can load: skills the class
 may learn at the chosen level, talents up to the client's rank, gear up to what each item forges to, main quests of the
-character's camp up to the level. Picking gear is not its job (use Favourites or Worn gear presets), nor filling zodiac
-grids (a player choice). The warehouse is left out: a database trigger only accepts an increase with a
-warehouse_expansion_settlements row.
+character's camp up to the level. Zodiac grids stay a player choice. Since 25 Nov it is also the one-click "max this
+character" (see SECTIONS / _quick_hooks): best class gear through Worn gear presets, the mount through the Mount gear
+adder, pets, and the warehouse through Storage Box Keys (a database trigger only accepts a capacity increase with the
+server's own warehouse_expansion_settlements row, so the player opens the boxes at the Warehouse Manager).
 
 W23 (the admin 2026-11-24):
   * "For main quest finisher in the editor, add all awards to the prize chest / to character." Every main quest the
@@ -23,16 +24,18 @@ W23 (the admin 2026-11-24):
 import copy
 import json
 import os
+import re
 
 from . import character, common, inventory, skills
 from .common import Bad, NotFound, Refused, update_sql
 
 M = common.module("maxer", "Character maxer", icon={"sprite": 684}, order=28, status="ready", needs_character=True,
-                  description="Level, skills, talents, zodiac, gear quality, pet shed and main quests with their rewards for one offline character, with one Undo.")
+                  description="Max one offline character from a checklist: level, skills, talents, zodiac, class-best gear with stats and quality, mount, pets, pet shed, warehouse keys and main quests with their rewards. One Undo; the save can be kept back.")
 
 PET_SHED_MAX = 8                    # ck_character_base_pet_shed_capacity
 MAX_STACK = 99                      # the admin's rule: no stack above 99 (also GrantVariantAsync DefaultStackCap)
-BAG_SLOTS = 96                      # KitBagSlotCount
+BAG_SLOTS = 96                      # KitBagSlotCount (all 4 pages)
+BAG_PAGES = 4                       # BAGS-RETAIL: character_base.bag_num maximum
 TITLE_LIMIT = 128                   # CharacterSnapshotLimits.OwnedTitleCount (title_grants ownedLimit)
 QUEST_RATE_CAP = 100_000_000        # GameClientHandler.Quests.cs QuestRateCap (Talent / Silver / Gold)
 QUEST_EXP_CAP = 500_000_000         # GameClientHandler.Quests.cs QuestExperienceCap
@@ -41,10 +44,40 @@ RATE_KEYS = {"exp": "exp.quest", "tp": "tp.quest", "silver": "money.quest_silver
 TITLE_SWITCH = "npc.title_expert"
 FIELDS = ["character_base.fighter_job_lv", "character_base.fighter_job_exp", "character_base.zodiac_level", "character_base.zodiac_energy",
           "character_base.pet_shed_capacity", "character_base.Money", "character_base.Stone", "character_base.SkillPoint",
-          "character_base.SkillExp", "character_skills.*", "character_talents.*", "character_items.*", "character_quests.*"]
+          "character_base.SkillExp", "character_base.bag_num", "character_skills.*", "character_talents.*", "character_items.*", "character_quests.*"]
 CHEST_FIELD, TITLE_FIELD = "prize_chest_entries.*", "character_title_grants.*"
 DEFAULTS = {"level": character.LEVEL_CAP, "skills": True, "talent_rank": skills.CLIENT_TALENT_CAP, "zodiac": True, "gear": True,
-            "capacity": True, "quests": True, "rewards": True}
+            "capacity": True, "quests": True, "rewards": True, "preset": True, "swap": True, "mount": True, "pets": True, "warehouse": True,
+            "bags": True, "gear_mode": "fit"}
+# 26 Nov (the admin, maxer item 4): what happens to worn gear that needs a higher level than the chosen one (a Lv140 Mage
+# maxed to 147 wore Astral gear for Lv150-160 and Apply stayed off). "fit" is the default (the admin confirmed).
+#   fit    (b) best gear that fits the level: those pieces go to the bag and the worn-gear preset fills the slots with
+#              the class's best gear for the level
+#   raise  (a) the level goes up to the highest requirement of the worn set (at most 200), so it all fits
+#   skip   (c) those pieces stay exactly as they are (no stats, quality or grade) and everything else is applied
+GEAR_MODES = {"fit": "Best gear that fits the level", "raise": "Raise the level to fit the worn gear",
+              "skip": "Leave that gear as it is, apply the rest"}
+GEAR_SLOTS = range(12)              # the ordinary armour and weapon slots (mount gear has its own adder)
+BOOLS = ("skills", "zodiac", "gear", "capacity", "quests", "rewards", "preset", "swap", "mount", "pets", "warehouse", "bags")
+# 25 Nov (the admin): "one-click max this character", merged into this page. The quick-max lines next to the maxer's own:
+#   preset    Worn gear presets ('standard': fill empty slots with the class's best item for the level, four class
+#             stats, holy stones and suit) - the class decides physical or magic; quality / grade then go to what each
+#             item forges to (the 'gear' line), within this server's limits.
+#   swap      worn pieces below the class's best item for the level go to free bag cells first, so the preset fills
+#             those slots too (a level-200 character keeps no level-1 starter armour; stones need level 100+ gear).
+#   mount     the Mount gear adder, auto best stats for the class, mount and gear at the level rounded down to 10
+#             (40-120), quality / grade at this server's limits.
+#   pets      every owned pet to the server's top pet level (pet_settings maximum_level, 120), Added savvy as the
+#             server's level-up writes it, satiety and amity full. No pet is created; merges and rebirths stay player
+#             choices (random rolls).
+#   warehouse the Storage Box Keys that open every box the published policy allows (the warehouse capacity itself
+#             cannot be written: a trigger requires the server's own expansion row); the player opens the boxes at
+#             the Warehouse Manager.
+#   bags      BAGS-RETAIL (the admin 25 Nov, console eo7): open all 4 bag pages (bag_num 4, 96 cells), done first so later
+#             lines place into them. Unticked, the pages stay as they are and items go only into the open cells.
+SECTIONS = ["level", "fit", "skills", "talents", "zodiac", "swap", "preset", "gear", "mount", "pets", "capacity", "warehouse", "bags", "quests", "rewards"]
+PET_TABLE_FIELDS = ["character_pets.*", "character_pet_stat_values.*"]
+PET_SAVVY_VERSION = "basic-plus-scaled-growth-v3"   # PetSavvyPersistenceContract.SourceVersion (the level-up checks it)
 HERE = os.path.dirname(os.path.abspath(__file__))
 _REWARDS = {}
 
@@ -57,9 +90,54 @@ def options(raw):
         o[k] = v
     o["level"] = common.to_int(o["level"], 1, character.LEVEL_CAP, "level")
     o["talent_rank"] = common.to_int(o["talent_rank"], 0, skills.TALENT_RANK_CAP, "talent rank")
-    for k in ("skills", "zodiac", "gear", "capacity", "quests", "rewards"):
+    for k in BOOLS:
         o[k] = bool(o[k])
+    if o["gear_mode"] not in GEAR_MODES:
+        raise Bad("gear choice must be one of %s" % ", ".join(GEAR_MODES))
     return o
+
+
+def talent_rank_for_level(level):
+    """The highest talent rank a character of this level may hold: the largest r with talent_required_level(r - 1) <=
+    level (TalentProgression.CalculateRequiredPlayerLevel; rank 40 needs Lv120, 60 Lv140, 61 Lv141, 100 Lv160)."""
+    level, r = int(level), 0
+    while r < skills.TALENT_RANK_CAP and skills.talent_required_level(r) <= level:
+        r += 1
+    return r
+
+
+def unfit_worn(rows, level, meta_of, profession):
+    """Worn rows in the ordinary gear slots that the class may use but that need a higher level than `level`, by slot."""
+    out = []
+    for r in rows or []:
+        if int(r["item_location"]) != inventory.LOC_EQUIP or int(r["slot_index"]) not in GEAR_SLOTS:
+            continue
+        meta = meta_of(int(r["prop_id"]))
+        if meta.get("classes") and int(profession) not in meta["classes"]:
+            continue
+        if int(meta.get("minlv") or 0) > int(level):
+            out.append(r)
+    return sorted(out, key=lambda r: int(r["slot_index"]))
+
+
+def raise_level(d, level, meta_of):
+    """Mode "raise": (level, [(name, minlv)]) - the chosen level, or the highest requirement of the worn set when that is
+    higher (at most 200), and the pieces that set it."""
+    b = d["character_base"][0]
+    rows = unfit_worn(d.get("character_items"), level, meta_of, b["profession"])
+    if not rows:
+        return int(level), []
+    top = min(character.LEVEL_CAP, max(int(meta_of(int(r["prop_id"])).get("minlv") or 0) for r in rows))
+    return top, [(_item_name(meta_of, r), int(meta_of(int(r["prop_id"])).get("minlv") or 0)) for r in rows]
+
+
+def _item_name(meta_of, r):
+    """The item's name, or 'item #id' for one the client has no name for (2444, the Mage's Lv160 helmet, is blank)."""
+    m = meta_of(int(r["prop_id"]))
+    name = str(m.get("name") or "").strip()
+    if not name or re.fullmatch(r"[A-Za-z]*\s*%d" % int(r["prop_id"]), name):
+        return "%s (no name in the client)" % (name or "item %d" % int(r["prop_id"]))
+    return name
 
 
 def quest_reward_data():
@@ -76,13 +154,9 @@ def quest_reward_data():
 
 # =========================================================================== pure game rules (ported, unit-tested)
 def skill_targets(families, level):
-    """{family: top member usable at this level}. A family the level can't reach yet has no target."""
-    out = {}
-    for base, members in families.items():
-        usable = [s for s in members if (s.get("minlv") or 1) <= level]
-        if usable:
-            out[base] = usable[-1]
-    return out
+    """{family: top member usable at this level}. A family the level can't reach yet has no target. The one rule lives
+    in skills.top_skills (CLASS-AUTOSKILL), which also honours the book's max_level."""
+    return skills.top_skills(families, level)
 
 
 def main_quests(rules, camp, level):
@@ -174,9 +248,9 @@ def pick_slot(menu, profession, meta_of):
     return pick, [m for m in menu if m is not pick]
 
 
-def place_items(rows, grants, policy):
+def place_items(rows, grants, policy, open_cells):
     """GrantVariantAsync for the editor: top up bag stacks of exactly that item, binding, quality and grade (no added
-    attributes) to min(Overlap, 99), then free cells 0-95. What does not fit goes to the Prize Chest in stacks of at
+    attributes) to min(Overlap, 99), then free open cells (BAGS-RETAIL: 0 .. open_cells-1 = 24 x bag_num, required). What does not fit goes to the Prize Chest in stacks of at
     most 99. rows = the character's item rows; policy(item) -> {"overlap", "bound"}.
     Returns {"updates": [(row, new_stack, added, grant)], "inserts": [(slot, grant, stack)], "chest": [(grant, qty)]}."""
     bag = [r for r in rows if int(r["item_location"]) == inventory.LOC_BAG]
@@ -200,7 +274,7 @@ def place_items(rows, grants, policy):
                 stacks[int(r["id"])] += add
                 left -= add
                 out["updates"].append((r, stacks[int(r["id"])], add, g))
-        for slot in range(BAG_SLOTS):
+        for slot in range(min(BAG_SLOTS, int(open_cells))):
             if left <= 0:
                 break
             if slot in occupied:
@@ -259,7 +333,7 @@ def pay_rewards(after, todo, rules, rw, meta_of, cap_level, level, exp):
         values["Money"] = min(I32, int(b.get("Money") or 0) + rewards["silver"])
     if rewards["gold"]:
         values["Stone"] = min(I32, int(b.get("Stone") or 0) + rewards["gold"])
-    placed = place_items(items, rewards["grants"], rw.get("policy") or _default_policy(meta_of))
+    placed = place_items(items, rewards["grants"], rw.get("policy") or _default_policy(meta_of), common.open_bag_slots(after))
     _item_sql(cid, placed, sql, items, rw)
     rewards["bag"] = [{"item": g["item"], "name": g["name"], "qty": add, "quest": g["quest"]} for _r, _s, add, g in placed["updates"]] + \
                      [{"item": g["item"], "name": g["name"], "qty": n, "quest": g["quest"]} for _s, g, n in placed["inserts"]]
@@ -278,16 +352,79 @@ def pay_rewards(after, todo, rules, rw, meta_of, cap_level, level, exp):
 
 
 # =========================================================================== the plan
+def _finding_key(f):
+    """Item findings (Item legality: key "item <name>") match by rule and item, with the character's level masked:
+    "Worn at level 140; it needs level 160" is the same problem as "Worn at level 147; ..." once the maxer raises the
+    level (26 Nov: a Lv140 Mage's worn Lv150-160 gear counted as new, so Apply stayed off). Other findings match exactly."""
+    msg = f.get("message")
+    if str(f.get("key") or "").startswith("item ") and msg:
+        msg = re.sub(r"(Worn at level )\d+", r"\1#", msg)     # only the character's level: other numbers still count
+    return (f.get("rule"), f.get("key") or f.get("where"), msg)
+
+
+def merge_findings(nat, leg):
+    """Natural check + Item legality as one list without doubles. Both run the same item rules (legality.item_findings
+    is natural._item_checks with names and fixes), so every item problem came twice: once as "Astral Wand" (Natural)
+    and once as "Astral Wand (worn: Weapon)" (Item legality) - what the admin saw as each item "listed twice (bag and
+    worn)" on 26 Nov. The Item legality copy says where the item is, so it is the one kept."""
+    left = {}
+    for f in leg:
+        k = (f.get("rule"), str(f.get("key") or "")[5:])
+        left[k] = left.get(k, 0) + 1
+    out = []
+    for f in nat:
+        k = (f.get("rule"), f.get("where"))
+        if left.get(k):
+            left[k] -= 1
+            continue
+        out.append(f)
+    return out + list(leg)
+
+
 def _new_findings(before, after):
-    seen = {(f.get("rule"), f.get("where")) for f in before}
-    return [f for f in after if (f.get("rule"), f.get("where")) not in seen]
+    """Findings the plan adds. Item findings match by item, rule and message, not by place: a piece the plan only
+    moves (worn -> bag) keeps its old problem, which is not new (review 25 Nov: a player's 6-socket GM pieces)."""
+    left = {}
+    for f in before:
+        left[_finding_key(f)] = left.get(_finding_key(f), 0) + 1
+    out = []
+    for f in after:
+        k = _finding_key(f)
+        if left.get(k):
+            left[k] -= 1
+        else:
+            out.append(f)
+    return out
 
 
-def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, checker=None):
+def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, checker=None, hooks=None):
     """Everything one Apply would do, computed on the rows of one rb.dump(). Nothing is written here.
     rw: the reward inputs (_reward_inputs); checker(d) -> findings (Natural check + Item legality) for the validator.
-    Returns {sql, changes, rewards, warnings, findings, after}."""
+    hooks: the quick-max sections (_quick_hooks): "preset"(after, level) runs before the worn-gear step, "tail"(after,
+    level) after the quest rewards; each returns {sql, lines: [(section, text)], warnings} or None and changes `after`.
+    Returns {sql, changes, sections, rewards, warnings, findings, after}."""
     rw = rw or {}
+    hooks = hooks or {}
+    by, notes = {}, {}
+
+    def line(sec, text, first=False):
+        by.setdefault(sec, []).append(text)
+        if first:
+            changes.insert(0, text)
+        else:
+            changes.append(text)
+
+    def run_hook(name, lvl):
+        r = hooks.get(name) and hooks[name](after, lvl)
+        if not r:
+            return r
+        sql.extend(r.get("sql") or [])
+        for sec, text in r.get("lines") or []:
+            line(sec, text)
+        for sec, text in r.get("notes") or []:
+            notes.setdefault(sec, []).append(text)
+        warnings.extend(r.get("warnings") or [])
+        return r
     b = d["character_base"][0]
     cid = int(b["id"])
     prof = int(b["profession"])
@@ -298,6 +435,12 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
     if o["level"] < cur_level:
         raise Bad("%s is level %d; the maxer only raises a level (lower it on the Character page if you mean to)" % (b["name"], cur_level))
     values = {}
+    # BAGS-RETAIL (the admin 2026-11-25): new characters start with 1 bag page; the maxer opens all 4 (96 cells) first, so
+    # every later step (swapped gear, quest rewards, warehouse keys) places into open cells. The character_base update
+    # runs first in the Apply, before any item statement, so the database trigger sees the pages open.
+    pages = int(b.get("bag_num") or BAG_PAGES)
+    if o.get("bags", True) and pages < BAG_PAGES:
+        values["bag_num"] = ab["bag_num"] = BAG_PAGES
     level, exp = int(b["fighter_job_lv"]), int(b["fighter_job_exp"])
     if level != o["level"]:
         level, exp = o["level"], 0
@@ -305,16 +448,16 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
         top = len(character.ZODIAC_CAPS)
         if int(b["zodiac_level"]) != top or int(b["zodiac_energy"]) != character.zodiac_cap(top):
             values.update(zodiac_level=top, zodiac_energy=character.zodiac_cap(top))
-            changes.append("Zodiac level %d, energy full" % top)
+            line("zodiac", "Zodiac level %d, energy full" % top)
     if o["capacity"]:
         if int(b.get("pet_shed_capacity") or 0) != PET_SHED_MAX:
             values["pet_shed_capacity"] = PET_SHED_MAX
-            changes.append("Pet shed %d" % PET_SHED_MAX)
+            line("capacity", "Pet shed %d" % PET_SHED_MAX)
     # ---- skills
     if o["skills"]:
         rows = after.setdefault("character_skills", [])
         have = {int(r["skill_id"]) for r in rows}
-        learned = 0
+        learned, names = 0, []
         for base, s in sorted(skill_targets(families, o["level"]).items()):
             ids = {m["id"] for m in families[base]}
             if have & ids == {s["id"]}:
@@ -326,9 +469,21 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
             sql.append("INSERT INTO character_skills (user_id, skill_id, skill_level, source) VALUES (%d, %d, %d, 'gwadmin-web')" % (cid, s["id"], lv))
             rows.append({"user_id": cid, "skill_id": s["id"], "skill_level": lv, "source": "gwadmin-web"})
             learned += 1
+            names.append(str(s.get("name") or base).replace("Book:", "").strip())
         if learned:
-            changes.append("%d skill families to their top rank" % learned)
+            # MAXER-SKILLS: name them, so a skill that should not be there is visible in the preview
+            line("skills", "%d skill families to their top rank: %s" % (learned, ", ".join(names)))
     # ---- talents (only the class's own; a talent whose prefix needs a higher rank than the target is left out)
+    # 8 Dec (request E): the server's level gate (TalentProgression.CalculateRequiredPlayerLevel): rank 60 needs Lv140,
+    # rank 100 Lv160. The rank is cut to what the plan's level allows (o["level"] is already lifted in "raise" mode).
+    want_rank = o["talent_rank"]
+    if want_rank:
+        allowed = talent_rank_for_level(o["level"])
+        if want_rank > allowed:
+            warnings.append("Talents go to rank %d, not %d: rank %d needs level %d and the character will be level %d." % (
+                allowed, want_rank, want_rank, skills.talent_required_level(want_rank - 1), o["level"]))
+            want_rank = allowed
+    o = dict(o, talent_rank=want_rank)
     if o["talent_rank"]:
         rows = after.setdefault("character_talents", [])
         cur = {int(r["talent_id"]): int(r["rank"]) for r in rows}
@@ -348,9 +503,64 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
             rows[:] = [r for r in rows if int(r["talent_id"]) != t["id"]] + [{"user_id": cid, "talent_id": t["id"], "rank": o["talent_rank"]}]
             moved += 1
         if moved:
-            changes.append("%d talents to rank %d" % (moved, o["talent_rank"]))
-    # ---- worn gear: quality / grade exactly to what the item forges to, never on gear the class or level cannot wear
+            line("talents", "%d talents to rank %d" % (moved, o["talent_rank"]))
+    # ---- worn gear that needs a higher level than the chosen one (26 Nov, GEAR_MODES)
     items = after.setdefault("character_items", [])
+    mode = o.get("gear_mode", "fit")
+    asked = int(o.get("asked_level") or o["level"])
+    if mode == "raise" and o["level"] > asked:
+        line("fit", "Level %d instead of %d, so the worn gear fits: %s" % (o["level"], asked, ", ".join(
+            "%s (Lv%d)" % (_item_name(meta_of, r), int(meta_of(int(r["prop_id"])).get("minlv") or 0))
+            for r in unfit_worn(items, asked, meta_of, prof))))
+    unfit = unfit_worn(items, o["level"], meta_of, prof)
+    fit_sql, fit_line, fit_keep = [], None, None
+    if unfit and mode == "fit" and o["preset"]:
+        # the pieces come off only when the worn-gear line refills their slots (review 26 Nov); the statements are put
+        # in front of the preset's after it ran, and dropped again (rows restored) if the preset cannot run
+        fit_keep = copy.deepcopy(items)
+        used = {int(r["slot_index"]) for r in items if int(r["item_location"]) == inventory.LOC_BAG}
+        free = [x for x in range(common.open_bag_slots(after)) if x not in used]
+        moved, full, fit_slots = [], [], []
+        for r in unfit:
+            name = "%s (Lv%s)" % (_item_name(meta_of, r), meta_of(int(r["prop_id"])).get("minlv"))
+            if r.get("id") is None or not free:
+                full.append(name)
+                continue
+            cell = free.pop(0)
+            fit_slots.append(int(r["slot_index"]))
+            fit_sql.append("UPDATE character_items SET item_location = %d, slot_index = %d, updated_at = now() WHERE id = %d AND user_id = %d"
+                           % (inventory.LOC_BAG, cell, int(r["id"]), cid))
+            fit_sql.append(_audit(cid, "move", r, {"prop_id": int(r["prop_id"]), "item_quality": r["item_quality"], "item_grade": r["item_grade"],
+                                                    "item_exp": r.get("item_exp")}))
+            r["item_location"], r["slot_index"] = inventory.LOC_BAG, cell
+            moved.append(name)
+        if moved:
+            fit_line = "%d worn piece%s need a higher level than %d and go to the bag as they are, then the next lines fill the slots with the class's best gear for the level: %s" % (
+                len(moved), "" if len(moved) == 1 else "s", o["level"], ", ".join(moved))
+        if full:
+            notes.setdefault("fit", []).append("Kept on and left as they are, the bag is full: %s" % ", ".join(full))
+    elif unfit and mode == "skip":
+        notes.setdefault("fit", []).append("Left exactly as they are (need a higher level than %d): %s" % (o["level"], ", ".join(
+            "%s (Lv%s)" % (_item_name(meta_of, r), meta_of(int(r["prop_id"])).get("minlv")) for r in unfit)))
+    elif unfit and mode == "fit":
+        notes.setdefault("fit", []).append("Left on as they are: tick \"Worn gear: fill empty slots\" to swap them for gear that fits level %d" % o["level"])
+    elif unfit and mode == "raise":
+        notes.setdefault("fit", []).append("Still above level %d (the top level), left as they are: %s" % (o["level"], ", ".join(
+            "%s (Lv%s)" % (_item_name(meta_of, r), meta_of(int(r["prop_id"])).get("minlv")) for r in unfit)))
+    # ---- worn gear: quality / grade exactly to what the item forges to, never on gear the class or level cannot wear
+    at = len(sql)
+    pr = run_hook("preset", level)
+    if fit_sql and pr and pr.get("failed"):
+        after["character_items"][:] = fit_keep
+        notes.setdefault("fit", []).append("Left on as they are: the worn-gear line could not run (its note says why)")
+    elif fit_sql:
+        sql[at:at] = fit_sql
+        line("fit", fit_line)
+        worn_now = {int(r["slot_index"]) for r in after["character_items"] if int(r["item_location"]) == inventory.LOC_EQUIP}
+        empty = [inventory.SLOTS[x][0] for x in fit_slots if x not in worn_now]
+        if empty:
+            notes.setdefault("fit", []).append("Left empty by the worn-gear line (nothing it could fit at level %d): %s" % (o["level"], ", ".join(empty)))
+    items = after["character_items"]
     if o["gear"]:
         caps = rw.get("gear_caps") or {"quality": inventory.CLIENT_Q, "grade": inventory.CLIENT_G}
         raised = 0
@@ -364,7 +574,7 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
                 warnings.append("%s is worn but a %s cannot use it: not maxed (Item legality can remove it)." % (meta["name"], common.CLASS_NAMES.get(prof, prof)))
                 continue
             if (meta.get("minlv") or 0) > o["level"]:
-                warnings.append("%s needs level %s: not maxed." % (meta["name"], meta["minlv"]))
+                # the "fit" line above says what happened to it (skip mode, or a full bag); no second note here
                 continue
             cli = client_items.get(str(r["prop_id"])) or {}
             old = (int(r["item_quality"]), int(r["item_grade"]))
@@ -374,13 +584,14 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
                 continue
             if (q, g) == old:
                 continue
-            sql.append("UPDATE character_items SET item_quality = %d, item_grade = %d, updated_at = now() WHERE id = %d AND user_id = %d" % (q, g, int(r["id"]), cid))
+            # by place, not id: a slot the worn-gear preset fills has no id until this transaction inserts it
+            sql.append("UPDATE character_items SET item_quality = %d, item_grade = %d, updated_at = now() WHERE user_id = %d AND "
+                       "item_location = %d AND slot_index = %d" % (q, g, cid, inventory.LOC_EQUIP, int(r["slot_index"])))
             sql.append(_audit(cid, "update", r, {"prop_id": int(r["prop_id"]), "item_quality": q, "item_grade": g, "item_exp": r.get("item_exp")}))
             r["item_quality"], r["item_grade"] = q, g
             raised += 1
         if raised:
-            changes.append("%d worn items to their top quality and grade (this server: Q%d, +%d)" % (raised, caps["quality"], caps["grade"]))
-            sql.append("SELECT public.recompute_character_holy_suit_points(%d)" % cid)
+            line("gear", "%d worn items to their top quality and grade (this server: Q%d, +%d)" % (raised, caps["quality"], caps["grade"]))
     # ---- main quests, and what their hand-ins pay
     rewards = None
     if o["quests"]:
@@ -393,23 +604,40 @@ def build_plan(d, o, families, talents, rules, client_items, meta_of, rw=None, c
                        "ON CONFLICT (character_id, quest_id) DO UPDATE SET state = 1, progress = 0" % (cid, q))
             qrows[:] = [r for r in qrows if int(r["quest_id"]) != q] + [{"character_id": cid, "quest_id": q, "state": 1, "progress": 0}]
         if todo:
-            changes.append("%d main quests marked done" % len(todo))
+            line("quests", "%d main quests marked done" % len(todo))
         if o["rewards"] and todo:
             rewards, rsql, rvalues = pay_rewards(after, todo, rules, rw, meta_of, o["level"], level, exp)
             level, exp = rewards["level"], rewards["exp_after"]
             sql += rsql
             values.update(rvalues)
-            changes.extend(_reward_lines(rewards))
+            for t in _reward_lines(rewards):
+                line("rewards", t)
+    run_hook("tail", level)
+    if pages < BAG_PAGES and not o.get("bags", True):
+        notes.setdefault("bags", []).append("Bag pages left at %d (%d cells): items go only into the open cells" % (
+            pages, pages * inventory.BAG_PAGE))
+    elif pages < BAG_PAGES:
+        line("bags", "Bags: all %d pages open (was %d, now %d cells; applies at next login)" % (BAG_PAGES, pages, BAG_SLOTS))
+    elif "bags" not in notes:
+        notes["bags"] = ["All %d bag pages (%d cells) are already open" % (BAG_PAGES, BAG_SLOTS)]
     if level != int(b["fighter_job_lv"]) or exp != int(b["fighter_job_exp"]):
         values.update(fighter_job_lv=level, fighter_job_exp=exp)
-        changes.insert(0, "Level %s to %d, EXP %s" % (b["fighter_job_lv"], level, format(exp, ",")))
+        line("level", "Level %s to %d, EXP %s" % (b["fighter_job_lv"], level, format(exp, ",")), first=True)
+    if any("character_items" in x for x in sql):
+        # once, after every item statement (gear step, preset, mount): the holy-suit points follow the worn pieces
+        sql.append("SELECT public.recompute_character_holy_suit_points(%d)" % cid)
     if values:
         sql.insert(0, update_sql("character_base", {"id": cid}, values))
         ab.update(values)
+    # the same advice for several pieces once, with a count (review: four identical socket lines)
+    seen = {}
+    for w in warnings:
+        seen[w] = seen.get(w, 0) + 1
+    warnings[:] = [w if k == 1 else "%s (%d pieces)" % (w, k) for w, k in seen.items()]
     findings = []
     if checker and sql:
         findings = _new_findings(checker(d), checker(after))
-    return {"sql": sql, "changes": changes, "rewards": rewards, "warnings": warnings, "findings": findings, "after": after}
+    return {"sql": sql, "changes": changes, "sections": by, "notes": notes, "rewards": rewards, "warnings": warnings, "findings": findings, "after": after}
 
 
 def plan(d, o, families, talents, rules, client_items, meta_of, rw=None):
@@ -522,6 +750,7 @@ def _item_sql(cid, placed, sql, items, rw):
         sql.append(_audit(cid, "update", r, {"prop_id": int(r["prop_id"]), "item_quality": r["item_quality"], "item_grade": r["item_grade"],
                                              "item_exp": r.get("item_exp")}))
         r["stack"] = stack
+    base_id = 1 + sum(1 for r in items if r.get("id") is not None and int(r["id"]) < 0)
     for n, (slot, g, stack) in enumerate(placed["inserts"]):
         vals = {"user_id": cid, "item_location": inventory.LOC_BAG, "slot_index": slot, "prop_id": g["item"], "stack": stack,
                 "bound": g["bound"], "item_quality": g["quality"], "item_grade": g["grade"], "item_exp": 0, "holy_suit_code": 0}
@@ -530,7 +759,7 @@ def _item_sql(cid, placed, sql, items, rw):
                 vals["attribute%d" % i], vals["attribute_level%d" % i] = int(a), int(lv if lv is not None else 1)
         sql.append(common.insert_sql("character_items", vals))
         sql.append(_audit(cid, "create", vals, vals))
-        items.append(dict(vals, id=-(n + 1)))
+        items.append(dict(vals, id=-(base_id + n)))
     for g, n in placed["chest"]:
         sql.append(common.insert_sql("prize_chest_entries", {
             "character_id": cid, "kind": "item", "item_id": g["item"], "quantity": n, "item_quality": g["quality"],
@@ -674,7 +903,8 @@ def _inputs(ctx, cid):
     if b.get("lifecycle_state") != "active":
         raise Refused("%s is deleted" % b["name"])
     prof = int(b["profession"])
-    return rb, d, skills.families_for(ctx, prof), skills.talents_for(ctx, prof), skills.quest_rules()["quests"]
+    # MAXER-SKILLS: only real skills of the character's own faction (no Sparta portals for an Athenian, no "Portal: Newbie")
+    return rb, d, skills.families_for(ctx, prof, int(b.get("camp") or 0)), skills.talents_for(ctx, prof), skills.quest_rules()["quests"]
 
 
 def _checker(ctx, rb):
@@ -686,25 +916,292 @@ def _checker(ctx, rb):
     def check(d):
         b = d["character_base"][0]
         nat = [f for f in natural.check(rb, d, content) if f.get("rule") != "structure"]
-        leg = [{"rule": f["rule"], "where": "%s (%s)" % (f["item"], f["where"]), "message": f["message"], "severity": f["severity"]}
+        leg = [{"rule": f["rule"], "where": "%s (%s)" % (f["item"], f["where"]), "key": "item %s" % f["item"], "message": f["message"],
+                "severity": f["severity"]}
                for f in legality.item_findings(b, d.get("character_items") or [], rb.item_meta, cli, cat["attributes"])]
-        return nat + leg
+        return merge_findings(nat, leg)
     return check
+
+
+def _project(after, cid, slot, vals):
+    """Put one worn row's new values into the projected rows (insert when the slot is empty)."""
+    items = after.setdefault("character_items", [])
+    row = next((r for r in items if int(r["item_location"]) == inventory.LOC_EQUIP and int(r["slot_index"]) == slot), None)
+    if row is None:
+        items.append(dict(vals, id=None, user_id=cid, item_location=inventory.LOC_EQUIP, slot_index=slot))
+    else:
+        row.update(vals)
+
+
+def _at_level(after, level):
+    """A view of the projected rows with the level the maxer sets (character_base is only written at the end)."""
+    v = dict(after)
+    v["character_base"] = [dict(after["character_base"][0], fighter_job_lv=max(int(after["character_base"][0]["fighter_job_lv"]), int(level)))]
+    return v
+
+
+def socket_trim(item, item_level):
+    """Keep only the holy sockets the game can drill on an item of this level (inventory.SOCKET_LEVEL:
+    HolyStoneDrillEligibilityPolicy, socket 1 at 100+, 2 at 120+, 3 and 4 at 140+); clears the rest. Returns the count."""
+    n = int(item.get("holy_socket_count") or 0)
+    keep = 0
+    while keep < n and item_level >= inventory.SOCKET_LEVEL.get(keep + 1, 140):
+        keep += 1
+    for i in range(keep + 1, 7):
+        for f in ("holy_socket%d_effect_id", "holy_socket%d_level", "holy_socket%d_value"):
+            if (f % i) in item:
+                item[f % i] = None
+    item["holy_socket_count"] = keep
+    return keep
+
+
+def mount_level(level):
+    """The mount and mount-gear level the quick-max picks: the character's level rounded down to 10, 40..120; None
+    below 40 (no mount gear exists there)."""
+    lv = min(120, int(level) // 10 * 10)
+    return lv if lv >= 40 else None
+
+
+def pet_targets(pets, stats, sealed, max_level):
+    """[(pet, [stat rows])] the pets line raises: owned, not sealed in an item, below the top level or not full."""
+    out = []
+    for p in pets:
+        if p.get("activity_state") not in (None, "owned") or int(p["id"]) in sealed:
+            continue
+        if int(p["level"]) >= max_level and int(p.get("satiety") or 0) >= 100 and int(p.get("amity") or 0) >= 100:
+            continue
+        out.append((p, sorted([x for x in stats if int(x["pet_id"]) == int(p["id"])], key=lambda x: int(x["stat_code"]))))
+    return out
+
+
+def _quick_hooks(ctx, rb, cid, o, rw, quick):
+    """The quick-max sections as build_plan hooks (see SECTIONS). quick = the database inputs read once (_prepare)."""
+    from . import gear_presets as GP, mount_gear as MG
+    from decimal import Decimal
+
+    def swap(after, level):
+        """Worn pieces below the class's best item for the level -> free bag cells (SQL + projection)."""
+        items = after.setdefault("character_items", [])
+        b = after["character_base"][0]
+        picks = GP.loadout_pick(common.CATALOG.file("items"), int(b["profession"]), int(level))
+        used = {int(r["slot_index"]) for r in items if int(r["item_location"]) == inventory.LOC_BAG}
+        free = [x for x in range(common.open_bag_slots(after)) if x not in used]     # BAGS-RETAIL
+        sql, moved, full = [], [], []
+        for r in sorted(items, key=lambda r: int(r["slot_index"])):
+            if int(r["item_location"]) != inventory.LOC_EQUIP or int(r["slot_index"]) not in picks:
+                continue
+            pick = picks[int(r["slot_index"])]
+            meta = rb.item_meta(int(r["prop_id"]))
+            if int(pick["id"]) == int(r["prop_id"]) or int(meta.get("minlv") or 1) >= int(pick.get("minlv") or 1):
+                continue
+            if o.get("gear_mode") == "raise" and int(meta.get("minlv") or 1) > int(o.get("asked_level") or o["level"]):
+                continue                  # the worn set the level was raised for stays on (mode "raise")
+            if r.get("id") is None:
+                continue
+            if not free:
+                full.append(meta["name"])
+                continue
+            cell = free.pop(0)
+            sql.append("UPDATE character_items SET item_location = %d, slot_index = %d, updated_at = now() WHERE id = %d AND user_id = %d"
+                       % (inventory.LOC_BAG, cell, int(r["id"]), cid))
+            sql.append(_audit(cid, "move", r, {"prop_id": int(r["prop_id"]), "item_quality": r["item_quality"], "item_grade": r["item_grade"],
+                                                "item_exp": r.get("item_exp")}))
+            r["item_location"], r["slot_index"] = inventory.LOC_BAG, cell
+            moved.append("%s (Lv%s)" % (meta["name"], meta.get("minlv") or 1))
+        out = {"sql": sql, "lines": [], "notes": [], "warnings": []}
+        if moved:
+            out["lines"].append(("swap", "%d worn pieces below the best for level %d moved to the bag: %s" % (len(moved), level, ", ".join(moved))))
+        if full:
+            out["notes"].append(("swap", "Kept on, the bag is full: %s" % ", ".join(full)))
+        return out
+
+    def preset(after, level):
+        # the swap only empties slots the preset then fills (review 25 Nov): it never runs without the preset, and a
+        # preset that cannot run puts the swapped pieces back
+        if not o["preset"]:
+            return None
+        keep = copy.deepcopy(after.get("character_items") or []) if o["swap"] else None
+        out = swap(after, level) if o["swap"] else {"sql": [], "lines": [], "notes": [], "warnings": []}
+        r = _preset(after, level)
+        if r and r.get("failed"):
+            if keep is not None:
+                # only the item rows go back (the swap touches nothing else; character_base must stay the same object)
+                after["character_items"][:] = keep
+            return {"notes": [("preset", r["failed"])], "failed": True}
+        if r:
+            for k in ("sql", "lines", "notes", "warnings"):
+                out[k] = (out.get(k) or []) + (r.get(k) or [])
+        return out
+
+    def _preset(after, level):
+        try:
+            # 26 Nov: four holy stones, the client's most; socket_trim below keeps what the item level can drill. The
+            # standard preset's two stones took drilled Lv150+ gear from 4 sockets down to 2.
+            body = {"preset": "standard", "fill_empty": True, "stones": 4}
+            # worn gear that still needs a higher level (mode "skip", or a full bag) is left exactly as it is
+            keep = {int(r["slot_index"]) for r in unfit_worn(after.get("character_items"), level, rb.item_meta,
+                                                              after["character_base"][0]["profession"])}
+            if keep:
+                body["slots"] = [x for x in GEAR_SLOTS if x not in keep]
+            view, _exp = GP.plan(ctx, cid, body, d=_at_level(after, level))
+        except Bad as e:
+            if keep and "no worn armor" in str(e):
+                # every worn piece is one the gear choice leaves alone (the "fit" line names them)
+                return {"notes": [("preset", "Nothing to set: every worn piece is left as it is (the line above)")]}
+            return {"failed": "Left out: %s" % e}
+        stones = 0
+        for r in view["items"]:
+            stones += socket_trim(r["after"], int(rb.item_meta(int(r["after"]["prop_id"])).get("minlv") or 0))
+            # socket_trim decides the count here, so the preset's own socket notes do not apply
+            r["warnings"] = [w for w in r["warnings"] if "can be drilled" not in w and not w.startswith("holy sockets ")]
+            if r["new"]:
+                r["after"]["bound"] = 1        # gear the maxer makes is bound: a maxed character is not a gear shop
+            if r["before"] is not None:
+                r["changed"] = any(r["before"].get(k) != v for k, v in r["after"].items() if k in r["before"])
+        rows = [r for r in view["items"] if r["changed"]]
+        if not rows:
+            return None
+        sql = GP.rows_sql(rb, after, cid, rows)
+        for r in rows:
+            _project(after, cid, r["slot"], dict(r["after"]))
+        filled = [r["name"] for r in rows if r["new"]]
+        kind = "magic" if int(after["character_base"][0]["profession"]) in (2, 3) else "physical"
+        lines = []
+        if filled:
+            lines.append(("preset", "%d empty gear slots filled with the class's best gear for level %d: %s" % (len(filled), level, ", ".join(filled))))
+        lines.append(("preset", "%d worn pieces: four %s class stats, %s and holy suit (Worn gear presets, standard, four stones)" % (
+            len(rows), kind, "%d holy stones where the game can drill them" % stones if stones else "no holy stones (the game drills level 100+ gear only)")))
+        return {"sql": sql, "lines": lines, "warnings": [w for r in rows for w in r["warnings"]]}
+
+    def tail(after, level):
+        out = {"sql": [], "lines": [], "notes": [], "warnings": []}
+        b = after["character_base"][0]
+        if o["mount"]:
+            mlv = mount_level(level)
+            if mlv is None:
+                out["notes"].append(("mount", "Left out: mount gear starts at level 40"))
+            else:
+                caps = rw.get("gear_caps") or {"quality": inventory.CLIENT_Q, "grade": inventory.CLIENT_G}
+                body = {"mount_level": mlv, "gear_level": mlv, "quality": min(caps["quality"], inventory.CLIENT_Q),
+                        "grade": min(caps["grade"], inventory.CLIENT_G), "mode": "auto"}
+                try:
+                    view, _exp = MG.adder_plan(ctx, cid, body, d=_at_level(after, level))
+                except Bad as e:
+                    view = None
+                    out["notes"].append(("mount", "Left out: %s" % e))
+                if view and view["changed"]:
+                    out["sql"] += MG.pieces_sql(after, cid, view["pieces"])
+                    for pc in view["pieces"]:
+                        if pc.get("move_to") is not None:
+                            for r in after["character_items"]:
+                                if int(r["item_location"]) == inventory.LOC_EQUIP and int(r["slot_index"]) == pc["slot"]:
+                                    r.update(item_location=inventory.LOC_BAG, slot_index=pc["move_to"])
+                        _project(after, cid, pc["slot"], dict(pc["after"]))
+                    m = view["pieces"][0]
+                    out["lines"].append(("mount", "Mount %s Lv%d (%s); five gear pieces Lv%d at Q%d +%d, %s set for a %s: %s" % (
+                        m["name"], m["level"], "kept" if m["what"].endswith("(kept)") else "new" if m["before"] is None or m.get("move_to") is not None
+                        else "same mount line, raised to this level", view["pieces"][1]["level"], body["quality"], body["grade"],
+                        view["set"], common.CLASS_NAMES.get(int(b["profession"])), ", ".join(view["stat_names"]))))
+                    out["warnings"] += view["warnings"]
+        if o["pets"]:
+            top = quick["pet_max_level"]
+            todo = pet_targets(after.get("character_pets") or [], after.get("character_pet_stat_values") or [], quick["sealed_pets"], top)
+            names, topped = [], []
+            for pet, stats in todo:
+                if len(stats) != 6 or pet.get("initial_savvy_source_version") != PET_SAVVY_VERSION:
+                    out["notes"].append(("pets", "%s left alone: its savvy rows are not in the server's current form" % pet["name"]))
+                    continue
+                if pet.get("contributes_to_character"):
+                    # the server refuses to level a pet merged into its owner (PetDurableReceiptStatus.PetUnavailable)
+                    out["notes"].append(("pets", "%s left alone: it is merged into the character (Pet Unite)" % pet["name"]))
+                    continue
+                lv = max(int(pet["level"]), top)
+                (names if lv != int(pet["level"]) else topped).append(pet["name"])
+                for st in (stats if lv != int(pet["level"]) else []):     # Added savvy only moves with the level
+                    added = (Decimal(str(st["base_growth_rate"])) + Decimal(str(st["growth_acceleration"]))) * lv
+                    out["sql"].append("UPDATE character_pet_stat_values SET added_savvy = (base_growth_rate + growth_acceleration) * %d, "
+                                      "revision = revision + 1 WHERE pet_id = %d AND stat_code = %d" % (lv, int(pet["id"]), int(st["stat_code"])))
+                    st["added_savvy"] = str(added)
+                out["sql"].append("UPDATE character_pets SET level = %d, satiety = 100, amity = 100, revision = revision + 1, updated_at = now() "
+                                  "WHERE id = %d AND user_id = %d" % (lv, int(pet["id"]), cid))
+                pet.update(level=lv, satiety=100, amity=100)
+            if names:
+                out["lines"].append(("pets", "%d pet%s to level %d, satiety and amity full: %s" % (len(names), "" if len(names) == 1 else "s", top, ", ".join(names))))
+            if topped:
+                out["lines"].append(("pets", "Satiety and amity full: %s" % ", ".join(topped)))
+            if not after.get("character_pets"):
+                out["notes"].append(("pets", "No pet to raise: hatch or add one on Pets & mounts first"))
+        if o["warehouse"]:
+            wh = quick["warehouse"]
+            items = after.setdefault("character_items", [])
+            # keys already held count wherever they are, bag or warehouse (review round 4)
+            held = sum(int(r["stack"]) for r in items if int(r["prop_id"]) == inventory.STORAGE_KEY
+                       and int(r["item_location"]) in (inventory.LOC_BAG, inventory.LOC_WH))
+            cap = int(b.get("warehouse_capacity") or inventory.WH_BOX)
+            if wh["max_boxes"] * inventory.WH_BOX <= cap:
+                out["notes"].append(("warehouse", "Already has every box the published policy opens (%d cells)" % cap))
+            else:
+                try:
+                    plan = inventory.keys_needed(wh["levels"], cap, wh["max_boxes"], held)
+                except Bad as e:
+                    plan = None
+                    out["notes"].append(("warehouse", "Left out: %s" % e))
+                if plan and plan["give"]:
+                    meta = rb.item_meta(plan["item"])
+                    grant = {"quest": 0, "item": plan["item"], "name": meta["name"], "qty": plan["give"], "bound": 1, "quality": 1, "grade": 1, "attrs": []}
+                    # rows this plan inserted (negative ids) hold their cells but are never topped up
+                    view = [dict(r, prop_id=-1) if r.get("id") is not None and int(r["id"]) < 0 else r for r in items]
+                    placed = place_items(view, [grant], rw.get("policy") or _default_policy(rb.item_meta), common.open_bag_slots(after))
+                    if placed["chest"]:
+                        out["notes"].append(("warehouse", "Left out: the bag has no room for %d %s" % (plan["give"], meta["name"])))
+                    else:
+                        placed["updates"] = [(next(x for x in items if x.get("id") == r.get("id")), st, add, g) for r, st, add, g in placed["updates"]]
+                        _item_sql(cid, placed, out["sql"], items, rw)
+                        out["lines"].append(("warehouse", "%s x%d into the bag: the player opens boxes %d-%d at the Warehouse Manager (%d cells). "
+                                             "The game allows no other way to open them." % (meta["name"], plan["give"], plan["steps"][0]["box"],
+                                                                                              plan["steps"][-1]["box"], plan["target"])))
+                elif plan:
+                    out["notes"].append(("warehouse", "The character already holds the %s x%d that open every box; the player opens them at the Warehouse Manager"
+                                         % (rb.item_meta(plan["item"])["name"], plan["total"])))
+        return out
+    return {"preset": preset, "tail": tail}
+
+
+def _quick_inputs(rb):
+    from . import pets as P
+    pol = rb.pg.json(inventory.POLICY_SQL) or {"revision": None, "levels": []}
+    levels = pol.get("levels") or []
+    sealed = {int(x) for x in _rows(rb, "(SELECT coalesce(json_agg(pet_id), '[]') FROM sealed_pet_items)")}
+    return {"warehouse": {"levels": levels, "max_boxes": (max([int(l["capacity"]) for l in levels] or [inventory.WH_BOX]) // inventory.WH_BOX)},
+            "pet_max_level": int(P.sim_content(rb)["max_level"]), "sealed_pets": sealed}
+
+
+def effective(o, d, meta_of):
+    """The options the plan runs with: mode "raise" lifts the level to the worn set's highest requirement (asked_level
+    keeps the level chosen on the page). The level never goes below the character's own (build_plan refuses that)."""
+    if o.get("gear_mode") != "raise":
+        return o
+    lvl, _why = raise_level(d, max(int(o["level"]), int(d["character_base"][0]["fighter_job_lv"])), meta_of)
+    return dict(o, level=max(lvl, int(o["level"])), asked_level=int(o["level"]))
 
 
 def _prepare(ctx, cid, o):
     """The plan's inputs (read once) and a function that plans against any dump of the character."""
     rb, d, fams, talents, rules = _inputs(ctx, cid)
     b = d["character_base"][0]
+    o = effective(o, d, rb.item_meta)
     camp = skills.CAMP_KEYS.get(int(b["camp"]))
     rw = _reward_inputs(ctx, rb, d, main_quests(rules, camp, o["level"])) if o["quests"] and o["rewards"] else {}
     rw["gear_caps"] = gear_caps(rw.get("rates") or read_rates(rb))
     check = _checker(ctx, rb)
-    return d, lambda dump: build_plan(dump, o, fams, talents, rules, rb.client()["items"], rb.item_meta, rw, check)
+    hooks = _quick_hooks(ctx, rb, int(cid), o, rw, _quick_inputs(rb)) if (o["preset"] or o["mount"] or o["pets"] or o["warehouse"]) else {}
+    return d, o, lambda dump: build_plan(dump, o, fams, talents, rules, rb.client()["items"], rb.item_meta, rw, check, hooks)
 
 
-def _fields(p):
+def _fields(p, o=None):
     f = list(FIELDS)
+    if o and o.get("pets"):
+        f += PET_TABLE_FIELDS
     if p.get("rewards"):            # a fresh bag at Apply time may send items to the chest even when the preview did not
         f += [CHEST_FIELD, TITLE_FIELD]
     return f
@@ -714,17 +1211,26 @@ def _public(p):
     r = p.get("rewards")
     if r:
         r = {k: v for k, v in r.items() if k != "grants"}
-    return {"changes": p["changes"], "rewards": r, "warnings": p["warnings"], "findings": p["findings"]}
+    return {"changes": p["changes"], "sections": p.get("sections") or {}, "notes": p.get("notes") or {}, "rewards": r,
+            "warnings": p["warnings"], "findings": p["findings"], "token": _token(p), "can_apply": bool(p["sql"])}
+
+
+def _token(p):
+    """The preview's fingerprint: Apply (and a staged save when it is applied) answers 409 when the plan it would
+    write now differs from the one the page showed."""
+    import hashlib
+    return hashlib.sha256(json.dumps(p["sql"], default=str).encode()).hexdigest()
 
 
 @M.post(r"preview/(\d+)")
 def preview(ctx, cid):
     cid = int(cid)
     o = options(ctx.body.get("options"))
-    d, run = _prepare(ctx, cid, o)
+    d, o, run = _prepare(ctx, cid, o)
     p = run(d)
     b = d["character_base"][0]
-    return dict(_public(p), name=b["name"], level=b["fighter_job_lv"], **{"class": common.CLASS_NAMES.get(b["profession"]),
+    return dict(_public(p), name=b["name"], level=b["fighter_job_lv"], target_level=o["level"], gear_mode=o["gear_mode"],
+                gear_modes=GEAR_MODES, **{"class": common.CLASS_NAMES.get(b["profession"]),
                 "online": common.online_info(ctx.app, cid)["online"]})
 
 
@@ -732,7 +1238,7 @@ def preview(ctx, cid):
 def apply(ctx, cid):
     cid = int(cid)
     o = options(ctx.body.get("options"))
-    d, run = _prepare(ctx, cid, o)
+    d, o, run = _prepare(ctx, cid, o)
     p = run(d)
     name = d["character_base"][0]["name"]
     if ctx.body.get("confirm") != name:
@@ -740,9 +1246,22 @@ def apply(ctx, cid):
     if p["findings"]:
         raise Refused("refused: the result would not pass the editor's own checks - " +
                       "; ".join("%s: %s" % (f["where"], f["message"]) for f in p["findings"][:8]))
+    if ctx.body.get("token") != _token(p):
+        raise common.Conflict("%s or this server changed since the preview: preview again" % name)
+    if not p["sql"]:
+        raise Bad("nothing to change: %s is already there" % name)
+    # the History line names every section first, so a long item list never hides one (review 25 Nov)
+    secs = [k for k in SECTIONS if (p.get("sections") or {}).get(k)]
+    action = ("maxer [%s]: " % ", ".join(secs) + "; ".join(p["changes"]))[:400]
+    # 25 Nov: the quick-max may be kept back (Save: draft / at a time). Every check above runs again when it is applied.
+    common.stage_point("character", "character_login", target=name, action=action,
+                       tables=sorted({f.partition(".")[0] for f in _fields(p, o)}))
 
     def build(now):
         p2 = run(now)
+        if _token(p2) != ctx.body.get("token"):
+            # checked again inside the write: the rows the transaction sees must give exactly the previewed plan
+            raise common.Conflict("%s changed since the preview: preview again" % name)
         if not p2["sql"]:
             raise Bad("nothing to change: %s is already there" % name)
         if p2["findings"]:
@@ -750,6 +1269,21 @@ def apply(ctx, cid):
         return p2["sql"]
     # titles: database triggers own those revisions (title_grants writes with cross_bumps=False); inventory_revision is
     # added once by char_write for character_items.
-    r = ctx.char_write(cid, "maxer: " + "; ".join(p["changes"])[:300], build, fields=_fields(p))
+    r = ctx.char_write(cid, action, build, fields=_fields(p, o))
     r.update(_public(p))
     return r
+
+
+# MAXER-SKILLS (the admin 26 Nov): "Remove invalid skills" for characters already maxed. The rule and the write live in
+# skills.invalid_remove (the Skills page shows the list); the route is here because the maxer's saves may be kept back
+# (lane "login"), like the maxer itself, while other character edits apply at once.
+@M.post(r"invalid-skills/(\d+)")
+def invalid_skills(ctx, cid):
+    return skills.invalid_remove(ctx, cid)
+
+
+# CLASS-AUTOSKILL (the admin 26 Nov): "Auto-skill (best for class)" on the Skills page. The rule and the write live in
+# skills.autoskill_apply; the route is here so the save may be kept back (lane "login"), like invalid-skills above.
+@M.post(r"autoskill/(\d+)")
+def autoskill(ctx, cid):
+    return skills.autoskill_apply(ctx, cid)

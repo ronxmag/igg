@@ -14,7 +14,7 @@
   const range=(lo,hi,f)=>Array.from({length:hi-lo+1},(_,i)=>f(lo+i));
   GW.module('gear_presets',{
     async mount(el,ctx) {
-      let alive=true,request=0,view=null,busy=false,unsubscribe=null,timer=null,st=null,excluded=new Set();
+      let alive=true,request=0,view=null,busy=false,unsubscribe=null,timer=null,st=null,excluded=new Set(),charProf=null;
       this.cleanup=()=>{alive=false;request++;clearTimeout(timer);if(unsubscribe)unsubscribe();};
       el.append(GW.onlineBanner(ctx.cid));
       const preset=h('select',{'aria-label':'Gear preset','data-help':'The starting point. Every box below can change it.'},
@@ -32,12 +32,19 @@
         opt(1,'At least Class Suit I'),opt(2,'At least Class Suit II'),opt(3,'At least Class Suit III'),opt(4,'Class Suit IV'));
       const classStat=h('select',{'aria-label':'Class stone','data-help':'The class-suit stat stone from the points exchanger: one per item, a 5th stat next to the ordinary ones. Needs Class Suit III or IV, unless "Also on other gear" is ticked.'},opt('','No class stone'));
       const fill=h('input',{type:'checkbox','aria-label':'Fill empty slots'});
+      // 26 Nov (the admin): "Best for class" - four of the class's best stats on every piece (the shared rule of
+      // gearstats.class_best: magic for Priest / Mage, only stats each piece can roll, top level), nothing else changes
+      const BEST_CLS=['Warrior','Champion','Priest','Mage'];
+      const bestButton=h('button',{class:'gw-btnx small',type:'button','data-help':'Four (five with the Boundless preset) of the best stats for the character\'s class on every chosen piece: magic stats for a Priest or Mage, physical for a Warrior or Champion, only stats each piece can roll, each at its top level (the same rule as Gear stats, Inventory and the Character maxer). The other boxes stay as they are.',
+        onclick:()=>{const n=Number(stats.value)>=4?Number(stats.value):4;stats.value=String(n);   // Boundless keeps its five
+          const p=view&&view.character?view.character.profession:charProf;
+          GW.status&&GW.status('Best for class: this page always picks the best stats for '+(p==null?'the character\'s class':'a '+BEST_CLS[p]+' ('+(p>=2?'magic':'physical')+')')+'; Stats set to '+n+'. The preview below shows them on every piece; Apply preset writes them.','ok');changed();}},'Best for class');
       const special=h('input',{type:'checkbox','aria-label':'Class stone also on other gear'});
       const previewButton=h('button',{class:'gw-btnx',type:'button',onclick:()=>preview()},'Preview');
       const applyButton=h('button',{class:'gw-btnx',type:'button',disabled:true,onclick:()=>apply()},'Apply preset');
       const status=h('p',{role:'status'}),visual=h('div',{class:'gp-visual'}),result=h('div');
       const inputs=[preset,quality,grade,stats,stones,stoneLv,suitTier,suitLv,tier,classStat,fill,special];
-      const controls=inputs.concat([previewButton]);
+      const controls=inputs.concat([previewButton,bestButton]);
       function onPreset(){const b=preset.value==='boundless';quality.value=b?'20':'';grade.value=b?'25':'';stats.value=b?'5':'4';stones.value=b?'4':'2';}
       preset.addEventListener('change',()=>{onPreset();changed();});
       function options(){
@@ -53,9 +60,9 @@
       function changed(){request++;view=null;applyButton.disabled=true;status.textContent='Options changed: previewing ...';clearTimeout(timer);timer=setTimeout(preview,300);}
       inputs.filter(c=>c!==preset).forEach(c=>c.addEventListener('change',changed));
       suitTier.addEventListener('change',()=>{suitLv.disabled=suitTier.value==='0';});
-      el.append(h('p',{class:'gw-dim'},'Updates armor and weapon slots 0-11 only. Fashion, mounts and mount gear stay in their own systems. The character must be logged out. One transaction, backup and Undo; no crafting materials are consumed.'),
-        h('p',{class:'gw-dim'},'Stat priorities are our own choice (not from the original game): attack stats on offensive slots, defenses and HP on the others. Heated stones use the same 5% damage and 8% ignore-defense values at level 10 for physical and magical classes; Cooled values follow the current server balance.'),
-        h('div',{class:'gp-controls'},h('label',null,'Preset ',preset),h('label',null,'Quality ',quality),h('label',null,'Grade ',grade),gradeQuick,h('label',null,'Stats ',stats)),
+      el.append(h('p',{class:'gw-dim'},'Changes worn armour and weapons only. Fashion, mounts and mount gear stay in their own systems. The character must be logged out. One transaction, backup and Undo; no crafting materials are consumed.'),
+        h('p',{class:'gw-dim'},'Stats follow the class (our own choice, not from the original game): the best stats each piece can roll for the class, attack first for its set (magic for Priest and Mage, physical for Warrior and Champion), the same rule as Gear stats and the Character maxer. Heated stones use the same 5% damage and 8% ignore-defense values at level 10 for physical and magical classes; Cooled values follow the current server balance.'),
+        h('div',{class:'gp-controls'},h('label',null,'Preset ',preset),h('label',null,'Quality ',quality),h('label',null,'Grade ',grade),gradeQuick,h('label',null,'Stats ',stats),bestButton),
         h('div',{class:'gp-controls'},h('label',null,'Stones ',stones),h('label',null,'Stone level ',stoneLv),h('label',null,'Holy suit ',suitTier),suitLv),
         h('div',{class:'gp-controls'},h('label',null,'Class suit ',tier),h('label',null,'Class stone (5th stat) ',classStat),
           h('label',{'data-help':'Empty armor or weapon slots get the best item the class can wear at the character\'s level, then the same preset.'},fill,' Fill empty slots'),
@@ -153,7 +160,7 @@
         }catch(e){if(alive)loStatus.textContent=e.message;}
       }
       [loCls,loLv,loQ,loG].forEach(c=>c.addEventListener('change',()=>{lo=null;loApply.disabled=true;GW.clear(loResult);loStatus.textContent='Options changed: preview again.';}));
-      if(typeof GW.api==='function')GW.api('/api/m/character/sheet/'+ctx.cid).then(d=>{if(d&&d.base){loCls.value=String(d.base.profession);loLv.value=String(d.base.fighter_job_lv);}}).catch(()=>{});
+      if(typeof GW.api==='function')GW.api('/api/m/character/sheet/'+ctx.cid).then(d=>{if(d&&d.base){charProf=Number(d.base.profession);loCls.value=String(d.base.profession);loLv.value=String(d.base.fighter_job_lv);}}).catch(()=>{});
       el.append(h('h2',null,'Quick add loadout'),
         h('p',{class:'gw-dim'},'Equips a full set for the chosen class and level: in each of the twelve armor/weapon slots the highest-level item that class can wear at that level, with four legal stats (the same choice as the four-stat preset) at the chosen quality and grade. Worn pieces move to the kit bag first. GM and novelty items are never chosen.'),
         h('div',{class:'gp-controls'},h('label',null,'Class ',loCls),h('label',null,'Level ',loLv),h('label',null,'Quality ',loQ),h('label',null,'Grade ',loG),

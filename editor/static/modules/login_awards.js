@@ -85,10 +85,9 @@
     render() {
       const D = this.D, el = GW.clear(this.el), self = this;
       el.classList.add("gw-mod-login_awards");
-      el.append(h("h2", null, "Login awards & Prize Chest"));
       if (!D.ready) { el.append(h("p", { class: "tt-bad" }, D.reason)); return; }
       el.append(h("p", { class: "gw-dim" }, "Times are " + D.time_zone + ". Now: " + D.now + ". The game reads awards at each world entry (no restart). " +
-        "Players get one chat line, never a pop-up. Switches on the Rates page: prize.login_awards, prize.queued_buffs, prize.prize_chest."));
+        "Players get one chat line, never a pop-up. Each of the three can be switched off on the Server rates page."));
 
       // ---- awards
       const awards = h("section", { class: "gw-la-section" }, h("h3", null, "Awards for logging in between two dates"));
@@ -121,7 +120,7 @@
 
       // ---- Prize Chest
       const chest = h("section", { class: "gw-la-section" }, h("h3", null, "Send to the Prize Chest"),
-        h("p", { class: "gw-dim" }, "The Prize Chest stands next to the warehouse keeper in Athens and Sparta (Athens_123 / Sparta_123). " +
+        h("p", { class: "gw-dim" }, "The Prize Chest stands next to the warehouse keeper in Athens and Sparta. " +
           "Players talk to it to collect: what fits goes into the bag, the rest keeps waiting. Works for online and offline characters. " +
           "Waiting now: " + (D.chest.waiting || 0) + " prize(s) for " + (D.chest.characters || 0) + " character(s)."));
       const who = characterPicker("Characters to send to");
@@ -142,9 +141,9 @@
       el.append(chest);
 
       // ---- Buffs
-      const buffs = h("section", { class: "gw-la-section" }, h("h3", null, "Buffs for many players"));
+      const buffs = h("section", { class: "gw-la-section" }, h("h3", null, "Buffs: for everyone online, or at their next login"), h("p", { class: "gw-dim" }, "Timed event buffs with an end date live on ", h("a", { href: "#/buff_tools" }, "Buffs › Buffs for many"), "."));
       const sel = buffSelect(this.buffs);
-      const dur = num("", "Duration in seconds", { min: 1, placeholder: "authored" });
+      const dur = num("", "Duration in seconds", { min: 1, placeholder: "game default" });
       const camp = h("select", { "aria-label": "Faction" }, h("option", { value: "" }, "both factions"), h("option", { value: "1" }, "Athens"), h("option", { value: "0" }, "Sparta"));
       const minL = num(1, "Minimum level", { min: 1, max: 200 }), maxL = num(200, "Maximum level", { min: 1, max: 200 });
       const queue = h("input", { type: "checkbox", "aria-label": "Also queue for offline characters" });
@@ -196,7 +195,7 @@
         GW.clear(buffBox);
         buffRows.forEach((b, i) => {
           const s = buffSelect(self.buffs, b.status_id); s.onchange = e => { b.status_id = e.target.value; };
-          buffBox.append(h("div", { class: "gw-la-row" }, s, h("label", null, " seconds ", num(b.duration_seconds, "Seconds", { min: 1, placeholder: "authored", onchange: e => { b.duration_seconds = e.target.value; } })),
+          buffBox.append(h("div", { class: "gw-la-row" }, s, h("label", null, " seconds ", num(b.duration_seconds, "Seconds", { min: 1, placeholder: "game default", onchange: e => { b.duration_seconds = e.target.value; } })),
             h("button", { class: "gw-btnx small", type: "button", onclick: () => { buffRows.splice(i, 1); drawBuffs(); } }, "Remove")));
         });
         if (buffRows.length < D.limits.buffs) buffBox.append(h("button", { class: "gw-btnx small", type: "button", onclick: () => { buffRows.push({ status_id: "", duration_seconds: "" }); drawBuffs(); } }, "Add buff"));
@@ -254,7 +253,7 @@
       let r; try { r = await this.ctx.api("buffs/pending"); } catch (e) { GW.status(e.message, "err"); return; }
       const m = GW.modal(h("div", { class: "gw-mod-login_awards" }, r.rows.length ? h("table", { class: "gw-la-table" },
         h("tr", null, ["Character", "Buff", "Seconds", "Queued", "Drop after", ""].map(x => h("th", null, x))),
-        r.rows.map(q => h("tr", null, h("td", null, (q.character || "?") + " #" + q.character_id), h("td", null, q.name), h("td", null, q.duration_seconds || "authored"),
+        r.rows.map(q => h("tr", null, h("td", null, (q.character || "?") + " #" + q.character_id), h("td", null, q.name), h("td", null, q.duration_seconds || "game default"),
           h("td", null, q.created), h("td", null, q.discard || ""),
           h("td", null, h("button", { class: "gw-btnx small", type: "button", onclick: async () => {
             try { const w = await self.ctx.api("buffs/pending/" + q.id + "/cancel", {}); GW.writeDone(w, "Queued buff cancelled"); m.close(); await self.reload(); }

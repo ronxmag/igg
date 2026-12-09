@@ -37,6 +37,9 @@ internal readonly record struct MonsterCombatProfile(
 {
     public float? AuthoredAttackRange { get; init; }
 
+    /// <summary>MR5: 2008 magic damage append (basis points, after defence); 0 unless its switch is on.</summary>
+    public int MagicDamageAppendBasisPoints { get; init; }
+
     public bool UsesMagicDamage =>
         AttackKind == MonsterAttackDamageKind.Magical;
 
@@ -49,7 +52,8 @@ internal readonly record struct MonsterCombatProfile(
         PhysicalAttack = this.PhysicalAttack,
         MagicAttack = this.MagicAttack,
         Hit = this.Hit,
-        Critical = this.Critical
+        Critical = this.Critical,
+        MagicDamageBonusBasisPoints = this.MagicDamageAppendBasisPoints   // MR5 (0 unless its switch is on)
     };
 
     public CombatTargetStats ToTargetStats() => new()
@@ -172,11 +176,12 @@ internal sealed partial class MonsterCombatProfileCatalog
         // clamp, because anything applied earlier would be silently replaced -
         // a configured attack on a passive template is exactly the case that
         // would otherwise look like "改了没反应".
-        if (MonsterOverridePolicy.TryResolveAttributes(
-                monster.MapId,
-                monster.ObjectId,
-                monster.TemplateKey,
-                out var overrides))
+        var hasOverrides = MonsterOverridePolicy.TryResolveAttributes(
+            monster.MapId,
+            monster.ObjectId,
+            monster.TemplateKey,
+            out var overrides);
+        if (hasOverrides)
         {
             resolved = resolved with
             {
@@ -193,15 +198,61 @@ internal sealed partial class MonsterCombatProfileCatalog
             };
         }
 
+        var suggestedApplied = false;
         // W25 (the admin d152b): "suggested" low-level attack, only while its hot switch is on; never lowers an attack.
+        // MR3: never over a per-spawn attack (a GM spawn edit, MR3's Parnitha Port rebuild): that value is final.
         if (MonsterAttackSwitches.On(MonsterAttackSwitches.SuggestedLowLevel) &&
             MonsterOverrideCatalog.Current.SuggestedPhysicalAttack(monster.MapId, monster.TemplateKey) is int suggested &&
-            resolved.PhysicalAttack < suggested)
+            resolved.PhysicalAttack < suggested &&
+            !(MonsterOverrideCatalog.Current.TryGetEdit(monster.MapId, monster.ObjectId, out var spawnEdit) &&
+              spawnEdit.Attributes.PhysicalAttack is not null))
         {
             resolved = resolved with { PhysicalAttack = suggested };
+            suggestedApplied = true;
         }
 
-        return resolved;
+        // MONSTER-CURVES: the map's hot curve (100 = unchanged) scales only what still comes from the formula: an explicit
+        // GM value (template / spawn override, every W23/W25 step row) and the suggested attack are never scaled, and a
+        // passive template keeps its one-damage attack. Code-built maps (Atlantis, Wonderland, Medusa) are curved at the hit.
+        var explicitValues = hasOverrides ? overrides : MonsterAttributeOverride.None;
+        if (explicitValues.CriticalResistance is null &&
+            DatabaseCriticalResistances.TryGetValue((monster.MapId, monster.TemplateKey), out var tunedResistance))
+        {
+            // The database critical-resistance tuning is an explicit value too.
+            explicitValues = explicitValues with { CriticalResistance = tunedResistance };
+        }
+        // MR2: the end-game attack step (Delphi Forest and world bosses; hot switch, off by default) comes last.
+        return MonsterEndgameAttack.Apply(monster, MonsterMagicAppend.Apply(monster, ApplyCurve(monster, resolved, explicitValues,
+            suggestedApplied, MonsterAggroPolicy.IsPassiveTemplate(monster.TemplateKey))));
+    }
+
+    internal static MonsterCombatProfile ApplyCurve(CapturedMonsterSpawn monster, MonsterCombatProfile resolved,
+        MonsterAttributeOverride explicitValues, bool suggestedAttack, bool passive)
+    {
+        var curves = MonsterCurves.Current;
+        if (curves.IsEmpty || MonsterCurves.IsCodeBuilt(monster.MapId)) return resolved;
+        var rank = MonsterCurves.RankOf(monster.MapId, monster.TemplateKey);
+        if (rank.IsPet) return resolved;
+        // Rank from the published template (an unknown template's profile counts as a boss for control immunity only).
+        var group = MonsterCurves.RankGroup(rank.IsElite, rank.IsBoss);
+        var level = Math.Clamp(resolved.Level, 1, 10_000);
+        var attack = passive ? 100m : curves.Percent(monster.MapId, group, MonsterCurves.Attack, level);
+        var defence = curves.Percent(monster.MapId, group, MonsterCurves.Defence, level);
+        var ratings = curves.Percent(monster.MapId, group, MonsterCurves.Ratings, level);
+        if (attack == 100m && defence == 100m && ratings == 100m) return resolved;
+        int S(int value, int? explicitValue, decimal percent) =>
+            explicitValue is null ? MonsterCurves.Scale(value, percent) : value;
+        return resolved with
+        {
+            PhysicalAttack = suggestedAttack ? resolved.PhysicalAttack : S(resolved.PhysicalAttack, explicitValues.PhysicalAttack, attack),
+            MagicAttack = S(resolved.MagicAttack, explicitValues.MagicAttack, attack),
+            PhysicalDefense = S(resolved.PhysicalDefense, explicitValues.PhysicalDefense, defence),
+            MagicDefense = S(resolved.MagicDefense, explicitValues.MagicDefense, defence),
+            Hit = S(resolved.Hit, explicitValues.Hit, ratings),
+            Dodge = S(resolved.Dodge, explicitValues.Dodge, ratings),
+            Critical = S(resolved.Critical, explicitValues.Critical, ratings),
+            CriticalResistance = S(resolved.CriticalResistance, explicitValues.CriticalResistance, ratings)
+        };
     }
 
     internal static MonsterCombatProfile Resolve(

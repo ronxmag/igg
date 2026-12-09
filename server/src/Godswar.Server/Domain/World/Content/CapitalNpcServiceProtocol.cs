@@ -189,6 +189,12 @@ internal static class CapitalNpcServiceProtocol
                 CapitalNpcServiceKind.SkillVendor,
             ("Athens_021", 5161u) =>
                 CapitalNpcServiceKind.PropsVendor,
+            // NORTH-PORTAL-POSTS (8 Dec 2026): a second Athens props key for GM-placed posts. Olympia (map 7) already
+            // uses both props keys (Sparta_036 camp, Athens_021 Mycenae gate), and gm_npc_spawns allows one row per
+            // (map, key), so the Delphi Forest walk-in post uses "[Props]Vendor" (Athens_037, in NPC.INI, never
+            // published) on an unused id. It sells the same shelf as Athens_021.
+            ("Athens_037", 5298u) =>
+                CapitalNpcServiceKind.PropsVendor,
             ("Sparta_077", 5074u) or ("Athens_077", 5215u) =>
                 CapitalNpcServiceKind.PointExchanger,
             ("Sparta_123", 5120u) or ("Athens_123", 5261u) =>

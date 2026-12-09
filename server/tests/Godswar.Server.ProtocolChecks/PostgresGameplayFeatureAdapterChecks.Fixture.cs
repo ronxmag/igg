@@ -21,9 +21,9 @@ internal static partial class PostgresGameplayFeatureAdapterChecks
         await using var realm = new NpgsqlCommand("SELECT id FROM server ORDER BY id LIMIT 1;", connection, transaction);
         var realmId = Convert.ToInt32(await realm.ExecuteScalarAsync());
         await using var character = new NpgsqlCommand("""
-            INSERT INTO character_base (account_id, server_id, name, camp, profession,
+            INSERT INTO character_base (bag_num, account_id, server_id, name, camp, profession,
                 fighter_job_lv, "Money", "Stone", "BindingGold", wallet_revision, inventory_revision)
-            VALUES (@accountId, @realmId, @name, 1, 0, 80, 1000, 0, 0, 0, 0) RETURNING id;
+            VALUES (4, @accountId, @realmId, @name, 1, 0, 80, 1000, 0, 0, 0, 0) RETURNING id;
             """, connection, transaction);
         character.Parameters.AddWithValue("accountId", accountId);
         character.Parameters.AddWithValue("realmId", realmId);

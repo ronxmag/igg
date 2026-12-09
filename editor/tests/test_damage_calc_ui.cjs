@@ -29,4 +29,17 @@ for (const [key, want] of Object.entries(captured)) {
 }
 assert.equal(R.roster.athens.length, 115);
 assert.equal(R.party_size_matters, false);
+// Players attacking (tools/maxer-sim tests/test_formulas.py golden values): contested crit ratio and the PvP tiered hit.
+assert.equal(C.critRatio({ Critical: 1000 }, { CriticalResistance: 1000 }), 5000);
+assert.equal(C.critRatio({ Critical: 0 }, { CriticalResistance: 0 }), 0);
+assert.equal(C.critRatio({ Critical: 10000 }, { CriticalResistance: 1 }), 9000);
+const pv = (h, d, al, tl) => C.hitPvp({ Hit: h, Level: al }, { Dodge: d, Level: tl });
+assert.equal(pv(1000, 1000, 200, 200), 9000);
+assert.equal(pv(0, 500, 200, 200), 3000);
+assert.equal(pv(0, 2000, 200, 200), 500);
+assert.equal(pv(0, 1700, 200, 200), 1000);
+assert.equal(pv(100000, 0, 1, 1), 9800);
+assert.equal(pv(2000, 1000, 200, 200), 9493);
+assert.equal(C.strike({ level: 200, profession: 0, pa: 5000, hit: 1000, crit: 3000, interval: 1 },
+  { level: 100, hp: 1e6, physical_defense: 0, magic_defense: 0, dodge: 0, critical_resistance: 1000 }).crit, 7500);
 console.log('damage calc: ' + n + ' server vectors + ' + Object.keys(captured).length + ' captured Wonderland hits match');

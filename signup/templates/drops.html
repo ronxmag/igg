@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}Who drops what{% endblock %}
+{% block description %}Search every monster drop on the GodsWar revival server: which monsters drop an item, where, and how often.{% endblock %}
+{% block main %}
+<div class="pagehead">
+  <div class="container">
+    <p class="crumbs"><a href="/">Home</a> › Who drops what</p>
+    <h1>Who drops what</h1>
+    <p>Search for an item to see which monsters drop it, or for a monster to see what it drops. Chances are per kill at today's drop rates.</p>
+  </div>
+</div>
+<section class="band">
+  <div class="container">
+    <form class="dr-bar" id="dr-form" role="search" action="/drops" method="get">
+      <div class="dr-search">
+        <label for="dr-q">Item or monster</label>
+        <input id="dr-q" name="q" type="search" autocomplete="off" spellcheck="false" placeholder="e.g. Golden Gem, Medusa, wolf">
+      </div>
+      <div class="dr-view" role="radiogroup" aria-label="Show results">
+        <label><input type="radio" name="view" value="item" checked> By item</label>
+        <label><input type="radio" name="view" value="monster"> By monster</label>
+      </div>
+      <div class="dr-filters">
+        <label>Map <select id="dr-map" name="map"><option value="">Any map</option></select></label>
+        <label>Monster <select id="dr-rank" name="rank">
+          <option value="">Any rank</option><option value="normal">Normal</option><option value="elite">Elite</option>
+          <option value="boss">Boss</option><option value="world_boss">World boss</option></select></label>
+        <label>Level <select id="dr-lv" name="lv">
+          <option value="">Any level</option><option value="1-29">1-29</option><option value="30-59">30-59</option>
+          <option value="60-89">60-89</option><option value="90-119">90-119</option><option value="120-149">120-149</option>
+          <option value="150-169">150-169</option><option value="170-200">170-200</option></select></label>
+        <label>Rarity <select id="dr-rarity" name="rarity">
+          <option value="">Any</option><option value="plain">No attributes</option><option value="fixed">Fixed attributes</option>
+          <option value="rolled">Random attributes</option><option value="rare">3-4 attributes</option></select></label>
+        <label class="dr-check"><input type="checkbox" id="dr-season" name="season" value="1" checked> Season drops</label>
+      </div>
+    </form>
+    <p class="dr-count" id="dr-count" aria-live="polite">Loading the drop list ...</p>
+    <div id="dr-out" class="dr-out"></div>
+    <p class="dr-more-wrap"><button type="button" id="dr-more" class="btn btn-plain" hidden>Show more</button></p>
+    <noscript><p class="callout">This page needs JavaScript to search the drop list.</p></noscript>
+    <div class="callout dr-how">
+      <p><b>How to read the chances.</b> "About 1 in 80 kills" means that on average one kill in 80 drops the item; you can be luckier or unluckier. The chance already includes the server's drop rate, the map's "drops anything" roll and how many items a corpse can hold. Season drops only fall while that season is open. Items with random attributes roll them when they drop.</p>
+      <p class="generated" id="dr-generated"></p>
+    </div>
+  </div>
+</section>
+{% endblock %}
+{% block scripts %}<script src="/drops/data.js"></script>
+<script src="/static/drops.js?v=2"></script>{% endblock %}

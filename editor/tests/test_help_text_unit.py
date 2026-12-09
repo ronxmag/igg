@@ -62,7 +62,7 @@ def js_strings(path):
 
 
 def shipped_files():
-    for d, exts in (("modules", (".py",)), ("static/modules", (".js",)), ("static/shared", (".js",)), ("static", (".js",)), ("", (".py",))):
+    for d, exts in (("modules", (".py",)), ("static/modules", (".js",)), ("static/modules/hub-parts", (".js",)), ("static/shared", (".js",)), ("static", (".js",)), ("", (".py",))):
         full = os.path.join(ED, d)
         for f in sorted(os.listdir(full)):
             p = os.path.join(full, f)

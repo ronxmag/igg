@@ -25,7 +25,12 @@ internal static partial class MedusaInstanceOwnershipChecks
                     static resolution => resolution.Hit &&
                         resolution.Damage > 0)));
 
-        var gateWasFree = false;
+        // O52: IsDisconnected turns true at TryClaimDisconnect, before the
+        // disconnect hook runs, so spinning on it could read gateWasFree
+        // before the hook wrote it (about 1 run in 6). Wait for the hook's
+        // own result instead.
+        var gateProbe = new TaskCompletionSource<bool>(
+            TaskCreationOptions.RunContinuationsAsynchronously);
         AfterMedusaStatusCaptureHook.SetValue(
             fixture.Hit.Registry,
             (Action)(() => throw new InvalidOperationException(
@@ -36,20 +41,23 @@ internal static partial class MedusaInstanceOwnershipChecks
             {
                 if (ReferenceEquals(session, fixture.Hit.Socket.Session))
                 {
-                    gateWasFree = IsMedusaStatusGateFree(
+                    gateProbe.TrySetResult(IsMedusaStatusGateFree(
                         fixture.Hit.Registry,
-                        session);
+                        session));
                 }
             }));
 
         try
         {
-            var disconnected = SpinWait.SpinUntil(
-                () => fixture.Hit.Socket.Session.IsDisconnected,
-                TimeSpan.FromSeconds(4));
+            var probed = await Task.WhenAny(
+                gateProbe.Task,
+                Task.Delay(TimeSpan.FromSeconds(4))) == gateProbe.Task;
+            var gateWasFree = probed && await gateProbe.Task;
+            var disconnected = fixture.Hit.Socket.Session.IsDisconnected;
             Check.True(
                 disconnected && gateWasFree,
-                "an expiry capture fault disconnects only after the player status gate is released");
+                "an expiry capture fault disconnects only after the player status gate is released " +
+                $"(hook={probed}, disconnected={disconnected}, gate-free={gateWasFree})");
         }
         finally
         {

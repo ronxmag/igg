@@ -120,6 +120,9 @@ class Config:
         self.closed_flag = env("CLOSED_FLAG", "/etc/gwsignup/closed")  # if this file exists, sign-ups are closed
         self.download_url = env("DOWNLOAD_URL", "")
         self.server_name = env("SERVER_NAME", "GodsWar")
+        # Public drop list (/drops): the folder export_drops.py writes (drops-data.js, drops-icons.png). Empty = the
+        # page does not exist (404), which is the default until the admin says yes.
+        self.drops_dir = env("DROPS_DIR", "").strip()
         self.iterations = env_int("KDF_ITERATIONS", 600000)
         self.kdf_slots = env_int("KDF_SLOTS", 2)
         # Rate limits (per client IP unless noted).
@@ -450,6 +453,12 @@ class Store:
                 """, (account_id, name, psycopg2.Binary(content)))
         self._run(tx, retry=False)
 
+    def launcher_status_rows(self):
+        def read(cur):
+            cur.execute("SELECT rate_key, value FROM signup.public_launcher_status")
+            return cur.fetchall()
+        return self._run(read)
+
     def ranking_rows(self):
         def read(cur):
             cur.execute("SELECT name, level, profession, camp, prestige, money FROM signup.public_rankings LIMIT 5000")
@@ -773,7 +782,7 @@ def on_account_created(app, account_id, username, email_addr, ip):
 
 # --------------------------------------------------------------------------- web app
 
-STATUS = {200: "200 OK", 303: "303 See Other", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden",
+STATUS = {200: "200 OK", 303: "303 See Other", 304: "304 Not Modified", 400: "400 Bad Request", 401: "401 Unauthorized", 403: "403 Forbidden",
           404: "404 Not Found", 405: "405 Method Not Allowed", 413: "413 Payload Too Large",
           429: "429 Too Many Requests", 500: "500 Internal Server Error", 503: "503 Service Unavailable"}
 MAX_BODY = 8192
@@ -796,6 +805,10 @@ CONTENT_PAGES = {
     "/instances/wonderland": ("inst_wonderland.html", "instances"),
     "/instances/bay-under-attack": ("inst_bay.html", "instances"),
 }
+
+# The public drop list's two generated files (GWSIGNUP_DROPS_DIR, written by tools/export_drops.py).
+DROPS_FILES = {"/drops/data.js": ("drops-data.js", "text/javascript; charset=utf-8"),
+               "/drops/icons.png": ("drops-icons.png", "image/png")}
 
 # Settings sync. Files from the client's Settings/User folder, except the two that belong to one
 # computer (its last server and its screen settings).
@@ -821,6 +834,8 @@ class App:
         self.cookie_name = "__Host-gw_form" if cfg.secure_cookies else "gw_form"
         self.rankings_cache = (0.0, None)
         self.rankings_lock = threading.Lock()
+        self.launcher_status_cache = (0.0, None)
+        self.launcher_status_lock = threading.Lock()
         self.mailer = Mailer(cfg, self.store, self.jinja)
 
     # ---- helpers
@@ -865,6 +880,7 @@ class App:
         ctx.setdefault("download_url", self.cfg.download_url)
         ctx.setdefault("mail_enabled", self.cfg.mail_enabled)
         ctx.setdefault("nav", "")
+        ctx.setdefault("drops_on", self.drops_ready())
         body = self.jinja.get_template(template).render(**ctx).encode("utf-8")
         headers = [("Content-Type", "text/html; charset=utf-8"), ("Content-Length", str(len(body))),
                    ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
@@ -943,8 +959,18 @@ class App:
         page = CONTENT_PAGES.get(path[:-1] if len(path) > 1 and path.endswith("/") else path)
         if page and method in ("GET", "HEAD"):
             return self.render(start, 200, page[0], nav=page[1])
+        if path == "/api/launcher/status":
+            if method not in ("GET", "HEAD"):
+                return self.text(start, 405, "not allowed\n")
+            return self.launcher_status(start)
         if path == "/rankings" and method in ("GET", "HEAD"):
             return self.rankings(start)
+        if path in DROPS_FILES or path in ("/drops", "/drops/"):
+            if method in ("GET", "HEAD") and self.drops_ready():
+                if path in DROPS_FILES:
+                    return self.drops_file(start, *DROPS_FILES[path], environ=environ)
+                return self.render(start, 200, "drops.html", nav="drops")
+            return self.message(start, 404, "Page not found", "There is nothing at this address.", retry=True)
         if path == "/healthz" and method in ("GET", "HEAD"):
             ok = False
             try:
@@ -1038,6 +1064,24 @@ class App:
         LOG.info("settings pull account=%s", account_id)
         return self.text(start, 200, buf.getvalue(), "application/x-tar")
 
+    def launcher_status(self, start):
+        """Launcher 1.1.0 (the admin ml8): whether the server allows several game windows per account, read at most every
+        15 s. {"multi_login": bool, "max_windows": n}. 503 (JSON) when the database or the view is not there: the
+        launcher then hides "Start another window"."""
+        with self.launcher_status_lock:
+            at, body = self.launcher_status_cache
+            if body is None or time.monotonic() - at >= 15:
+                try:
+                    rows = dict((k, float(v)) for k, v in self.store.launcher_status_rows())
+                except Exception as e:
+                    LOG.warning("launcher status unavailable: %s", type(e).__name__)
+                    return self.text(start, 503, b'{"error":"unavailable"}\n', "application/json")
+                on = rows.get("account.multi_login", 0) >= 1
+                most = int(min(max(rows.get("account.multi_login_max_sessions", 2), 1), 8))
+                body = json.dumps({"multi_login": on, "max_windows": most if on else 1}).encode() + b"\n"
+                self.launcher_status_cache = (time.monotonic(), body)
+        return self.text(start, 200, body, "application/json")
+
     def ranking_boards(self):
         """The boards for /rankings, read at most once a minute."""
         with self.rankings_lock:
@@ -1055,6 +1099,28 @@ class App:
                 boards.append(dict(title=name + "s", column="Level", key="level", rows=top([p for p in players if p["cls"] == name], "level")))
             self.rankings_cache = (time.monotonic(), boards)
             return boards
+
+    def drops_ready(self):
+        return bool(self.cfg.drops_dir) and os.path.isfile(os.path.join(self.cfg.drops_dir, "drops-data.js"))
+
+    def drops_file(self, start, name, ctype, environ=None):
+        """One of the two generated files. no-cache + ETag: browsers keep their copy and get a 304 until the next
+        export rewrites the file."""
+        full = os.path.join(self.cfg.drops_dir, name)
+        if not os.path.isfile(full):
+            return self.message(start, 404, "Page not found", "There is nothing at this address.", retry=True)
+        st = os.stat(full)
+        etag = '"%x-%x"' % (st.st_mtime_ns, st.st_size)
+        head = [("Cache-Control", "no-cache"), ("ETag", etag), ("X-Content-Type-Options", "nosniff")]
+        # Caddy's compression turns the ETag weak ("W/...") and may add a -gzip/-zstd suffix: compare the core
+        sent = [re.sub(r'^W/|-(gzip|zstd|br)(?=")', "", x.strip()) for x in environ.get("HTTP_IF_NONE_MATCH", "").split(",")] if environ else []
+        if etag in sent:
+            start(STATUS[304], head)
+            return [b""]
+        with open(full, "rb") as f:
+            body = f.read()
+        start(STATUS[200], [("Content-Type", ctype), ("Content-Length", str(len(body)))] + head)
+        return [body]
 
     def rankings(self, start):
         return self.render(start, 200, "rankings.html", boards=self.ranking_boards(), nav="rankings")

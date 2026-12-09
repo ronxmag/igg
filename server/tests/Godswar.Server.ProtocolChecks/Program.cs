@@ -46,6 +46,21 @@ internal static partial class Program
             }));
             return 0;
         }
+        if (args.Length == 1 && args[0] == "--print-stats-sql")
+        {
+            // MONSTER-WORKBENCH: the server's own character stat SQL, to list the tables a build preview must shadow.
+            Console.WriteLine(Godswar.Server.State.PostgresCharacterRuntimeItemProjectionSql.CalculatedStatsForCharacter);
+            return 0;
+        }
+        if (args.Length == 2 && args[0] == "--dump-instance-rosters")
+        {
+            return InstanceRosterDumpTool.Run(args[1]);
+        }
+        if (args.Length is 2 or 3 && args[0] == "--monster-curve-parity")
+        {
+            // MONSTER-CURVES: golden parity on a real (rig) database, read-only (optional 3rd arg: per-spawn dump file).
+            return await MonsterCurveParityTool.RunAsync(args[1], args.Length == 3 ? args[2] : null);
+        }
         if (args.Length >= 1 && args[0] == "--forge-rolls")
         {
             // FORGE: empirical success rate per level beside the client table.
@@ -69,6 +84,8 @@ internal static partial class Program
             (EconomyMountChecks.CheckName, EconomyMountChecks.RunAsync), // ECONOMY r11
             (MarriageChecks.CheckName, MarriageChecks.RunAsync),
             (ArenaFeatureChecks.CheckName, ArenaFeatureChecks.RunAsync), // ARENA
+            (DuelArenaPkModeChecks.CheckName, DuelArenaPkModeChecks.RunAsync), // DUEL-ARENA
+            (FactionPvpChecks.CheckName, FactionPvpChecks.RunAsync), // FACTION-PVP
             (GmMallChecks.CheckName, GmMallChecks.RunAsync),
             (MallOverrideChecks.CheckName, MallOverrideChecks.RunAsync),
             (NpcBattlefieldTeleportChecks.CheckName, NpcBattlefieldTeleportChecks.RunAsync),
@@ -76,13 +93,28 @@ internal static partial class Program
             (TransporterHandlerChecks.MenuEditorCheckName, TransporterHandlerChecks.RunMenuEditorAsync), // B22
             (TransporterHandlerChecks.PagesCheckName, TransporterHandlerChecks.RunPagesAsync), // B22 B26-T
             (TransporterHandlerChecks.BoardNoticeCheckName, TransporterHandlerChecks.RunBoardNoticeAsync), // W20
+            (TransporterHandlerChecks.NpcIdleDescriptionCheckName, TransporterHandlerChecks.RunNpcIdleDescriptionAsync), // W62
+            (TransporterHandlerChecks.NpcQuestsRowCheckName, TransporterHandlerChecks.RunNpcQuestsRowAsync), // NPC-QUESTS-ROW
+            (TransporterHandlerChecks.PostmanPrizeChestCheckName, TransporterHandlerChecks.RunPostmanPrizeChestAsync), // MAIL-P0
+            (TransporterHandlerChecks.ParcelClerkCheckName, TransporterHandlerChecks.RunParcelClerkAsync), // MAIL-PARCEL
+            (MailLetterChecks.CheckName, MailLetterChecks.RunAsync), // MAIL-PARCEL step B
+            (MailLetterChecks.PostgresCheckName, MailLetterChecks.RunPostgresAsync), // MAIL-PARCEL step B
+            (MailLetterChecks.AttachmentsCheckName, MailLetterChecks.RunAttachmentsPostgresAsync), // MAIL-PARCEL step C
+            (TransporterHandlerChecks.LabyrinthQuestsRowCheckName, TransporterHandlerChecks.RunLabyrinthQuestsRowAsync), // O53
             (PotionUsePolicyChecks.CheckName, PotionUsePolicyChecks.RunAsync),
             (PotionReceiptChecks.CheckName, PotionReceiptChecks.RunAsync),
             (PotionHandlerChecks.CheckName, PotionHandlerChecks.RunAsync),
             (CachedVitalsProjectionChecks.CheckName, CachedVitalsProjectionChecks.RunAsync),
             (TitleGrantCapabilityChecks.CheckName, TitleGrantCapabilityChecks.RunAsync),
             (TitleFortuneChecks.CheckName, TitleFortuneChecks.RunAsync), // TITLES
+            (TitleRewardChecks.CheckName, TitleRewardChecks.RunAsync), // TITLE-REWARDS W65
+            (LelantineWeeklyTitleChecks.CheckName, LelantineWeeklyTitleChecks.RunAsync), // W69
+            (LelantineWeeklyTitleChecks.PostgresCheckName, LelantineWeeklyTitleChecks.RunPostgresAsync), // W69
+            (TitleExpiryChecks.CheckName, TitleExpiryChecks.RunAsync), // TITLE-EXPIRY
+            (TitleExpiryChecks.PostgresCheckName, TitleExpiryChecks.RunPostgresAsync), // TITLE-EXPIRY
             (BuffAdminChecks.CheckName, BuffAdminChecks.RunAsync),
+            (CharacterStatsAdminChecks.CheckName, CharacterStatsAdminChecks.RunAsync), // CHAR-STATS
+            (CharacterStatsPreviewChecks.CheckName, CharacterStatsPreviewChecks.RunAsync), // MONSTER-WORKBENCH E2
             (InventorySortChecks.CheckName, InventorySortChecks.RunAsync),
             (RuntimeExperienceBoostChecks.CheckName, RuntimeExperienceBoostChecks.RunAsync), // ROUND3
             (PvpBasicAttackRuntimeChecks.GenericBuffCheckName, PvpBasicAttackRuntimeChecks.RunGenericBuffAsync), // ROUND3
@@ -92,15 +124,25 @@ internal static partial class Program
             (PvpBasicAttackRuntimeChecks.PeriodicDamageCheckName, PvpBasicAttackRuntimeChecks.RunPeriodicDamageAsync), // ROUND3
             (PvpBasicAttackRuntimeChecks.BuffInspectionCheckName, PvpBasicAttackRuntimeChecks.RunBuffInspectionAsync),
             (PvpBasicAttackRuntimeChecks.FriendlyStatusesCheckName, PvpBasicAttackRuntimeChecks.RunFriendlyStatusesAsync), // W2 friendly statuses
+            (PvpBasicAttackRuntimeChecks.PvpFactionCheckName, PvpBasicAttackRuntimeChecks.RunPvpFactionAsync), // PVP-FACTION (K)
             (CharacterNameChecks.ProtocolName, CharacterNameChecks.RunProtocolAsync),
             (CharacterNameChecks.DatabaseName, CharacterNameChecks.RunDatabaseAsync),
+            (CharacterNameChecks.SoftDeleteName, CharacterNameChecks.RunSoftDeleteSourceAsync), // SOFTDEL-NAMES
+            (MultiCharacterChecks.Name, MultiCharacterChecks.RunAsync), // MULTICHAR
+            (MultiLoginChecks.Name, MultiLoginChecks.RunAsync), // MULTILOGIN
+            (InstanceReconnectSessionBindingChecks.Name, InstanceReconnectSessionBindingChecks.RunAsync), // RECONNECT
             (PostgresPetDurableCommandIntegrationChecks.PotionCheckName, PostgresPetDurableCommandIntegrationChecks.RunPotionsAsync),
             (PostgresPetDurableCommandIntegrationChecks.MoneyBagCheckName, PostgresPetDurableCommandIntegrationChecks.RunMoneyBagsAsync),
+            (PetMarkSavvyChecks.CheckName, PetMarkSavvyChecks.RunAsync), // PET-MARK
+            (PostgresPetDurableCommandIntegrationChecks.PetMarkCheckName, PostgresPetDurableCommandIntegrationChecks.RunPetMarkAsync), // PET-MARK
+            (PostgresPetDurableCommandIntegrationChecks.PetMarkStatSpellCheckName, PostgresPetDurableCommandIntegrationChecks.RunPetMarkStatSpellAsync), // PET-MARK
             (PostgresPetDurableCommandIntegrationChecks.ProgressItemCheckName, PostgresPetDurableCommandIntegrationChecks.RunProgressItemsAsync),
             (MonsterOverrideChecks.CheckName, MonsterOverrideChecks.RunAsync),
             (MonsterDamageBandChecks.CheckName, MonsterDamageBandChecks.RunAsync), // W23
             (GmNpcDialogueChecks.CheckName, GmNpcDialogueChecks.RunAsync),
             (VillagersChecks.CheckName, VillagersChecks.RunAsync), // VILLAGERS
+            (WardrobeJadeChecks.CheckName, WardrobeJadeChecks.RunAsync), // WARDROBE-JADES
+            (DeerHornFashionChecks.CheckName, DeerHornFashionChecks.RunAsync), // DEER-HORN-FASHION
             (CursedLandContentChecks.CheckName, CursedLandContentChecks.RunAsync),
             (QuestActorContentChecks.CheckName, QuestActorContentChecks.RunAsync),
             .. CoreRuntimeCheckCatalog.All,
@@ -134,6 +176,8 @@ internal static partial class Program
             ("Persistent monster-kill progression", CheckMonsterKillProgressionAsync),
             (ServerRatesChecks.CheckName, ServerRatesChecks.RunAsync), // RATES
             (LootRollProfileChecks.CheckName, LootRollProfileChecks.RunAsync), // ATTR
+            (ChestGearAttributeChecks.CheckName, ChestGearAttributeChecks.RunAsync), // CHEST-GEAR
+            (BoxTierChecks.CheckName, BoxTierChecks.RunAsync), // BOXES-TIER
             (ProfessionEventDropChecks.EventDropCheckName, ProfessionEventDropChecks.RunEventDropsAsync), // PROF q07
             (ProfessionEventDropChecks.BlueprintCheckName, ProfessionEventDropChecks.RunBlueprintsAsync), // PROF q09
             (ProfessionEventDropChecks.SigilCheckName, ProfessionEventDropChecks.RunSigilAsync), // PROF q06
@@ -160,9 +204,11 @@ internal static partial class Program
             (PostgresWonderlandTitleChecks.CheckName, PostgresWonderlandTitleChecks.RunAsync), // S5: was never registered
             (PostgresWonderlandTitleChecks.LateJoinerCheckName, PostgresWonderlandTitleChecks.RunLateJoinerAsync), // S5 late joiner
             (InstanceCallerHandlerChecks.WonderlandLateJoinerCheckName, InstanceCallerHandlerChecks.RunWonderlandLateJoinerAsync), // S5 registry side
-            (InstanceCallerHandlerChecks.BoundedSettlementRetriesCheckName, InstanceCallerHandlerChecks.RunBoundedSettlementRetriesAsync), // S5b bounded retries
+            (InstanceCallerHandlerChecks.BoundedSettlementRetriesCheckName, AtlantisClearGatedScope.Wrap(InstanceCallerHandlerChecks.RunBoundedSettlementRetriesAsync)), // S5b bounded retries; ATLANTIS-TIMED
             (OperatorAuthorityChecks.CheckName, OperatorAuthorityChecks.RunAsync),
             (GmPowerPolicyChecks.CheckName, GmPowerPolicyChecks.RunAsync), // W5B
+            (GmTeleportCatalogChecks.CheckName, GmTeleportCatalogChecks.RunAsync), // GM-TELEPORT
+            (AutoskillRuleChecks.CheckName, AutoskillRuleChecks.RunAsync), // AUTOSKILL-TALENTS
             (W6BWellAndStatusChecks.CheckName, W6BWellAndStatusChecks.RunAsync), // W6B
             (B21ServerSettingsChecks.CheckName, B21ServerSettingsChecks.RunAsync), // B21 S2
             (B22W11ShopChecks.CheckName, B22W11ShopChecks.RunAsync), // B22 W11
@@ -171,7 +217,18 @@ internal static partial class Program
             (B22G2Checks.MedalCheckName, B22G2Checks.RunMedalsAsync), // B22 G2 medal drops
             (B22G2Checks.SanctumCheckName, B22G2Checks.RunSanctumAsync), // B22 G2 Aether Sanctum
             (B23SanctumChecks.CheckName, B23SanctumChecks.RunAsync), // B23-S Sanctum bosses
+            (DelphiThebesPortalChecks.CheckName, DelphiThebesPortalChecks.RunAsync), // DELPHI-THEBES portal rings
+            (TitanIslesChecks.CheckName, TitanIslesChecks.RunAsync), // ENDGAME Isles of the Titans
+            (HemlockIsleChecks.CheckName, HemlockIsleChecks.RunAsync), // HEMLOCK Hemlock Island
             (AtlantisRankScaleChecks.CheckName, AtlantisRankScaleChecks.RunAsync), // ATL-SLIDERS Atlantis rank sliders
+            (MonsterCurveChecks.CheckName, MonsterCurveChecks.RunAsync), // MONSTER-CURVES hot stat curves
+            (MonsterSpawnAttackFinalChecks.CheckName, MonsterSpawnAttackFinalChecks.RunAsync), // MR3 per-spawn attack final
+            (MonsterRankExperienceChecks.CheckName, MonsterRankExperienceChecks.RunAsync), // MR1 rank kill EXP
+            (MonsterEndgameAttackChecks.CheckName, MonsterEndgameAttackChecks.RunAsync), // MR2 end-game attack
+            (SystemAlertChecks.CheckName, SystemAlertChecks.RunAsync), // IG2 system alerts
+            (WorldBossRespawnChecks.CheckName, WorldBossRespawnChecks.RunAsync), // MR4 boss respawn
+            (MonsterMagicAppendChecks.CheckName, MonsterMagicAppendChecks.RunAsync), // MR5 magic append
+            (MonsterTemplatePercentChecks.CheckName, MonsterTemplatePercentChecks.RunAsync), // E4 template percent
             (B26W16Checks.EndgameCheckName, B26W16Checks.RunEndgameAsync), // W16 end-game master switch
             (B26W16Checks.ShopCheckName, B26W16Checks.RunShopsAsync), // W16 d125 mall purge, d126 Vigor
             (B26W16Checks.NpcCheckName, B26W16Checks.RunNpcAsync), // W16 d128 silent NPC buttons
@@ -193,6 +250,9 @@ internal static partial class Program
             (GameLimitProfileChecks.CheckName, GameLimitProfileChecks.RunAsync), // W4F
             (LelantineFarmRoundChecks.CheckName, LelantineFarmRoundChecks.RunAsync),
             (PlayerTradeChecks.CheckName, PlayerTradeChecks.RunAsync), // TRADE
+            (BagsRetailChecks.CheckName, BagsRetailChecks.RunAsync), // BAGS-RETAIL
+            (ItemStackChecks.CheckName, ItemStackChecks.RunAsync), // ITEM-STACKS
+            (GiftChainChecks.CheckName, GiftChainChecks.RunAsync), // GIFTCHAIN
             (BattlefieldRewardChecks.CheckName, BattlefieldRewardChecks.RunAsync), // BATTLEFIELD
             (WildPetCaptureChecks.CheckName, WildPetCaptureChecks.RunAsync), // petcapture
             (TreasureLandCaptureChecks.CheckName, TreasureLandCaptureChecks.RunAsync), // PETNET
@@ -348,6 +408,7 @@ internal static partial class Program
             ("Monster movement-cell visibility and spawn layout", CheckMonsterMovementCellVisibilityAsync),
             ("World boss outdoor-area catalog", WorldBossCatalogChecks.RunAsync),
             (MonsterLootChannelChecks.CheckName, MonsterLootChannelChecks.RunAsync),
+            (MoreStatsCommandChecks.CheckName, MoreStatsCommandChecks.RunAsync), // IG4
             ("Persisted world-boss respawn across restart", CheckPersistedWorldBossRespawnAsync),
             ("Monster ECS shadow parity", MonsterEcsParityChecks.RunAsync),
             ("Reversible monster runtime cutover", MonsterRuntimeCutoverChecks.RunAsync),
@@ -355,6 +416,10 @@ internal static partial class Program
             ("Monster runtime appearance patch", CheckMonsterRuntimeAppearancePatchAsync),
             ("Shared bounded monster runtime and lifecycle", CheckSharedBoundedMonsterRuntimeAsync),
             ("Warrior stun monster-control runtime", MonsterStunChecks.RunAsync),
+            (SkillControlLevelExtensionChecks.CheckName, SkillControlLevelExtensionChecks.RunAsync), // SKILL-CONTROLS-L6-10
+            (PvpControlCooldownChecks.CheckName, PvpControlCooldownChecks.RunAsync), // STUN-COOLDOWN
+            (WonderlandCombatChecks.MonsterControlsCheckName, WonderlandCombatChecks.RunMonsterControlsAsync), // MONSTER-CONTROLS: was never registered
+            (MonsterEcsParityChecks.NativeControlsCheckName, MonsterEcsParityChecks.RunNativeControlsAsync), // MONSTER-CONTROLS: was never registered
             ("Passive monster retaliation state machine", CheckMonsterRetaliationRuntimeAsync),
             ("Monster smooth leash return and full-health replacement", CheckMonsterLeashReturnAsync),
             ("Monster return/replacement socket lifecycle", CheckMonsterReturnViewerPacketOrderAsync),

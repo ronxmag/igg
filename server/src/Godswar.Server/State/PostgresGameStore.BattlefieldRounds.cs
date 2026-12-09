@@ -517,7 +517,7 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
 
     public async Task<BattlefieldClaimReceipt?> ClaimBattlefieldRewardAsync(
         short battlefield, DateTimeOffset roundStart, int characterId, BattlefieldClaimPart part, int reputation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool toPrestige = false)
     {
         var column = part == BattlefieldClaimPart.Points ? "points_claimed_at" : "faction_claimed_at";
         await using var connection = await OpenBattlefieldConnectionAsync(cancellationToken);
@@ -539,12 +539,12 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
         }
 
         BattlefieldClaimReceipt receipt;
-        await using (var pay = new NpgsqlCommand("""
+        await using (var pay = new NpgsqlCommand(toPrestige ? AddPrestigeSql : """
             UPDATE public.character_base
             SET medusa_honor_points = LEAST(2147483647, COALESCE(medusa_honor_points, 0)::bigint + @rep)::integer,
                 medusa_reward_revision = medusa_reward_revision + CASE WHEN @rep > 0 THEN 1 ELSE 0 END
             WHERE id = @character
-            RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision;
+            RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision, -1;
             """, connection, transaction))
         {
             pay.Parameters.AddWithValue("rep", (long)Math.Max(0, reputation));
@@ -554,15 +554,73 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
             {
                 throw new InvalidDataException($"Battlefield claim for a missing character {characterId}.");
             }
-            receipt = new BattlefieldClaimReceipt(reader.GetInt32(0), reader.GetInt64(1));
+            receipt = new BattlefieldClaimReceipt(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt32(2));
         }
         await transaction.CommitAsync(cancellationToken);
         return receipt;
     }
 
+    // FACTION-PVP: the same honour update ClaimBattlefieldRewardAsync makes, without a claim mark.
+    public async Task<BattlefieldClaimReceipt?> AddFactionKillHonorAsync(
+        int characterId, int honor, CancellationToken cancellationToken = default)
+    {
+        if (honor <= 0)
+        {
+            return null;
+        }
+
+        await using var connection = await OpenBattlefieldConnectionAsync(cancellationToken);
+        await using var pay = new NpgsqlCommand("""
+            UPDATE public.character_base
+            SET medusa_honor_points = LEAST(2147483647, COALESCE(medusa_honor_points, 0)::bigint + @rep)::integer,
+                medusa_reward_revision = medusa_reward_revision + 1
+            WHERE id = @character
+            RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision;
+            """, connection);
+        pay.Parameters.AddWithValue("rep", (long)honor);
+        pay.Parameters.AddWithValue("character", characterId);
+        await using var reader = await pay.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new BattlefieldClaimReceipt(reader.GetInt32(0), reader.GetInt64(1))
+            : null;
+    }
+
+    // KILL-REPUTATION (W58): the Reputation (prestige) writes. One statement each, so concurrent payments add up.
+    private const string AddPrestigeSql = """
+        UPDATE public.character_base
+        SET prestige = LEAST(2147483647, GREATEST(COALESCE(prestige, 0), 0)::bigint + @rep)::integer
+        WHERE id = @character
+        RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision, COALESCE(prestige, 0);
+        """;
+
+    private const string TakePrestigeSql = """
+        UPDATE public.character_base
+        SET prestige = GREATEST(0, COALESCE(prestige, 0)::bigint - @rep)::integer
+        WHERE id = @character
+        RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision, COALESCE(prestige, 0);
+        """;
+
+    public async Task<BattlefieldClaimReceipt?> AddFactionKillReputationAsync(
+        int characterId, int reputation, CancellationToken cancellationToken = default)
+    {
+        if (reputation <= 0)
+        {
+            return null;
+        }
+
+        await using var connection = await OpenBattlefieldConnectionAsync(cancellationToken);
+        await using var pay = new NpgsqlCommand(AddPrestigeSql, connection);
+        pay.Parameters.AddWithValue("rep", (long)reputation);
+        pay.Parameters.AddWithValue("character", characterId);
+        await using var reader = await pay.ExecuteReaderAsync(cancellationToken);
+        return await reader.ReadAsync(cancellationToken)
+            ? new BattlefieldClaimReceipt(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt32(2))
+            : null;
+    }
+
     public async Task<BattlefieldClaimReceipt?> UnclaimBattlefieldRewardAsync(
         short battlefield, DateTimeOffset roundStart, int characterId, BattlefieldClaimPart part, int reputation,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, bool toPrestige = false)
     {
         var column = part == BattlefieldClaimPart.Points ? "points_claimed_at" : "faction_claimed_at";
         await using var connection = await OpenBattlefieldConnectionAsync(cancellationToken);
@@ -584,12 +642,12 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
         }
 
         BattlefieldClaimReceipt receipt;
-        await using (var refund = new NpgsqlCommand("""
+        await using (var refund = new NpgsqlCommand(toPrestige ? TakePrestigeSql : """
             UPDATE public.character_base
             SET medusa_honor_points = GREATEST(0, COALESCE(medusa_honor_points, 0)::bigint - @rep)::integer,
                 medusa_reward_revision = medusa_reward_revision + CASE WHEN @rep > 0 THEN 1 ELSE 0 END
             WHERE id = @character
-            RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision;
+            RETURNING COALESCE(medusa_honor_points, 0), medusa_reward_revision, -1;
             """, connection, transaction))
         {
             refund.Parameters.AddWithValue("rep", (long)Math.Max(0, reputation));
@@ -599,7 +657,7 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
             {
                 throw new InvalidDataException($"Battlefield unclaim for a missing character {characterId}.");
             }
-            receipt = new BattlefieldClaimReceipt(reader.GetInt32(0), reader.GetInt64(1));
+            receipt = new BattlefieldClaimReceipt(reader.GetInt32(0), reader.GetInt64(1), reader.GetInt32(2));
         }
         await transaction.CommitAsync(cancellationToken);
         return receipt;
@@ -630,18 +688,30 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
 
         // A title the character already holds from somewhere else is left alone; one held from an earlier
         // battlefield claim starts its days again.
-        await using (var grant = new NpgsqlCommand("""
-            INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note)
-            VALUES (@character, @title, @by, @note)
-            ON CONFLICT (character_id, title_id) DO UPDATE
-                SET granted_at = transaction_timestamp(), note = EXCLUDED.note
-                WHERE public.character_title_grants.granted_by = EXCLUDED.granted_by;
+        // TITLE-REWARDS W65: the rows this claim added or renewed (a win now) get the week's reward row.
+        var eligibility = grantedBy is PindusTitleGrantor or NiMiniTitleGrantor
+            ? ", eligible AS (" + Godswar.Server.Application.Titles.TitleRewardPolicy.EligibilityInsertSql("granted", grantedBy) + ")"
+            : string.Empty;
+        await using (var grant = new NpgsqlCommand($"""
+            WITH granted AS (
+                INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note, expires_at)
+                VALUES (@character, @title, @by, @note, {Godswar.Server.Application.Titles.TitleExpiryPolicy.GrantExpiresAtSql})
+                ON CONFLICT (character_id, title_id) DO UPDATE
+                    SET granted_at = transaction_timestamp(), note = EXCLUDED.note, expires_at = EXCLUDED.expires_at
+                    WHERE public.character_title_grants.granted_by = EXCLUDED.granted_by
+                RETURNING character_id, title_id
+            ){eligibility}
+            SELECT count(*) FROM granted;
             """, connection, transaction))
         {
             grant.Parameters.AddWithValue("character", characterId);
             grant.Parameters.AddWithValue("title", titleId);
             grant.Parameters.AddWithValue("by", grantedBy);
             grant.Parameters.AddWithValue("note", note.Length > 500 ? note[..500] : note);
+            // TITLE-EXPIRY: the win's end date (a renewal restarts it); NULL while title.shared_expiry is off.
+            grant.Parameters.AddWithValue("expiry_days",
+                Godswar.Server.Application.Titles.TitleExpiryPolicy.IsEnabled
+                    ? Godswar.Server.Application.Titles.TitleExpiryPolicy.BattlefieldDays() : 0);
             await grant.ExecuteNonQueryAsync(cancellationToken);
         }
         await transaction.CommitAsync(cancellationToken);
@@ -798,7 +868,9 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
         }
 
         short slot = -1;
-        for (short candidate = 0; candidate < KitBagItemGrantPlanner.SlotCount; candidate++)
+        // BAGS-RETAIL: only the open bag pages.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
+        for (short candidate = 0; candidate < openSlots; candidate++)
         {
             if (!occupied.Contains(candidate)) { slot = candidate; break; }
         }

@@ -89,7 +89,7 @@ def make_plan(rb,d,items,location,copies):
  if location not in (inv.LOC_BAG,inv.LOC_WH):raise Bad('Batch destinations are bags or warehouse')
  copies=common.to_int(copies,1,96,'copies')
  if not items or len(items)*copies>MAX_ITEMS:raise Bad('A batch may contain at most 96 item rows')
- cap=inv.BAG_SLOTS if location==inv.LOC_BAG else min(int(d['character_base'][0].get('warehouse_capacity') or inv.WH_BOX),inv.WH_BOX*inv.WH_BOXES)
+ cap=common.open_bag_slots(d) if location==inv.LOC_BAG else min(int(d['character_base'][0].get('warehouse_capacity') or inv.WH_BOX),inv.WH_BOX*inv.WH_BOXES)
  free=[s for s in range(cap) if inv._find(d,location,s) is None]
  if len(free)<len(items)*copies:raise Bad('Not enough empty destination cells for the complete batch')
  planned=[];warnings=[]
@@ -154,8 +154,8 @@ def give(ctx):
  rb,cid,d=inv._cid_check(ctx,common.to_int(ctx.body.get('target'),1,None,'target character'))
  if not common.online_info(ctx.app,cid)['online']:raise Conflict('The character is no longer online; review the batch again')
  items=plain_items(ctx.body.get('items'))
- free=[s for s in range(inv.BAG_SLOTS) if inv._find(d,inv.LOC_BAG,s) is None]
- if len(free)<len(items):raise Bad('The bag has %d free cells; %d needed. Nothing was given.'%(len(free),len(items)))
+ free=[s for s in range(common.open_bag_slots(d)) if inv._find(d,inv.LOC_BAG,s) is None]  # BAGS-RETAIL: open pages only
+ if len(free)<len(items):raise Bad('%s. Nothing was given.'%common.bag_full_text(d,len(free),len(items)).capitalize())
  warnings=[]
  for item in items:
   pid,meta,w=inv._check_item(rb,d,inv.LOC_BAG,free[0],item,False,False)

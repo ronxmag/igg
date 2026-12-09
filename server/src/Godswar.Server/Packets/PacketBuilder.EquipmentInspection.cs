@@ -240,9 +240,11 @@ internal static partial class PacketBuilder
         return packet;
     }
 
-    private static (int Slot, CompactItemEntry Item)[] EquipmentItemsBySlot(GameCharacter character)
+    private static (int Slot, CompactItemEntry Item)[] EquipmentItemsBySlot(
+        GameCharacter character,
+        bool includeToolCell = false)
     {
-        var equipment = ParseEquipment(character);
+        var equipment = ParseEquipment(character, includeToolCell);
         return Enumerable.Range(0, Math.Min(equipment.Length, EquipmentSlots.Mount + 1))
             .Select(slot => (Slot: slot, Item: equipment[slot]))
             .ToArray();
@@ -289,11 +291,23 @@ internal static partial class PacketBuilder
             .ToArray();
     }
 
-    private static CompactItemEntry[] ParseEquipment(GameCharacter character)
+    private static CompactItemEntry[] ParseEquipment(GameCharacter character) =>
+        ParseEquipment(character, includeToolCell: false);
+
+    /// <summary>
+    /// WARDROBE-JADES: the Tool cell (slot 13) never leaves the server in observer, inspect or bulk payloads; only a
+    /// self caller whose client can show Wardrobe Jades (PetWardrobeJadePolicy.ClientCanShow) asks for it.
+    /// </summary>
+    private static CompactItemEntry[] ParseEquipment(GameCharacter character, bool includeToolCell)
     {
-        return EquipmentFor(character)
+        var items = EquipmentFor(character)
             .Split('#', StringSplitOptions.RemoveEmptyEntries)
             .Select(CompactItemEntry.Parse)
             .ToArray();
+        if (!includeToolCell && items.Length > EquipmentSlots.Create)
+        {
+            items[EquipmentSlots.Create] = default;
+        }
+        return items;
     }
 }

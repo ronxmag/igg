@@ -28,7 +28,8 @@ internal sealed partial class GameClientHandler
             bagAfter,
             eggSlot,
             out var deleteBefore,
-            expectedEggItemId);
+            expectedEggItemId,
+            openSlots: _character is { } owner ? KitBagCapacity.OpenSlots(owner) : KitBagCapacity.TotalSlots); // BAGS-RETAIL
         if (scratchSlot < 0)
         {
             Console.WriteLine(
@@ -90,9 +91,11 @@ internal sealed partial class GameClientHandler
         string bagAfter,
         int eggSlot,
         out bool deleteBefore,
-        uint expectedEggItemId = RockElfEggItemId)
+        uint expectedEggItemId = RockElfEggItemId,
+        int openSlots = KitBagCapacity.NotGiven) // BAGS-RETAIL: the client's scratch cell is an open one (required)
     {
-        for (var slot = 0; slot < 96; slot++)
+        openSlots = KitBagCapacity.RequireGiven(openSlots, nameof(openSlots));
+        for (var slot = 0; slot < Math.Min(96, openSlots); slot++)
         {
             if (KitBagSlots.GetItem(bagAfter, slot).IsEmpty)
             {

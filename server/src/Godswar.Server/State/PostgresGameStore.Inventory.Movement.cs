@@ -266,6 +266,26 @@ internal sealed partial class PostgresGameStore
                 recomputeHolySuitPoints: true);
         }
 
+        if (equipmentSlot == EquipmentSlots.Create)
+        {
+            // WARDROBE-JADES: bind when equipped (the client's BindType 2 prompt). Taking it out keeps the flag,
+            // so it can no longer be traded or stalled (both refuse bound <> 0).
+            await using var bind = new NpgsqlCommand("""
+                UPDATE character_items
+                SET bound = 1
+                WHERE id = @itemRowId
+                  AND user_id = @characterId
+                  AND item_location = @equipmentLocation
+                  AND slot_index = @equipmentSlot
+                  AND bound = 0;
+                """, connection, transaction);
+            bind.Parameters.AddWithValue("itemRowId", kitBagRowId.Value);
+            bind.Parameters.AddWithValue("characterId", characterId);
+            bind.Parameters.AddWithValue("equipmentLocation", ItemLocationEquipment);
+            bind.Parameters.AddWithValue("equipmentSlot", (short)equipmentSlot);
+            await bind.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         await transaction.CommitAsync(cancellationToken);
 
         return await GetCharacterByIdAsync(characterId, cancellationToken);
@@ -276,7 +296,8 @@ internal sealed partial class PostgresGameStore
         int characterId,
         int sourceSlot,
         int destinationSlot,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool mergeStacks = false) // ITEM-STACKS: only the player's own drag merges; the sort keeps plain swaps
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
@@ -354,6 +375,16 @@ internal sealed partial class PostgresGameStore
                     ItemLocationKitBag,
                     destinationSlot,
                     cancellationToken);
+            }
+            else if (mergeStacks &&
+                     await Godswar.Server.Infrastructure.Inventory.PostgresKitBagStackMerge.TryMergeAsync(
+                         connection,
+                         transaction,
+                         sourceRowId,
+                         destinationRowId.Value,
+                         cancellationToken))
+            {
+                // ITEM-STACKS: merged (or the target was already full); nothing swaps.
             }
             else
             {

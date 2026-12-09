@@ -241,7 +241,7 @@ internal sealed partial class PostgresHolyStoneCommandExecutor
                     target.Item,
                     stone!.Item),
             HolyStoneCommandOperation.Remove =>
-                PlanRemove(context, target.Item, locked.KitBag),
+                PlanRemove(context, target.Item, locked.KitBag, character.OpenKitBagSlots),
             HolyStoneCommandOperation.Drill =>
                 PlanDrill(
                     context,
@@ -267,7 +267,8 @@ internal sealed partial class PostgresHolyStoneCommandExecutor
     private static HolyStonePlan PlanRemove(
         HolyStoneCommandContext context,
         CompactItemEntry target,
-        IReadOnlyDictionary<short, LockedItem> kitBag)
+        IReadOnlyDictionary<short, LockedItem> kitBag,
+        int openSlots)
     {
         var socketIndex = context.Command.SocketIndex;
         if (socketIndex < 0 ||
@@ -291,7 +292,7 @@ internal sealed partial class PostgresHolyStoneCommandExecutor
                 CompactItemEntry.Empty);
         }
 
-        var destination = FindFirstEmptyKitBagSlot(kitBag);
+        var destination = FindFirstEmptyKitBagSlot(kitBag, openSlots);
         if (destination < 0)
         {
             return Rejected(
@@ -468,10 +469,11 @@ internal sealed partial class PostgresHolyStoneCommandExecutor
             0);
 
     private static int FindFirstEmptyKitBagSlot(
-        IReadOnlyDictionary<short, LockedItem> kitBag)
+        IReadOnlyDictionary<short, LockedItem> kitBag,
+        int openSlots)
     {
         for (short slot = 0;
-             slot <= HolyStoneCommandEnvelope.MaximumKitBagSlot;
+             slot <= HolyStoneCommandEnvelope.MaximumKitBagSlot && slot < openSlots; // BAGS-RETAIL
              slot++)
         {
             if (!kitBag.ContainsKey(slot))

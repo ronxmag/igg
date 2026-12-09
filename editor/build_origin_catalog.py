@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """build_origin_catalog.py - English names, attributes and icons for every ID the reborn database uses,
-read from the Godswar ORIGIN client (GodsWar-2.51/Reborn-Client/Client) for gwadmin-web.
+read from the shipped game client (newest Development/client-<version>/Client) for gwadmin-web.
 
 Run on the Mac (it needs the client and Pillow); the outputs are checked in, so the VPS needs neither:
 
@@ -58,7 +58,11 @@ import xml.etree.ElementTree as ET
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(HERE)
-ROOT = os.path.dirname(os.path.dirname(TOOLS))          # .../Godswar
+ROOT = os.path.dirname(os.path.dirname(TOOLS))          # .../Godswar (layout GodsWar-VPS/tools/gwadmin-web)
+if not os.path.isdir(os.path.join(ROOT, "Development")):  # run from a godswar-dev checkout or worktree beside the project
+    ROOT = os.environ.get("GW_ROOT") or next((d for d in (os.path.dirname(TOOLS), "/path/to/GodsWar")
+                                              if os.path.isdir(os.path.join(d, "Development"))), ROOT)
+    TOOLS = os.path.join(ROOT, "GodsWar-VPS", "tools")
 sys.path.insert(0, TOOLS)
 from build_catalog import read_dat, read_text  # noqa: E402
 
@@ -1482,9 +1486,22 @@ def dump(outdir, name, obj):
     return os.path.getsize(p)
 
 
+def latest_client():
+    """The newest shipped client build: Development/client-<x.y.z>/Client (highest version), else the old Origin path."""
+    import glob
+    import re as _re
+    best = None
+    for d in glob.glob(os.path.join(ROOT, "Development", "client-*", "Client")):
+        m = _re.search(r"client-(\d+)\.(\d+)\.(\d+)", d)
+        if m and os.path.isfile(os.path.join(d, ".client-release")):
+            v = tuple(int(x) for x in m.groups())
+            best = max(best, (v, d)) if best else (v, d)
+    return best[1] if best else os.path.join(ROOT, "GodsWar-2.51", "Reborn-Client", "Client")
+
+
 def main():
     args = [x for x in sys.argv[1:] if not x.startswith("--")]
-    client = args[0] if args else os.path.join(ROOT, "GodsWar-2.51", "Reborn-Client", "Client")
+    client = args[0] if args else latest_client()
     loc = os.path.join(client, "Localization", "en_us")
     outdir = os.path.join(HERE, "catalog-origin")
     static = os.path.join(HERE, "static")

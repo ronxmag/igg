@@ -1,0 +1,21 @@
+.gw-mod-drops .gw-dr-tabs { display: flex; gap: 4px; margin: 6px 0; }
+.gw-mod-drops .gw-dr-filters { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 10px; }
+.gw-mod-drops .gw-dr-f { font-size: 12px; white-space: nowrap; }
+.gw-mod-drops .gw-dr-lv { width: 56px; }
+.gw-mod-drops .gw-dr-split { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(360px, 1.2fr); gap: 12px; align-items: start; }
+.gw-mod-drops .gw-dr-right { max-height: 72vh; overflow: auto; }
+.gw-mod-drops .gw-dr-mlist { max-height: 64vh; overflow: auto; margin-top: 6px; }
+.gw-mod-drops .gw-dr-mon { display: block; width: 100%; text-align: left; padding: 4px 6px; margin: 1px 0; background: none; border: 1px solid transparent; color: inherit; font: inherit; cursor: pointer; }
+.gw-mod-drops .gw-dr-mon:hover, .gw-mod-drops .gw-dr-mon.on { background: #0f2a38; border-color: #2e6a88; }
+.gw-mod-drops .gw-dr-table { border-collapse: collapse; font-size: 12px; margin: 6px 0 14px; }
+.gw-mod-drops .gw-dr-table th { text-align: left; color: #6bccfe; font-weight: 400; padding: 3px 10px 3px 0; border-bottom: 1px solid #16303d; }
+.gw-mod-drops .gw-dr-table td { padding: 3px 10px 3px 0; border-bottom: 1px solid #0f2230; vertical-align: middle; }
+.gw-mod-drops .gw-dr-mapbox { margin: 6px 0; padding: 6px; border: 1px solid #16303d; border-radius: 4px; }
+.gw-mod-drops .gw-dr-tiers { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-top: 6px; }
+.gw-mod-drops .gw-dr-tiers h4 { margin: 4px 0; }
+.gw-mod-drops .gw-dr-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+.gw-mod-drops .gw-dr-chip { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px 1px 1px; border: 1px solid #16303d; border-radius: 3px; font-size: 12px; }
+.gw-mod-drops .gw-dr-chip .gw-icon { width: 24px; height: 24px; }
+@media (max-width: 900px) { .gw-mod-drops .gw-dr-split { grid-template-columns: 1fr; } }
+.gw-mod-drops .gw-dr-curve { display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.gw-mod-drops .gw-warnline { color: #ffb36b; }

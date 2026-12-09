@@ -89,10 +89,11 @@ internal static class GoldBoxDialPlan
     /// Where the client parks the reward while the wheel turns: the box's own slot when its last one
     /// was used, otherwise the first empty slot from before the open. Cosmetic until the bag refresh.
     /// </summary>
-    public static int RewardSlot(string bagBefore, int boxSlot, CompactItemEntry box)
+    public static int RewardSlot(string bagBefore, int boxSlot, CompactItemEntry box,
+        int openSlots) // BAGS-RETAIL: never park on a locked page
     {
         if (box.Stack <= 1) return boxSlot;
-        for (var slot = 0; slot < 96; slot++)
+        for (var slot = 0; slot < Math.Min(96, openSlots); slot++)
             if (KitBagSlots.GetItem(bagBefore, slot).IsEmpty) return slot;
         return boxSlot;
     }

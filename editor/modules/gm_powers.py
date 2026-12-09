@@ -52,13 +52,12 @@ GROUPS = [("master", "Master switch"), ("moderation", "Moderation"), ("travel", 
 ENV_KEYS = ("GODSWAR_DEVELOPER_COMMANDS_ENABLED", "GODSWAR_CHARACTER_GM_FLAGS", "GODSWAR_DEVELOPER_ACCOUNT_IDS", "GODSWAR_GM_MALL_FREE")
 NOT_HERE = [
     {"what": "Each gate's own GM rule (may a GM skip this transporter, battlefield, instance or event)", "where": "Gates page", "link": "#/gates"},
-    {"what": "gm.obey_gates: 1 makes every GM obey level ranges and opening times", "where": "Server rates page", "link": "#/rates"},
-    {"what": "GM Mall prices: 1 silver each, or free with GODSWAR_GM_MALL_FREE=1", "where": "systemd drop-in (root, restart)", "link": None},
-    {"what": "Whether GM commands exist at all (GODSWAR_DEVELOPER_COMMANDS_ENABLED) and whether the character flag or the "
-             "account list decides (GODSWAR_CHARACTER_GM_FLAGS, GODSWAR_DEVELOPER_ACCOUNT_IDS)", "where": "systemd drop-ins (root, restart)", "link": None},
-    {"what": "The editor's own live edits of online characters (items, level, money, teleport, kick, buffs, board posts) use "
-             "the game's /admin endpoints on 127.0.0.1. They are an editor sign-in power, not a GM-character power, and are "
-             "not affected by these switches", "where": "editor sign-in", "link": None},
+    {"what": "Whether every GM obeys level ranges and opening times ('GMs obey gates')", "where": "Server rates page", "link": "#/rates"},
+    {"what": "GM Mall prices: 1 Silver each, or free", "where": "a server start-up setting (ask the server admin; needs a restart)", "link": None},
+    {"what": "Whether GM commands exist at all, and whether a character's GM mark or a list of accounts decides who is a GM",
+     "where": "server start-up settings (ask the server admin; need a restart)", "link": None},
+    {"what": "The editor's own live edits of online characters (items, level, money, teleport, kick, buffs, board posts). "
+             "They belong to your editor sign-in, not to a GM character, and these switches do not affect them", "where": "editor sign-in", "link": None},
     {"what": "/sort and /sortwh are player commands (everyone)", "where": "always on", "link": None},
     {"what": "A GM account cannot be banned with /ban; mutes and bans by a GM are written to operator_log", "where": "built in", "link": None},
 ]
@@ -77,7 +76,7 @@ def _capabilities(ctx):
     """(doc | None, why not) from the running game."""
     port = common.mgmt_port(ctx.app)
     if not port:
-        return None, "no game server management port is configured for this database"
+        return None, "Game server not connected"
     try:
         st, doc = common._http("GET", port, "/admin/capabilities", timeout=3.0)
     except Exception as e:  # noqa: BLE001
@@ -147,10 +146,10 @@ def describe(caps, env, rows, table_ready):
     pending = [p["key"] for p in powers if from_server and p["server_allowed"] is not None and p["server_allowed"] != p["allowed"]]
     why = None
     if not from_server:
-        why = ("The running game build has no GM power switches yet (they arrive with the wave 5 server build). The list below "
-               "is the inventory of what a GM can do; nothing can be switched until that build runs.")
+        why = ("This game server has no GM power switches. The list below shows what a GM can do; nothing can be "
+               "switched until the server offers them.")
     elif not table_ready:
-        why = "The game has not created the table gm_power_policy yet; restart it once on the new build."
+        why = "The game server has not set up its GM switches yet; they appear after its next restart."
     return {"ready": bool(from_server and table_ready), "why_not_ready": why, "powers": powers, "master": bool(master),
             "groups": [{"key": k, "title": t} for k, t in GROUPS], "from_server": from_server,
             "commands_enabled": commands_on, "authority": mode, "pending": pending,

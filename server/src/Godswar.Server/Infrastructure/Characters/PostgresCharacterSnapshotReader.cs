@@ -146,10 +146,34 @@ internal sealed partial class PostgresCharacterSnapshotReader :
             RealmId.Tempest,
             cancellationToken);
 
-    public async Task<CharacterAccountSnapshot> ReadAsync(
+    public Task<CharacterAccountSnapshot> ReadAsync(
         int accountId,
         RealmId realmId,
+        CancellationToken cancellationToken = default) =>
+        ReadSnapshotAsync(accountId, realmId, 0, cancellationToken);
+
+    // MULTICHAR: exactly one chosen active character of the account (CharacterNotFound when it is not one).
+    public Task<CharacterAccountSnapshot> ReadCharacterAsync(
+        int accountId,
+        RealmId realmId,
+        int characterId,
         CancellationToken cancellationToken = default)
+    {
+        if (characterId <= 0)
+        {
+            throw new CharacterSnapshotUnavailableException(
+                CharacterSnapshotFailureReason.InvalidData,
+                "A chosen character snapshot requires a positive character ID.");
+        }
+
+        return ReadSnapshotAsync(accountId, realmId, characterId, cancellationToken);
+    }
+
+    private async Task<CharacterAccountSnapshot> ReadSnapshotAsync(
+        int accountId,
+        RealmId realmId,
+        int characterId,
+        CancellationToken cancellationToken)
     {
         if (accountId <= 0 || !realmId.IsValid)
         {
@@ -163,6 +187,7 @@ internal sealed partial class PostgresCharacterSnapshotReader :
             var read = await ReadTransactionAsync(
                 accountId,
                 realmId,
+                characterId,
                 cancellationToken);
             var snapshot = new CharacterAccountSnapshot(
                 CharacterSnapshotContractVersions.Current,
@@ -223,6 +248,7 @@ internal sealed partial class PostgresCharacterSnapshotReader :
     private async Task<TransactionReadResult> ReadTransactionAsync(
         int accountId,
         RealmId realmId,
+        int characterId,
         CancellationToken cancellationToken)
     {
         await using var connection =
@@ -258,7 +284,14 @@ internal sealed partial class PostgresCharacterSnapshotReader :
             accountId,
             realmId,
             _itemContentRevision,
-            cancellationToken);
+            cancellationToken,
+            characterId);
+        if (characterId > 0 && characters.Count == 0)
+        {
+            throw new CharacterSnapshotUnavailableException(
+                CharacterSnapshotFailureReason.CharacterNotFound,
+                "The chosen character is not an active character of this account.");
+        }
         if (characters.Count > 1)
         {
             throw new CharacterSnapshotUnavailableException(

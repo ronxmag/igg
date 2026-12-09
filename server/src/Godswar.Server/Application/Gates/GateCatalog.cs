@@ -215,6 +215,27 @@ internal static class GateCatalog
             { SupportsGmBypass = false });
         }
 
+        // ENDGAME (the admin 26 Nov): the Isles of the Titans (root 18), one row per difficulty.
+        foreach (var titans in TitanIslesPolicy.Difficulties)
+        {
+            list.Add(new(titans.GateKey, "Instance", $"{titans.DisplayName} (map {TitanIslesPolicy.MapId})",
+                $"Instance Caller {TitanIslesPolicy.RootSubId} -> {titans.PageSubId}",
+                titans.MinimumLevel, TitanIslesPolicy.MaximumLevel, null,
+                "always (while instance.titans_entry = 1)", false, true,
+                $"NF_TI_B{titans.PageSubId} (generated client text)",
+                "GENERATED (the admin 26 Nov: Lv140 Mystic +12 up to maxed Lv200)")
+            { SupportsGmBypass = false });
+        }
+
+        // HEMLOCK (the admin 28 Nov): Hemlock Island (root 19), one row.
+        list.Add(new(HemlockIslePolicy.GateKey, "Instance", $"{HemlockIslePolicy.DisplayName} (map {HemlockIslePolicy.MapId})",
+            $"Instance Caller {HemlockIslePolicy.RootSubId} -> {HemlockIslePolicy.EnterSubId}",
+            HemlockIslePolicy.MinimumLevel, HemlockIslePolicy.MaximumLevel, null,
+            "always (while instance.hemlock_entry = 1)", false, true,
+            $"NF_HI_B{HemlockIslePolicy.EnterSubId} (generated client text)",
+            "GENERATED (the admin 28 Nov: Lv120 party instance)")
+        { SupportsGmBypass = false });
+
         list.Add(new(GateKeys.CursedZone2, "Event", "Cursed Zone 2 (map 29)", "Event Transporter 200",
             CursedLandTransportProtocol.MinimumLevel, LevelCap, null, "always", false, true,
             "NF_L0_31 '55+ 20:00-21:00'; NF_L0_35 'Lv20-75'; IGG 55-130", "the admin F-69: keep 20+"));
@@ -223,6 +244,7 @@ internal static class GateCatalog
             [Daily(6, 12 * 60, 6 * 60), Daily(0, 12 * 60, 6 * 60)], "compiled: Sat/Sun 12:00-18:00 (GODSWAR_PAN_WINDOW)", false, true,
             "IGG acid=164 'Lv70-130'", "the admin F-70: caps of 120-140 go to 200"));
         list.Add(Godswar.Server.Application.Troy.TroyEvent.Gate); // W2 F-27 TROY: Thursday 20:00-21:00, Lv50+
+        list.Add(Godswar.Server.Application.North.DelphiThebesPortals.Gate); // DELPHI-THEBES: Thebes ring, Lv140+
         // PAN CHAIN: Event Transporter destinations (each behind its own switch).
         list.Add(new(GateKeys.TreasureLand, "Event", "Treasure Land (map 25 Agate)", "Event Transporter 202 (GODSWAR_TREASURE_LAND=1)",
             EventDestinationsProtocol.TreasureLandMinimumLevel, EventDestinationsProtocol.TreasureLandMaximumLevel,

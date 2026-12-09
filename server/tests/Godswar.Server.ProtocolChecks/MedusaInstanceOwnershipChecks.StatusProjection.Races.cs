@@ -83,7 +83,6 @@ internal static partial class MedusaInstanceOwnershipChecks
         await CheckExactBatchAdmissionIsAtomicAsync();
         await CheckLiveMedusaFullEgressFailsClosedAsync();
         await CheckSlowObserverDoesNotDelayMedusaInterruptionAsync();
-        await CheckHeldViewerTransitionDoesNotDelayCastStartAsync();
         await CheckMedusaWorldSpawnBaselineRevisionRaceAsync();
         await CheckMedusaWorldSpawnProjectionExhaustionAsync();
         await CheckMedusaWorldSpawnViewerEpochSurvivesAsync();

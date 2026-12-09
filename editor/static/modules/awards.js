@@ -21,8 +21,8 @@
       function drawTop() {
         const p = D.publication || {};
         GW.clear(top).append(
-          h("p", null, "The Online Award is what a character gets once per realm day from the ", h("b", null, "online reward"), " NPC (Athens_132 / Sparta_132). ",
-            "Published revision ", h("b", null, String(p.revision)), " by ", String(p.updated_by || "?"), ". Claims in the last 24 hours: ", String(D.claims_today), ". ",
+          h("p", null, "The Online Award is what a character gets once per realm day from the ", h("b", null, "online reward"), " NPC in Athens and Sparta. ",
+            h("span", { "data-help": "Version " + p.revision + ", saved by " + (p.updated_by || "?") }, "This is the award players get now"), ". Claims in the last 24 hours: ", String(D.claims_today), ". ",
             GW.appliesChip("after_restart")),
           h("p", { class: "gw-dim" }, "Each save publishes a NEW revision (the old ones stay in the history and can be published again; that is the undo). " +
             "The running server keeps the award it read when it started, so players get the new list after the next server restart. " +

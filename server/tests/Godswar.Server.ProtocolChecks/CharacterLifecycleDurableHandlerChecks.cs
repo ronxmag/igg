@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Godswar.Server.Application.Characters;
 using Godswar.Server.Application.Commands;
 using Godswar.Server.Game;
@@ -173,6 +174,10 @@ internal static partial class CharacterLifecycleDurableHandlerChecks
         {
             Check.True(packets.Any(packet => packet.AsSpan().SequenceEqual(PacketBuilder.CreateRoleNameUnavailable())),
                 "secure durable name collision sends the same native registered-name prompt as compatibility creation");
+            // CHARNAMES: a 10002 after the 10164 result 5 closes the client's "Unavailable name" box.
+            Check.True(packets.All(packet => packet.Length < 4 ||
+                    BinaryPrimitives.ReadUInt16LittleEndian(packet.AsSpan(2)) != 10002),
+                "durable name collision sends no 10002 preview after the unavailable-name reply");
         }
         Check.Equal(
             0,

@@ -71,6 +71,14 @@ internal static class WonderlandIslandScale
         return (uint)Math.Clamp(decimal.Round(health * percent / 100m, 0, MidpointRounding.AwayFromZero), 1m, uint.MaxValue);
     }
 
+    // MONSTER-CURVES: the map-207 curves for the island (group islandN), at the monster's level, after the slider.
+    public static uint CurveHp(int island, int level, uint health) => island is < 1 or > 8 ? health :
+        Godswar.Server.Application.World.MonsterCurves.Scale(health, Godswar.Server.Application.World.MonsterCurves.Percent(
+            207, "island" + island, Godswar.Server.Application.World.MonsterCurves.Hp, level));
+
+    public static uint CurveDamage(int island, int level, uint damage) => island is < 1 or > 8 ? damage :
+        Godswar.Server.Application.World.MonsterCurves.ScaleHitDamage(207, "island" + island, level, damage);
+
     public static uint ScaleDamage(int island, uint damage)
     {
         var percent = DamagePercent(island);

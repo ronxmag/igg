@@ -169,6 +169,19 @@ internal sealed partial class GameClientHandler
                 "Pet Manager utility receipt has no operation evidence.");
         return (evidence.Operation, receipt.Status) switch
         {
+            // WARDROBE-JADES: results on the Pet Manager page (no message box).
+            (PetManagerUtilityOperation.TradeWardrobeJade,
+                PetDurableReceiptStatus.PetWardrobeJadeTraded) =>
+                PetManagerProtocol.WardrobeTradeSucceededResultSubId,
+            (PetManagerUtilityOperation.TradeWardrobeJade,
+                PetDurableReceiptStatus.PetManagerMaterialNotFound) =>
+                PetManagerProtocol.WardrobeTradeMissingJadeResultSubId,
+            (PetManagerUtilityOperation.TradeWardrobeJade,
+                PetDurableReceiptStatus.PetManagerBagFull) =>
+                PetManagerProtocol.WardrobeTradeBagFullResultSubId,
+            (PetManagerUtilityOperation.TradeWardrobeJade, _) =>
+                PetManagerProtocol.WardrobeTradeUnavailableResultSubId,
+
             (PetManagerUtilityOperation.CheckGrowth,
                 PetDurableReceiptStatus.PetGrowthChecked) =>
                 PetManagerProtocol.GrowthCheckTearSpentResultSubId,

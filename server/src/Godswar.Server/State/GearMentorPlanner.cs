@@ -127,8 +127,10 @@ internal static partial class GearMentorPlanner
         string kitBag,
         int playerLevel,
         GearMentorRequest? request,
-        Func<int, int>? randomIndex = null)
+        Func<int, int>? randomIndex = null,
+        int openSlots = KitBagCapacity.NotGiven) // BAGS-RETAIL: outputs land on open bag pages only (required)
     {
+        openSlots = KitBagCapacity.RequireGiven(openSlots, nameof(openSlots));
         ArgumentNullException.ThrowIfNull(templates);
         var originalKitBag = kitBag ?? string.Empty;
         var normalizedKitBag = string.IsNullOrWhiteSpace(kitBag)
@@ -284,7 +286,7 @@ internal static partial class GearMentorPlanner
 
         foreach (var output in outputs)
         {
-            if (!TryAddOutput(templates.Materials, working, output))
+            if (!TryAddOutput(templates.Materials, working, output, openSlots))
             {
                 return Reject(
                     GearMentorStatus.InsufficientCapacity,

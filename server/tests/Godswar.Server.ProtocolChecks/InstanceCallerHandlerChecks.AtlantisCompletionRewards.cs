@@ -114,7 +114,7 @@ internal static partial class InstanceCallerHandlerChecks
         var receipt = store.Committed(runtime.InstanceId);
         Check.True(frozen.Request!.CharacterIds.Count == 2 &&
             receipt.Members.Any(member => member.CharacterId == follower.Character.Id &&
-                member.HonorAfter == before + 2800) &&
+                member.BalanceAfter == before + 2800) &&
             ReferenceEquals(frozen, runtime.Map.GetAtlantisCompletionEvidence()),
             "disconnect after point850 cannot remove an already frozen durable reward recipient");
         Check.Equal(before, follower.Character.MedusaHonorPoints,

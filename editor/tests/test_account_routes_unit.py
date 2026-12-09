@@ -6,12 +6,13 @@ tables, refusals.
     python3 -I tests/test_account_routes_unit.py
 """
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 from modules import character as CH  # noqa: E402
-from modules.common import Bad, Refused  # noqa: E402
+from modules.common import Bad, NameTaken, Refused  # noqa: E402
 
 FAIL = []
 
@@ -44,6 +45,13 @@ class PG:
             cid = int(sql.rsplit("=", 1)[1].strip(" )"))
             c = next(x for x in w["characters"] if x["id"] == cid)
             return {"id": cid, "account_id": w["account"]["id"], "name": c["name"], "state": c["state"]}
+        if "(to_jsonb(c) ->> 'name_released_at') IS NULL AND lower(c.name) = lower(" in sql:
+            # CHARNAMES / SOFTDEL-NAMES: who holds a name now (w["holders"]: lower name -> {id, name}); none by default
+            m = re.search(r"lower\(c\.name\) = lower\('((?:[^']|'')*)'\) AND c\.id NOT IN \(([^)]*)\)", sql)
+            h = w.get("holders", {}).get(m.group(1).lower())
+            return h if h and str(h["id"]) not in m.group(2).replace(" ", "").split(",") else None
+        if "json_agg(lower(c.name))" in sql and "name_released_at') IS NULL" in sql:
+            return sorted(w.get("holders", {}))
         if "FROM signup.account_emails WHERE account_id" in sql:
             return None
         if "FROM accounts WHERE lower(username) = lower(" in sql:
@@ -95,7 +103,7 @@ def world(**kw):
 def call(fn, ctx, *a):
     try:
         return fn(ctx, *a), None
-    except (Bad, Refused) as e:
+    except (Bad, NameTaken, Refused) as e:
         return None, e
 
 
@@ -194,6 +202,69 @@ c = Ctx(sw, {"confirm": "Bo"})
 step("swap needs the ACTIVE character's name typed", isinstance(call(CH.lifecycle_swap, c, "71")[1], Bad))
 c = Ctx(sw, {"confirm": "Al"})
 step("swap of an active character refused", isinstance(call(CH.lifecycle_swap, c, "70")[1], Bad))
+
+
+# ---- SOFTDEL-NAMES (the admin 25 Nov, eo8): a soft delete frees the character names; Restore asks for a new name if taken
+NR = {"holds": True, "deletions": True, "signup": True, "names": True}
+c = Ctx(world(ready=NR), {"confirm": "alpha1", "mode": "soft"})
+r, e = call(CH.account_delete, c, "7")
+w = c.writes[0] if c.writes else {}
+step("soft delete (migration 252 present) releases the active characters' names in the same write",
+     e is None and w and w["stmts"][-1].startswith("UPDATE character_base SET name_released_at = transaction_timestamp() WHERE account_id = 7"),
+     (e, w.get("stmts")))
+step("soft delete scope has the account's character rows (Undo puts the names back)",
+     w and any(x["table"] == "character_base" and x["where"] == "id IN (70)" for x in w["scope"]) and "character_base.*" in w["kw"]["fields"],
+     w.get("scope"))
+step("soft delete note and change log name the freed names", r and r["names_freed"] == ["Al"] and "Al" in w["action"] and "free" in r["note"], r)
+c = Ctx(world(), {"confirm": "alpha1", "mode": "soft"})
+r, e = call(CH.account_delete, c, "7")
+step("soft delete on a database without 252 keeps the names (and says so)", e is None and not any("name_released_at" in x for x in c.writes[0]["stmts"])
+     and "keep their names" in r["note"], (e, r))
+
+rel = world(ready=NR, account=dict(world()["account"], status=2), deletion={"previous_status": 0, "purge_after": "2026-12-25"},
+            characters=[{"id": 70, "name": "Alpha", "profession": 0, "camp": 0, "online": False, "state": "active", "name_released": True},
+                        {"id": 72, "name": "Gone", "profession": 0, "camp": 0, "online": False, "state": "deleted", "name_released": False,
+                         "realm": 1, "restorable": True}])
+c = Ctx(rel, {})
+r = CH.account_restore_name_check(c, "7")
+step("name-check: nothing taken -> no prompt", r["characters"] == [] and r["max"] == 8, r)
+c = Ctx(rel, {})
+r, e = call(CH.account_restore, c, "7")
+w = c.writes[0] if c.writes else {}
+step("restore with free names clears name_released_at after the status change, no rename",
+     e is None and w["stmts"][-1] == "UPDATE character_base SET name_released_at = NULL WHERE account_id = 7 AND name_released_at IS NOT NULL"
+     and not any("SET name =" in x for x in w["stmts"]) and any(x["table"] == "character_base" for x in w["scope"]), (e, w.get("stmts")))
+taken = dict(rel, holders={"alpha": {"id": 99, "name": "ALPHA"}, "alpha2": {"id": 98, "name": "alpha2"}})
+c = Ctx(taken, {})
+r = CH.account_restore_name_check(c, "7")
+step("name-check: a name taken meanwhile -> prompt with the first free number", len(r["characters"]) == 1 and r["characters"][0]["id"] == 70
+     and r["characters"][0]["taken_by"]["id"] == 99 and r["characters"][0]["suggestion"] == "Alpha3", r)
+c = Ctx(taken, {})
+r, e = call(CH.account_restore, c, "7")
+step("restore without a new name -> 409 name_taken, nothing written", isinstance(e, NameTaken) and not c.writes
+     and e.info["characters"][0]["suggestion"] == "Alpha3", (e, c.writes))
+c = Ctx(taken, {"names": {"70": "Alpha3"}})
+r, e = call(CH.account_restore, c, "7")
+w = c.writes[0] if c.writes else {}
+st = w.get("stmts") or []
+ren = "UPDATE character_base SET name = 'Alpha3' WHERE id = 70 AND account_id = 7 AND name_released_at IS NOT NULL"
+step("restore with a new name: rename, then clear, in one write; change log and reply name it",
+     e is None and ren in st and st.index(ren) == len(st) - 2 and "Alpha -> Alpha3" in w["action"]
+     and r["renamed"] == [{"id": 70, "from": "Alpha", "to": "Alpha3"}], (e, st, w.get("action")))
+for bad in ("Al", "alpha", "Alpha 2 long name"):
+    c = Ctx(taken, {"names": {"70": bad}})
+    step("restore refuses the new name %r (rule or taken)" % bad, isinstance(call(CH.account_restore, c, "7")[1], (Bad, NameTaken)) and not c.writes)
+c = Ctx(rel, {})
+step("a deleted character of a soft-deleted account cannot be restored on its own", isinstance(call(CH.lifecycle, c, "72", "restore")[1], Refused))
+
+doc = {"characters": [{"id": 70, "name": "Alpha", "state": "active"}],
+       "tables": [{"table": "public.character_base", "rows": 1, "json": '[{"id": 70, "name_released_at": "2026-11-25T10:00:00+00"}]'}]}
+step("full restore of a purged soft-deleted account: released characters need no name now",
+     CH._full_restore_names(Ctx(taken).rb.pg, doc, {}) == {})
+doc2 = {"characters": [{"id": 70, "name": "Alpha", "state": "active"}],
+        "tables": [{"table": "public.character_base", "rows": 1, "json": '[{"id": 70, "name_released_at": null}]'}]}
+step("full restore of a normal account still asks when the name is taken",
+     isinstance(call(lambda c: CH._full_restore_names(c.rb.pg, doc2, {}), Ctx(taken))[1], NameTaken))
 
 print("ALL OK" if not FAIL else "%d FAILED" % len(FAIL))
 sys.exit(1 if FAIL else 0)

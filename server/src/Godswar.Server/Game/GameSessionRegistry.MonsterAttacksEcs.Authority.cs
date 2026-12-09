@@ -35,7 +35,8 @@ internal sealed partial class GameSessionRegistry
             runtime,
             members,
             targetCharacterId,
-            attack);
+            attack,
+            damageResolvedAt); // MONSTER-CONTROLS
         if (targetContext is null)
         {
             return default;

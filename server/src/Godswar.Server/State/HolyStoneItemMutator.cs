@@ -19,7 +19,8 @@ internal static partial class HolyStoneItemMutator
         int destinationKitBagSlot,
         out string updatedEquipment,
         out string updatedKitBag,
-        out string summary)
+        out string summary,
+        int openSlots) // BAGS-RETAIL: required, 24 x bag_num
     {
         return TryApply(
             templates,
@@ -34,7 +35,8 @@ internal static partial class HolyStoneItemMutator
             destinationKitBagSlot,
             out updatedEquipment,
             out updatedKitBag,
-            out summary);
+            out summary,
+            openSlots);
     }
 
     public static bool TryApply(
@@ -50,7 +52,8 @@ internal static partial class HolyStoneItemMutator
         int destinationKitBagSlot,
         out string updatedEquipment,
         out string updatedKitBag,
-        out string summary)
+        out string summary,
+        int openSlots) // BAGS-RETAIL: a removed stone lands on an open page
     {
         updatedEquipment = equipment;
         updatedKitBag = kitBag;
@@ -97,7 +100,7 @@ internal static partial class HolyStoneItemMutator
                 out updatedKitBag,
                 out summary),
             HolyStoneOperation.MountStone => TryMount(updatedKitBag, ref item, socketIndex, stoneKitBagSlot, out updatedKitBag, out summary),
-            HolyStoneOperation.RemoveStone => TryRemove(updatedKitBag, ref item, socketIndex, destinationKitBagSlot, out updatedKitBag, out summary),
+            HolyStoneOperation.RemoveStone => TryRemove(updatedKitBag, ref item, socketIndex, destinationKitBagSlot, out updatedKitBag, out summary, openSlots),
             _ => false
         };
 
@@ -264,7 +267,8 @@ internal static partial class HolyStoneItemMutator
         int socketIndex,
         int destinationKitBagSlot,
         out string updatedKitBag,
-        out string summary)
+        out string summary,
+        int openSlots)
     {
         updatedKitBag = kitBag;
         var socket = ResolveRemoveSocket(item, socketIndex);
@@ -276,9 +280,10 @@ internal static partial class HolyStoneItemMutator
 
         var removedLevel = GetSocketLevel(item, socket);
         var destinationSlot = IsKitBagSlot(destinationKitBagSlot) &&
+                              destinationKitBagSlot < openSlots && // BAGS-RETAIL
                               KitBagSlots.GetItem(updatedKitBag, destinationKitBagSlot).IsEmpty
             ? destinationKitBagSlot
-            : FindFirstEmptyKitBagSlot(updatedKitBag);
+            : FindFirstEmptyKitBagSlot(updatedKitBag, openSlots);
 
         if (destinationSlot < 0)
         {
@@ -414,9 +419,9 @@ internal static partial class HolyStoneItemMutator
         return 1;
     }
 
-    private static int FindFirstEmptyKitBagSlot(string kitBag)
+    private static int FindFirstEmptyKitBagSlot(string kitBag, int openSlots)
     {
-        for (var slot = 0; slot < 96; slot++)
+        for (var slot = 0; slot < Math.Min(96, openSlots); slot++) // BAGS-RETAIL
         {
             if (KitBagSlots.GetItem(kitBag, slot).IsEmpty)
             {

@@ -22,11 +22,43 @@ internal sealed partial class GameSessionRegistry
             routingSession,
             target,
             authoritativeAt,
-            ApplyPveMonsterStatusAdjustment(
-                routingSession,
+            ApplyMonsterControlReduction(
                 target,
                 authoritativeAt,
-                original));
+                ApplyPveMonsterStatusAdjustment(
+                    routingSession,
+                    target,
+                    authoritativeAt,
+                    original)));
+
+    // MONSTER-CONTROLS (8 Dec 2026): native controls on a monster keep their
+    // Status.ini damage reduction (Shackle/Caged 75%), combined
+    // multiplicatively like the Wonderland encounter reductions.
+    private static CombatTargetStats ApplyMonsterControlReduction(
+        MonsterRuntimeSnapshot target,
+        DateTimeOffset authoritativeAt,
+        CombatTargetStats original)
+    {
+        var physical = original.PhysicalDamageReductionBasisPoints;
+        var magic = original.MagicDamageReductionBasisPoints;
+        var any = false;
+        foreach (var entry in target.Controls.Active(authoritativeAt))
+        {
+            if (entry.Definition.PhysicalDamageReductionBasisPoints > 0)
+            {
+                physical = CombineWonderlandReduction(physical, entry.Definition.PhysicalDamageReductionBasisPoints);
+                any = true;
+            }
+            if (entry.Definition.MagicDamageReductionBasisPoints > 0)
+            {
+                magic = CombineWonderlandReduction(magic, entry.Definition.MagicDamageReductionBasisPoints);
+                any = true;
+            }
+        }
+        return any
+            ? original with { PhysicalDamageReductionBasisPoints = physical, MagicDamageReductionBasisPoints = magic }
+            : original;
+    }
 
     private CombatTargetStats ApplyPveMonsterStatusAdjustment(
         ClientSession routingSession,

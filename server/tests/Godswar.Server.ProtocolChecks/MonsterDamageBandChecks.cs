@@ -1,3 +1,4 @@
+using Godswar.Server.Application.Rates;
 using Godswar.Server.Application.World;
 using Godswar.Server.Domain.World.Content;
 using Godswar.Server.Game;
@@ -29,6 +30,9 @@ internal static class MonsterDamageBandChecks
     {
         try
         {
+            // W23 is checked on its own: the MR2 end-game step (on by default, x3 on Delphi Forest) is switched off here
+            ServerRates.Install(ServerRatesSnapshot.Create([KeyValuePair.Create(Godswar.Server.Game.MonsterEndgameAttack.SwitchKey, 0m)],
+                1, DateTimeOffset.UtcNow, "check", "test"));
             CheckReborn146HitsForOne();
             CheckAttackOnlyRowLiftsTheHit();
             CheckPassiveTemplatesNeedTheirExclusion();
@@ -37,6 +41,7 @@ internal static class MonsterDamageBandChecks
         finally
         {
             MonsterOverrideCatalog.Install(MonsterOverrideSnapshot.Empty);
+            ServerRates.ResetToDefaults();
         }
 
         return Task.CompletedTask;

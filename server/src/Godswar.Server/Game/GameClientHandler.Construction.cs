@@ -192,9 +192,12 @@ internal sealed partial class GameClientHandler
                 "An account presence writer is required.",
                 nameof(accountPresence));
         _registry = registry;
-        _characterSnapshots =
+        // MULTICHAR: every account-scoped snapshot read of this session reads the selected character once the
+        // account holds more than one (SelectedCharacterSnapshotReader); with one character it is the old read.
+        _characterSnapshots = new SelectedCharacterSnapshotReader(
             characterSnapshots ?? throw new ArgumentNullException(
-                nameof(characterSnapshots));
+                nameof(characterSnapshots)),
+            () => _selectedCharacterId);
         _worldContent =
             worldContent ?? throw new ArgumentNullException(
                 nameof(worldContent));

@@ -194,8 +194,9 @@ def content(ctx):
                   'level', skill_level, 'classes', class_ids, 'prev', previous_skill_id, 'minlv', min_level,
                   'maxlv', max_level, 'mp', mp, 'cooldown', cooldown_seconds, 'cast', cast_time_seconds) ORDER BY skill_id), '[]')
                  FROM gameplay_skill_combat_definitions WHERE revision = %(pub)s),
-      'books', (SELECT coalesce(json_agg(json_build_object('item', item_id, 'skill', skill_id, 'name', display_name)
-                 ORDER BY skill_id, item_id), '[]') FROM gameplay_skill_book_definitions WHERE revision = %(pub)s),
+      'books', (SELECT coalesce(json_agg(json_build_object('item', b.item_id, 'skill', b.skill_id, 'name', b.display_name,
+                 'camp', t.stats->>'Camp') ORDER BY b.skill_id, b.item_id), '[]')
+                 FROM gameplay_skill_book_definitions b LEFT JOIN item_templates t ON t.id = b.item_id WHERE b.revision = %(pub)s),
       'talents', (SELECT coalesce(json_agg(json_build_object('id', id, 'class', class_id, 'order', tree_order, 'name', name,
                   'prefix', prefix_id, 'prefix_rank', required_prefix_rank, 'total_rank', required_total_rank,
                   'effect', effect_type, 'value', effect_value, 'percent', is_percent) ORDER BY class_id, tree_order, id), '[]')
@@ -216,10 +217,82 @@ def skill_index(ctx):
     return {s["id"]: s for s in c["skills"]}
 
 
-def families_for(ctx, profession):
-    """{base_name: [skills of that family the class may have, by level]} (class_ids contains the class)."""
+# MAXER-SKILLS (the admin 26 Nov: "adds some false skills like athens getting transporter skills for sparta, peloponesse.
+# Newbie teleporter skill was never a real skill in the original to the suburbs."). The rule for a real skill of one
+# character, from the 2.51 client data the server publishes:
+#   * a skill book teaches it (gameplay_skill_book_definitions, from the client's ItemBaseAttribute skill books). All
+#     460 published skills have one except 3061 / 3063 "Portal: Newbie" (Teleports you to Suburbs of Athens / Sparta),
+#     which come from Skill.ini backhaul_magic only. (The 2008 1.0 server's create-character procedure gave the camp's
+#     suburb portal; the admin's word is that retail 2.51 had no such skill, and 2.51 has no book for it.)
+#   * the character's class is in the skill's class list;
+#   * a book with a Camp (client item field) is for that faction only: Athens Portal 3060 and Marathon Portal 3064 are
+#     Athens (camp 1), Sparta Portal 3062 and Peloponnesus Portal 3065 are Sparta (camp 0). Riding has no camp.
+# Used by the Character maxer (which skills it adds), the Natural check (what it flags), the Skills page (what it lets
+# you learn) and "Remove invalid skills".
+def book_camps(c):
+    """{skill_id: set of camps its books allow, None = any camp} from content()["books"]; None when the database
+    publishes no skill books at all (then only the class rule can be judged, nothing is called "not a real skill")."""
+    if not c.get("books"):
+        return None
+    out = {}
+    for b in c.get("books") or []:
+        sid = int(b["skill"])
+        camp = b.get("camp")
+        if camp in (None, "", "-1"):
+            out[sid] = None
+        elif out.get(sid, set()) is not None:
+            out.setdefault(sid, set()).add(int(camp))
+    return out
+
+
+def invalid_skill(skill, profession, camp, camps):
+    """(rule, reason) when this skill is not a real skill for a character of this class and camp, else None.
+    skill = one content()["skills"] entry or None (not published); camps = book_camps(content)."""
+    if skill is None:
+        return ("skill", "This skill is not in the server's published list.")
+    sid = int(skill["id"])
+    if camps is None:
+        camps = {sid: None}                 # no book data: the class rule only
+    if sid not in camps:
+        return ("skill-retail", "Not a real skill: no skill book teaches it in the game (2.51 client data).")
+    if skill.get("classes") and int(profession) not in skill["classes"]:
+        return ("skill-class", "This class can't learn it.")
+    allowed = camps[sid]
+    if allowed is not None and camp is not None and int(camp) not in allowed:
+        return ("skill-faction", "A %s skill; this character is from %s." % (
+            "/".join(CAMP_KEYS.get(x, str(x)) for x in sorted(allowed)), CAMP_KEYS.get(int(camp), camp)))
+    return None
+
+
+def invalid_skills(c, profession, camp, rows):
+    """[{skill_id, name, rule, reason}] for the character's character_skills rows that break the rule above."""
+    known = {s["id"]: s for s in c["skills"]}
+    camps = book_camps(c)
+    out = []
+    for r in rows or []:
+        sid = int(r["skill_id"])
+        bad = invalid_skill(known.get(sid), profession, camp, camps)
+        if bad:
+            name = str((known.get(sid) or {}).get("name") or "skill %d" % sid)
+            name = name[5:].strip() if name.startswith("Book:") else name
+            out.append({"skill_id": sid, "name": name, "rule": bad[0],
+                        "reason": bad[1], "source": r.get("source")})
+    return out
+
+
+def families_for(ctx, profession, camp=None):
+    """{base_name: [skills of that family the class may have, by level]} (class_ids contains the class). With a camp,
+    only real skills of that faction (invalid_skill): the maxer's list (MAXER-SKILLS)."""
+    return real_families(content(ctx), profession, camp)
+
+
+def real_families(c, profession, camp=None):
+    """families_for over one content() dict (pure; CLASS-AUTOSKILL uses it without a database)."""
     fam = {}
-    for s in content(ctx)["skills"]:
+    camps = book_camps(c) if camp is not None else None
+    for s in c["skills"]:
+        if camp is not None and invalid_skill(s, profession, camp, camps):
+            continue
         if profession in s["classes"]:
             fam.setdefault(s["base"] or ("skill %d" % s["id"]), []).append(s)
     for v in fam.values():
@@ -229,7 +302,12 @@ def families_for(ctx, profession):
 
 def talents_for(ctx, profession):
     """The class's talents in the order the server sends them (and the client lays them out)."""
-    rows = [t for t in content(ctx)["talents"] if t["class"] == profession]
+    return real_talents(content(ctx), profession)
+
+
+def real_talents(c, profession):
+    """talents_for over one content() dict (pure; AUTOSKILL-TALENTS uses it without a database)."""
+    rows = [t for t in c.get("talents") or [] if t["class"] == profession]
     if profession == 1:
         by = {t["id"]: t for t in rows}
         return [by[i] for i in CHAMPION_TALENTS if i in by]
@@ -332,14 +410,16 @@ def sheet(ctx, cid):
     prof = int(b["profession"])
     fams = families_for(ctx, prof)
     have = {int(s["skill_id"]): s for s in st["skills"]}
-    books = {}
+    books, camps = {}, book_camps(content(ctx))
     for x in content(ctx)["books"]:
         books.setdefault(x["skill"], []).append(x["item"])
     families = []
     for base, members in fams.items():
         cur = [have[s["id"]] for s in members if s["id"] in have]
         families.append({"base": base, "general": len(members[0]["classes"]) > 1,
-                         "skills": [dict(s, books=books.get(s["id"], [])) for s in members],
+                         # MAXER-SKILLS: a skill this character may not learn carries the reason (the page greys it out)
+                         "skills": [dict(s, books=books.get(s["id"], []), blocked=(invalid_skill(s, prof, int(b.get("camp") or 0), camps) or (None, None))[1])
+                                    for s in members],
                          "current": cur[0]["skill_id"] if cur else None, "current_rows": [c["skill_id"] for c in cur],
                          "minlv": min((s["minlv"] or 1) for s in members)})
     families.sort(key=lambda f: (f["general"], f["minlv"], f["base"]))
@@ -382,9 +462,9 @@ def sheet(ctx, cid):
                    "medusa_defs": content(ctx)["medusa_titles"],
                    "admin": st['titles_admin'], "grant_support": st['title_grants_support'],
                    "grant_catalogue": title_grants.catalogue(ctx) if st['title_grants_support']['available'] else [],
-                   "why_read_only": "Owned titles are evidence rows: each one is tied by a foreign key to the instance "
-                                    "run that earned it, so those rows stay intact. Administrator grants are separate and can be revoked. "
-                                    "Pick which owned title is shown with 'Shown title'."},
+                   "why_read_only": "Titles earned in play stay as they are (the game keeps the run that earned each one). Titles "
+                                    "given by an administrator can be taken back here or on the Titles page. Pick the title shown "
+                                    "above the character with 'Shown title'."},
         "quests": {"rows": qrows, "daily": st["daily"], "appraisal": st["appraisal"], "max_carried": MAX_CARRIED_QUESTS,
                    "quest_day": quest_day().isoformat(), "appraisal_default": APPRAISAL_DEFAULT_BP},
     }
@@ -455,6 +535,10 @@ def set_skills(ctx, cid):
             sid = _int(sid, 0, 2 ** 31 - 1, "skill id")
             if sid not in members:
                 raise Bad("skill %d is not in the %s family (%s)" % (sid, base, ", ".join(str(i) for i in members)))
+            # MAXER-SKILLS: never learn a skill no book teaches or another faction's (forgetting one stays allowed)
+            bad = invalid_skill(members[sid], prof, st["base"].get("camp"), book_camps(content(ctx)))
+            if bad:
+                raise Refused("%s (#%d): %s" % (members[sid]["name"], sid, bad[1]))
         else:
             sid = None
         plan.append((base, sorted(members), sid, members.get(sid)))
@@ -501,6 +585,280 @@ def set_skills(ctx, cid):
         return ([blk] if blk else []) + out
     r = ctx.char_write(cid, "skills: " + "; ".join(labels)[:300], build, fields=["character_skills.*"])
     r["mode"] = "database"
+    return r
+
+
+# ---------------------------------------------------------------- MAXER-SKILLS: Remove invalid skills
+CAPITAL_PORTAL = {0: 3062, 1: 3060}     # FactionPortalSkillPolicy: the faction's capital portal (Sparta 0, Athens 1)
+
+
+def invalid_plan(c, st):
+    """What "Remove invalid skills" does for one character_state: {remove: [...], add: [...], token}. Pure.
+    A character left with no capital portal of its own faction (it only had the other faction's) gets its own, as the
+    server's faction change swaps them."""
+    import hashlib
+    b = st["base"]
+    prof, camp = int(b["profession"]), int(b["camp"] or 0)
+    rows = st.get("skills") or []
+    # rows not in the published list ("skill") are left alone: an incomplete content revision must never offer to
+    # delete real rows (the Natural check still reports them)
+    remove = [x for x in invalid_skills(c, prof, camp, rows) if x["rule"] != "skill"]
+    gone = {x["skill_id"] for x in remove}
+    have = {int(r["skill_id"]) for r in rows} - gone
+    add = []
+    own = CAPITAL_PORTAL.get(camp)
+    if remove and own is not None and own not in have and gone & set(CAPITAL_PORTAL.values()):
+        name = next((s["name"] for s in c["skills"] if s["id"] == own), "skill %d" % own)
+        add.append({"skill_id": own, "name": name, "reason": "the %s capital portal, in place of the other faction's" % CAMP_KEYS.get(camp, "camp %s" % camp)})
+    token = hashlib.sha256(json.dumps([b["id"], sorted(gone), [a["skill_id"] for a in add],
+                                       sorted((int(r["skill_id"]), r.get("source")) for r in rows)]).encode()).hexdigest()
+    return {"character": {"id": b["id"], "name": b["name"], "class": CLASS_NAMES.get(prof), "camp": CAMP_KEYS.get(camp, "camp %s" % camp)},
+            "remove": remove, "add": add, "token": token}
+
+
+@M.get(r"invalid-skills/(\d+)")
+def invalid_preview(ctx, cid):
+    """GET /api/m/skills/invalid-skills/<cid> - the skills "Remove invalid skills" would take away (no write)."""
+    st = char_state(ctx, int(cid))
+    return dict(invalid_plan(content(ctx), st), online=common.online_info(ctx.app, int(cid))["online"])
+
+
+def invalid_remove(ctx, cid):
+    """The write behind POST /api/m/maxer/invalid-skills/<cid> (the maxer's module, so the save may be kept back). POST {token} - remove them in one change with Undo (refused while online; may be kept back as a staged save)."""
+    cid = int(cid)
+    c = content(ctx)
+    st = char_state(ctx, cid)
+    p = invalid_plan(c, st)
+    if not p["remove"]:
+        raise Bad("%s has no invalid skills" % st["base"]["name"])
+    if ctx.body.get("token") != p["token"]:
+        raise common.Conflict("%s's skills changed since the preview: preview again" % st["base"]["name"])
+    gone = sorted(x["skill_id"] for x in p["remove"])
+    grids = grid_rows(st)              # an attack grid (0-7) may only hold a learned skill, as in set_skills
+    stuck = [g for g in range(GRID_COUNT // 2) if grids[g]["kind"] != -1 and set(kind_family_ids(grids[g]["kind"])) & set(gone)]
+    if stuck:
+        raise Bad("a zodiac attack grid still uses one of these skills: clear it on the Zodiac tab first")
+    action = "remove invalid skills: " + ", ".join("%s (#%d)" % (x["name"], x["skill_id"]) for x in p["remove"]) + \
+        ("; add " + ", ".join("%s (#%d)" % (a["name"], a["skill_id"]) for a in p["add"]) if p["add"] else "")
+    common.stage_point("character", "character_login", target=st["base"]["name"], action=action[:400], tables=["character_skills"])
+
+    def build(now):
+        # the rows dumped under the write lock just before the statements run: they must give exactly the previewed plan
+        st2 = dict(st, base=dict(st["base"], camp=now["character_base"][0]["camp"], profession=now["character_base"][0]["profession"]),
+                   skills=[{"skill_id": r["skill_id"], "source": r.get("source")} for r in now.get("character_skills") or []])
+        p2 = invalid_plan(c, st2)
+        if p2["token"] != p["token"]:
+            raise common.Conflict("%s's skills changed since the preview: preview again" % st["base"]["name"])
+        out = ["DELETE FROM character_skills WHERE user_id = %d AND skill_id IN (%s)" % (cid, ",".join(map(str, gone)))]
+        for a in p["add"]:
+            out.append("INSERT INTO character_skills (user_id, skill_id, skill_level, source) VALUES (%d, %d, 1, 'gwadmin-web') "
+                       "ON CONFLICT DO NOTHING" % (cid, a["skill_id"]))
+        return out
+    r = ctx.char_write(cid, action[:400], build, fields=["character_skills.*"])
+    r.update(removed=p["remove"], added=p["add"])
+    return r
+
+
+# ---------------------------------------------------------------- CLASS-AUTOSKILL: Auto-skill (best for class)
+# the admin 26 Nov: "auto skilling for classes of best skills". The rule, from the published 2.51 data (rig check of
+# gameplay_skill_combat_definitions / gameplay_skill_book_definitions, docs/evidence/class-autoskill/RULE.md):
+#   * every class skill family is one straight chain of 5 ranks (previous_skill_id = the rank below), one book per rank,
+#     no skill points and no exclusive branches: the skill book (K) has no choices, so "best" = every family at the top
+#     rank whose book this level may read (min_level <= level <= max_level). Class skills are the same for both
+#     factions; only the portals differ (MAXER-SKILLS rule: own capital portal, own Lv40 portal, Riding for all).
+#   * the server stores one row per family (PostgresPetDurableCommandExecutor.PlayerSkillBooks.cs replaces the family
+#     row), so the top rank is written as the family's only row, which is what reading every book in order leaves.
+#   * login keeps every row whose skill is published for the character's class (PostgresCharacterSnapshotReader
+#     .Progression.cs SkillsQuery), with no level check, so nothing written here is stripped.
+#   * never lowers or removes: a family already above what the level allows stays as it is (listed as kept);
+#     invalid skills (another faction's portal, Portal: Newbie) are listed and left to "Remove invalid skills".
+#   * AUTOSKILL-TALENTS (the admin 27 Nov as1): it ALSO spends the character's talent points on a best-for-class talent
+#     build (modules/_autoskill_talents.py: the rule, its sources and the shared table skills_data/autoskill_talents.json;
+#     the game server's /autoskill runs the same rule). Talents are only raised, never lowered; points are only spent.
+def top_skills(families, level):
+    """{family: the top member whose book this level may read}. A family the level can't reach yet has no target."""
+    out = {}
+    for base, members in families.items():
+        usable = [s for s in members if (s.get("minlv") or 1) <= level and (s.get("maxlv") is None or level <= s["maxlv"])]
+        if usable:
+            out[base] = usable[-1]
+    return out
+
+
+def _skill_name(s, base=None):
+    """"Fireball 5" / "Athens Portal": the family and rank (the published display names are book names such as
+    "Read it to learn Fireball 5" or "Book:Light Chop 1")."""
+    s = s or {}
+    fam = s.get("base") or base
+    if fam:
+        return "%s %d" % (fam, s["level"]) if s.get("level") else str(fam)
+    return "skill %s" % s.get("id")
+
+
+def _skill_findings(b, skill_rows, c):
+    from . import natural
+    out = []
+    natural._skill_checks(b, skill_rows, c, out)
+    return out
+
+
+def autoskill_talent_plan(c, st, rate=1):
+    """The talent half for one char_state (pure): _autoskill_talents.plan over the class's loaded talents, the
+    character's ranks and its talent points (character_base.SkillPoint) at the cost.talent rate."""
+    from . import _autoskill_talents as AT
+    b = st["base"]
+    prof = int(b["profession"])
+    level = int(b.get("level") if b.get("level") is not None else b.get("fighter_job_lv") or 1)
+    tal = real_talents(c, prof)
+    ranks = {int(r["talent_id"]): int(r["rank"]) for r in st.get("talents") or []}
+    points = int(b.get("SkillPoint") or 0)
+    p = AT.plan(prof, level, points, rate, tal, ranks)
+    from decimal import Decimal
+    p.update(points=points, rate="%s" % format(Decimal(str(rate)).normalize(), "f"), role=(AT.rule()["classes"].get(str(prof)) or {}).get("role"), rule=AT.rule()["rule"])
+    p["above_cap"] = [{"id": t["id"], "name": t.get("name"), "rank": ranks[t["id"]]} for t in tal if ranks.get(t["id"], 0) > p["cap"]]
+    return p
+
+
+def autoskill_plan(c, st, rate=1):
+    """What "Auto-skill (best for class)" does for one char_state (pure): {changes, unchanged, kept, later, invalid,
+    after, talents, natural_new, token}. changes = [{base, kind: learn|raise|tidy, from_ids, to}] (skills);
+    talents = autoskill_talent_plan (changes [{id, name, from, to, cost}], spent, left, points)."""
+    import hashlib
+    b = st["base"]
+    prof, camp = int(b["profession"]), int(b.get("camp") or 0)
+    level = int(b.get("level") if b.get("level") is not None else b.get("fighter_job_lv") or 1)
+    rows = st.get("skills") or []
+    have = {int(r["skill_id"]) for r in rows}
+    granted = {int(r["skill_id"]) for r in rows if r.get("source") in ("starter", "faction-starter", "mount-compatibility")}
+    fams = real_families(c, prof, camp)
+    targets = top_skills(fams, level)
+    changes, unchanged, kept, later = [], [], [], []
+    for base, members in sorted(fams.items(), key=lambda kv: (len(kv[1][0]["classes"]) > 1, min((m["minlv"] or 1) for m in kv[1]), kv[0])):
+        ids = [m["id"] for m in members]
+        cur = [i for i in ids if i in have]
+        t = targets.get(base)
+        top_cur = max(cur, key=ids.index) if cur else None
+        if t is None:
+            if not cur:
+                later.append({"base": base, "minlv": min((m["minlv"] or 1) for m in members)})
+            else:
+                kept.append({"base": base, "skill_id": top_cur, "name": _skill_name(members[ids.index(top_cur)], base),
+                             "why": ("given by the server when the character was made (book from Lv %d); left as it is" if top_cur in granted else
+                                     "above what level %d allows (book from Lv %%d); left as it is" % level) % (members[ids.index(top_cur)]["minlv"] or 1)})
+            if len(cur) <= 1:
+                continue
+            new = members[ids.index(top_cur)]
+        elif top_cur is not None and ids.index(top_cur) > ids.index(t["id"]):
+            new = members[ids.index(top_cur)]
+            kept.append({"base": base, "skill_id": top_cur, "name": _skill_name(new, base),
+                         "why": "above what level %d allows (book from Lv %d); left as it is" % (level, new["minlv"] or 1)})
+        else:
+            new = t
+        if cur == [new["id"]]:
+            if t is not None and new["id"] == t["id"]:
+                unchanged.append({"base": base, "skill_id": new["id"], "name": _skill_name(new, base)})
+            continue
+        kind = "learn" if not cur else ("tidy" if new["id"] in cur else "raise")
+        changes.append({"base": base, "kind": kind, "from_ids": cur, "from": [_skill_name(members[ids.index(i)], base) for i in cur],
+                        "family_ids": ids, "to": {"id": new["id"], "name": _skill_name(new, base), "level": new.get("level"),
+                                                  "minlv": new.get("minlv") or 1}})
+    gone = {i for ch in changes for i in ch["from_ids"]}
+    after = [r for r in rows if int(r["skill_id"]) not in gone] + [
+        {"skill_id": ch["to"]["id"], "skill_level": max(1, int(ch["to"]["level"] or 1)), "source": "gwadmin-web"} for ch in changes]
+    nb = dict(b, fighter_job_lv=level, profession=prof, camp=camp)
+    before_keys = {(f["rule"], f["where"]) for f in _skill_findings(nb, rows, c)}
+    natural_new = [f for f in _skill_findings(nb, after, c) if (f["rule"], f["where"]) not in before_keys]
+    tp = autoskill_talent_plan(c, st, rate)
+    if tp["changes"]:
+        from . import natural
+        t_rows = st.get("talents") or []
+        t_after = [{"talent_id": i, "rank": rk} for i, rk in tp["ranks"].items()] + [
+            r for r in t_rows if int(r["talent_id"]) not in tp["ranks"]]
+        t_before, t_new = [], []
+        natural._talent_checks(nb, t_rows, c, t_before)
+        natural._talent_checks(nb, t_after, c, t_new)
+        seen = {(f["rule"], f["where"]) for f in t_before}
+        natural_new += [f for f in t_new if (f["rule"], f["where"]) not in seen]
+    invalid = [x for x in invalid_skills(c, prof, camp, rows) if x["rule"] != "skill"]
+    token = hashlib.sha256(json.dumps([b["id"], level, prof, camp, sorted((int(r["skill_id"]), r.get("source")) for r in rows),
+                                       [(ch["to"]["id"], ch["from_ids"]) for ch in changes],
+                                       # AUTOSKILL-TALENTS: the talent rows, the points and the price are part of the plan
+                                       sorted((int(r["talent_id"]), int(r["rank"])) for r in st.get("talents") or []),
+                                       tp["points"], tp["rate"], [(t["id"], t["to"]) for t in tp["changes"]]]).encode()).hexdigest()
+    return {"character": {"id": b["id"], "name": b["name"], "class": CLASS_NAMES.get(prof), "camp": CAMP_KEYS.get(camp, "camp %s" % camp),
+                          "level": level},
+            "changes": changes, "unchanged": unchanged, "kept": kept, "later": later, "invalid": invalid,
+            "after": sorted(int(r["skill_id"]) for r in after), "talents": tp, "natural_new": natural_new, "token": token}
+
+
+@M.get(r"autoskill/(\d+)")
+def autoskill_preview(ctx, cid):
+    """GET /api/m/skills/autoskill/<cid> - what "Auto-skill (best for class)" would change (no write)."""
+    st = char_state(ctx, int(cid))
+    return dict(autoskill_plan(content(ctx), st, _talent_rate(ctx)), online=common.online_info(ctx.app, int(cid))["online"])
+
+
+def _talent_rate(ctx):
+    """The live cost.talent rate, as the server reads it (ServerRates: x0 = free talents is a real value); 1 when the
+    database has no rates table or no row."""
+    try:
+        r = ctx.need_rb().pg.json("(SELECT to_jsonb(r) FROM public.server_rates r WHERE r.rate_key = 'cost.talent')")
+    except Exception:          # noqa: BLE001 - a database without the RATES table prices at stock
+        return 1
+    v = (r or {}).get("value")
+    return 1 if v is None else v
+
+
+def autoskill_apply(ctx, cid):
+    """The write behind POST /api/m/maxer/autoskill/<cid> {token} (the maxer's module, so the save may be kept back):
+    one change with Undo (skills, talent ranks and talent points together), refused while online, refused when the
+    preview is stale or the result would add a Natural check finding."""
+    cid = int(cid)
+    c = content(ctx)
+    st = char_state(ctx, cid)
+    if st["base"].get("lifecycle_state") not in (None, "active"):
+        raise Refused("%s is deleted" % st["base"]["name"])
+    rate = _talent_rate(ctx)
+    p = autoskill_plan(c, st, rate)
+    tp = p["talents"]
+    if not p["changes"] and not tp["changes"]:
+        raise Bad("%s already has the best skills and talents for a level %d %s (talent points left: %s)" % (
+            st["base"]["name"], p["character"]["level"], p["character"]["class"], format(tp["left"], ",")))
+    if ctx.body.get("token") != p["token"]:
+        raise common.Conflict("%s's skills, talents, talent points or level changed since the preview: preview again" % st["base"]["name"])
+    if p["natural_new"]:
+        raise Refused("the result would add a Natural check finding: " + "; ".join("%s: %s" % (f["where"], f["message"]) for f in p["natural_new"])[:300])
+    bits = ["%s %s" % (ch["base"], ("Lv %s" % ch["to"]["level"]) if ch["to"]["level"] else "learned") for ch in p["changes"]]
+    if tp["changes"]:
+        bits.append("talents: %d raised for %s points" % (len(tp["changes"]), format(tp["spent"], ",")))
+    action = "auto-skill (best for class): " + ", ".join(bits)
+    tables = (["character_skills"] if p["changes"] else []) + (["character_talents", "character_base"] if tp["changes"] else [])
+    common.stage_point("character", "character_login", target=st["base"]["name"], action=action[:400], tables=tables)
+
+    def build(now):
+        nb = now["character_base"][0]
+        st2 = dict(st, base=dict(st["base"], level=nb["fighter_job_lv"], camp=nb["camp"], profession=nb["profession"],
+                                 SkillPoint=nb.get("SkillPoint", st["base"].get("SkillPoint"))),
+                   skills=[{"skill_id": r["skill_id"], "source": r.get("source")} for r in now.get("character_skills") or []],
+                   talents=[{"talent_id": r["talent_id"], "rank": r["rank"]} for r in now.get("character_talents", st.get("talents")) or []])
+        if autoskill_plan(c, st2, rate)["token"] != p["token"]:
+            raise common.Conflict("%s's skills, talents, talent points or level changed since the preview: preview again" % st["base"]["name"])
+        out = []
+        for ch in p["changes"]:
+            # one row per family, as the server's book path keeps it (a second row would make its next book read throw)
+            out.append("DELETE FROM character_skills WHERE user_id = %d AND skill_id IN (%s)" % (cid, ",".join(map(str, ch["family_ids"]))))
+            out.append("INSERT INTO character_skills (user_id, skill_id, skill_level, source) VALUES (%d, %d, %d, 'gwadmin-web')"
+                       % (cid, ch["to"]["id"], max(1, int(ch["to"]["level"] or 1))))
+        for t in tp["changes"]:
+            # W15: outbox_revision is never written (the talent outbox stream is strict)
+            out.append("INSERT INTO character_talents (user_id, talent_id, rank, updated_at) VALUES (%d, %d, %d, now()) "
+                       "ON CONFLICT (user_id, talent_id) DO UPDATE SET rank = EXCLUDED.rank, updated_at = now()" % (cid, t["id"], t["to"]))
+        if tp["changes"]:
+            out.append(common.update_sql("character_base", {"id": cid}, {"SkillPoint": tp["left"]}))
+        return out
+    fields = (["character_skills.*"] if p["changes"] else []) + (["character_talents.*", "character_base.SkillPoint"] if tp["changes"] else [])
+    r = ctx.char_write(cid, action[:400], build, fields=fields)
+    r.update(changes=p["changes"], kept=p["kept"], invalid=p["invalid"], talents=tp)
     return r
 
 

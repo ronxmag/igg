@@ -135,7 +135,11 @@ internal static class GmNpcDialoguePolicy
         }
 
         // B22 G2: the GENERATED Aether Sanctum (map 70) is not in the compiled seed.
-        return mapId == Godswar.Server.Application.WorldInstances.AetherSanctumPolicy.MapId
+        return mapId == Godswar.Server.Application.WorldInstances.TitanIslesPolicy.MapId // ENDGAME
+            ? Godswar.Server.Application.WorldInstances.TitanIslesPolicy.SceneKey
+            : mapId == Godswar.Server.Application.WorldInstances.HemlockIslePolicy.MapId // HEMLOCK
+            ? Godswar.Server.Application.WorldInstances.HemlockIslePolicy.SceneKey
+            : mapId == Godswar.Server.Application.WorldInstances.AetherSanctumPolicy.MapId
             ? Godswar.Server.Application.WorldInstances.AetherSanctumPolicy.SceneKey
             : string.Empty;
     }

@@ -43,6 +43,40 @@ internal sealed partial class PostgresGameStore
         return characters;
     }
 
+    // MULTICHAR mc1 (the admin, W42): a FIXED list in the order the characters were made. The key is "Register_time" (set once
+    // when the character is created, never written again by the server, read-only in the editor, kept by delete and
+    // restore), then id (the insert order) for equal times. Not character_slot: a restore takes the lowest free slot,
+    // so a deleted-then-restored character could move; not last play: the list would reorder after every session.
+    // The client highlights the first row, so the default selection is the oldest character.
+    public async Task<IReadOnlyList<CharacterRosterEntry>> GetCharacterRosterAsync(
+        int accountId,
+        RealmId realmId,
+        CancellationToken cancellationToken = default)
+    {
+        if (!realmId.IsValid)
+        {
+            throw new ArgumentOutOfRangeException(nameof(realmId));
+        }
+        await using var command = _dataSource.CreateCommand("""
+            SELECT id, name, character_slot
+            FROM character_base
+            WHERE account_id = @accountId
+              AND server_id = @realmId
+              AND lifecycle_state = 'active'
+            ORDER BY "Register_time", id;
+            """);
+        command.Parameters.AddWithValue("accountId", accountId);
+        command.Parameters.AddWithValue("realmId", realmId.Value);
+        var roster = new List<CharacterRosterEntry>();
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            roster.Add(new CharacterRosterEntry(reader.GetInt32(0), reader.GetString(1), reader.GetInt16(2)));
+        }
+
+        return roster;
+    }
+
     public Task<GameCharacter?> GetFirstCharacterAsync(
         int accountId,
         CancellationToken cancellationToken = default) =>
@@ -130,6 +164,13 @@ internal sealed partial class PostgresGameStore
             error.ConstraintName is "ux_character_base_active_name_ci" or "ux_character_base_name" or "character_base_name_key")
         {
             throw new CharacterNameUnavailableException(character.Name, error);
+        }
+        catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.UniqueViolation &&
+            error.ConstraintName == "ux_character_base_active_account_realm_slot")
+        {
+            // MULTICHAR: the slot was taken between the check and the insert (the account_realm lock makes this
+            // unreachable; the index is the last guard). The handler treats it like an occupied slot.
+            throw new CharacterSlotOccupiedException();
         }
     }
 
@@ -221,7 +262,8 @@ internal sealed partial class PostgresGameStore
             Quests = ReadQuests(reader, 58, 59),
             QuestCompletedIds = Array.ConvertAll(
                 reader.GetFieldValue<int[]>(60),
-                v => (uint)v)
+                v => (uint)v),
+            Reputation = reader.GetInt32(61) // KILL-REPUTATION: prestige
         };
     }
 

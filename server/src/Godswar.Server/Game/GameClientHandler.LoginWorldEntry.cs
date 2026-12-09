@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text;
+using Godswar.Server.Application.Accounts;
 using Godswar.Server.Application.Commands;
 using Godswar.Server.Application.Pets;
 using Godswar.Server.Application.World;
@@ -114,8 +115,13 @@ internal sealed partial class GameClientHandler
                 return;
             }
 
+            // ROLELIST-8: the login build the login port read, carried with the handoff (null = unknown -> stock list).
+            _clientBuild = LegacyGameLoginHandoff.TakeClientBuild(
+                _account.Id,
+                _processRealmId.Value,
+                _session.RemoteEndPoint);
             Console.WriteLine(
-                $"[security] legacy game login admitted account={_account.Id} " +
+                $"[security] legacy game login admitted account={_account.Id} client-build={ClientBuildPolicy.Describe(_clientBuild)} " +
                 $"remote={LegacyGameLoginHandoff.AddressOf(_session.RemoteEndPoint) ?? "unknown"} handoff={(LegacyGameLoginHandoff.Enabled ? "checked" : "off")}");
             _legacyHandoffAdmitted = true;
             _session.MarkAuthenticated();
@@ -144,13 +150,24 @@ internal sealed partial class GameClientHandler
             return;
         }
 
-        var replacement =
-            _registry.ReplaceAccountSessionAndDetachWorld(
+        // MULTILOGIN: switch on = join the account's windows (newer wins only when the window cap is reached);
+        // switch off = the old rule, this session replaces every other session of the account.
+        var replacement = MultiLoginActive
+            ? _registry.AdmitAccountSessionAndDetachOverflow(
+                _account.Id,
+                _session,
+                MultiLoginRates.MaximumSessions)
+            : _registry.ReplaceAccountSessionAndDetachWorld(
                 _account.Id,
                 _session);
-        var replacedSession = replacement.ReplacedSession;
         _accountSessionRegistered = true;
-        if (replacedSession is not null)
+        if (MultiLoginActive && replacement.All.Count > 0)
+        {
+            Console.WriteLine(
+                $"[multilogin] window limit reached account={_account.Id}: closing {replacement.All.Count} oldest window(s)");
+        }
+        var replacedSession = replacement.ReplacedSession;
+        if (replacedSession is not null && replacement.All.Count == 1)
         {
             replacedSession.EndHint ??= "replaced"; // W6A
             replacedSession.Disconnect();
@@ -179,6 +196,10 @@ internal sealed partial class GameClientHandler
                         : "[status] stale-session boost tail deferred");
             }
         }
+        else if (replacement.All.Count > 1)
+        {
+            await EndReplacedAccountSessionsAsync(replacement);
+        }
         if (!hasGatewayAdmission)
         {
             if (!await RefreshCharacterSnapshotAsync(
@@ -201,16 +222,19 @@ internal sealed partial class GameClientHandler
         // W14: the legacy accounts.login_status projection is set here, when the game session (the
         // character screen) is registered, and cleared by this session's teardown. The login server
         // (6999) no longer sets it, so a login that never reaches the game port leaves no stale flag.
-        await _accountPresence.MarkAccountOnlineAsync(
-            _account.Id,
-            cancellationToken);
+        await MarkAccountOnlineForSessionAsync(cancellationToken); // MULTILOGIN H1: under the account's presence gate
 
         if (_session.AllowsPayloadDiagnostics)
         {
             Console.WriteLine($"[game] accepted {_account.Username}");
         }
 
-        await _session.SendAsync(PacketBuilder.AfterLogin(), cancellationToken, "AfterLogin");
+        // ENDGAME: the login manifest names map 41's MD5 by the Isles switch at this moment; remember which one this
+        // client got, so a switch flipped on later asks the player to log in again instead of a "Map data missing!" exit.
+        _titanIslesManifest = TitanIslesPolicy.IsOpen;
+        _hemlockIsleManifest = HemlockIslePolicy.IsOpen; // HEMLOCK: map 43's MD5 by its switch, the same way
+        await _session.SendAsync(PacketBuilder.AfterLogin(_titanIslesManifest, _hemlockIsleManifest), cancellationToken,
+            "AfterLogin");
         await SendCharacterPreviewAsync(cancellationToken);
         Journey.AccountId = _account.Id; // W6A
         Journey.Mark("character_screen");
@@ -231,6 +255,12 @@ internal sealed partial class GameClientHandler
             RejectCharacterSnapshot(
                 "preview",
                 "snapshot_not_loaded");
+            return;
+        }
+
+        if (HasCharacterChoice) // MULTICHAR: two or more characters -> the full role list
+        {
+            await SendRoleListAsync(cancellationToken);
             return;
         }
 
@@ -268,6 +298,12 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        if (IsLifecycleBlockedByOtherWindow("create")) // MULTILOGIN
+        {
+            await SendCreateRoleSlotsFullAsync(cancellationToken);
+            return;
+        }
+
         var payload = packet.Payload;
         var character = new GameCharacter
         {
@@ -302,7 +338,10 @@ internal sealed partial class GameClientHandler
             return;
         }
 
-        if (!IsCharacterSelectionLifecyclePhase)
+        // MULTICHAR: with a choice of characters, nothing is deleted once a character started entering (another
+        // character of the account could otherwise vanish mid-entry). One character: the old rule, unchanged.
+        if (!IsCharacterSelectionLifecyclePhase ||
+            (HasCharacterChoice && _characterEntryCommitted))
         {
             await RejectOutsideSelectionLifecycleAsync(
                 CommandFamily.CharacterDelete,
@@ -312,19 +351,42 @@ internal sealed partial class GameClientHandler
         }
 
         var characterName = PacketText.ReadFixedAscii(packet.Payload, 32, 32);
+        if (IsLifecycleBlockedByOtherWindow("delete")) // MULTILOGIN: nothing deleted, the list again
+        {
+            await SendCharacterPreviewAsync(cancellationToken);
+            return;
+        }
         await HandleCharacterDeleteRequestAsync(
             packet,
             characterName,
             cancellationToken);
     }
 
-    private async Task HandleEnterGameAsync(CancellationToken cancellationToken)
+    private async Task HandleEnterGameAsync(GamePacket? enterPacket, CancellationToken cancellationToken)
     {
         ClearForgeSelection();
         ClearGearEnhancerSelection();
         Journey.Mark("enter_requested"); // W6A
+        // MULTICHAR: with a choice of characters, 10006 names the one to enter.
+        var (selected, switched) = await SelectCharacterForEntryAsync(enterPacket, cancellationToken);
+        if (!selected)
+        {
+            return;
+        }
+        // MULTILOGIN: claim the named character for this window; the same character in an older window of the
+        // account closes there (newer wins), and is then read again here, after its last checkpoint.
+        if (enterPacket is not null)
+        {
+            var claimed = await ClaimEnteringCharacterAsync(cancellationToken);
+            if (claimed is null)
+            {
+                return;
+            }
+            switched |= claimed.Value;
+        }
         if (_account is not null &&
-            (!_characterSnapshotLoaded ||
+            (switched ||
+             !_characterSnapshotLoaded ||
              (_character is not null &&
               !_characterSnapshotBootstrapPending)))
         {
@@ -334,6 +396,21 @@ internal sealed partial class GameClientHandler
             {
                 return;
             }
+        }
+        // MULTICHAR: the login prepared instance-reconnect recovery for the first character in the list; when the
+        // character entering now is another one (chosen by name, or selected by a create/delete on this screen),
+        // prepare it again for this one. With one character per account this never differs.
+        if (enterPacket is not null && // not a revival re-entry: that character is already in the world
+            _character is not null &&
+            _reconnectPreparedForCharacterId != _character.Id &&
+            (HasCharacterChoice ||
+             Application.Characters.CharacterSlotLimits.Effective > 1 ||
+             _reconnectRecoveryStale))
+        {
+            _pendingInstanceReconnect = null;
+            _unavailableInstanceReconnectMap = null;
+            _positionDirty = false;
+            PrepareUnavailableInstanceReconnectRecovery();
         }
 
         if (_character is null)
@@ -345,6 +422,15 @@ internal sealed partial class GameClientHandler
         if (!await EnsureCheckpointOwnershipAsync(cancellationToken))
         {
             return;
+        }
+        // MULTICHAR: from here this session owns the character's checkpoint; no other character may be selected
+        // or created on it.
+        _characterEntryCommitted = true;
+        if (Application.Characters.CharacterSlotLimits.Effective > 1 && _character is not null)
+        {
+            // Above a limit of 1 the account may gain characters while this one plays (editor Restore): pin the
+            // reads to it so a later refresh never meets two characters. At limit 1 nothing changes.
+            _selectedCharacterId = _character.Id;
         }
         // The reconnect joins the run's instance before the world bootstrap
         // resolves this session's own map runtime. A refused join leaves the
@@ -383,7 +469,9 @@ internal sealed partial class GameClientHandler
 
         await RefillCarriedPetEnergyForLoginAsync(cancellationToken);
 
-        var enterMain = PacketBuilder.EnterMain(_character);
+        var enterMain = PacketBuilder.EnterMain(
+            _character,
+            Godswar.Server.Application.Items.DeerHornFashion.IncludeToolCell(_character, _clientBuild)); // WARDROBE-JADES + DEER-HORN-FASHION
         var kitBagDetailPages = PacketBuilder.KitBagDetailPages(_character);
         var kitBagSlotIndexes = PacketBuilder.KitBagSlotIndexes(_character);
         IReadOnlyList<SkillState> skillStates =
@@ -445,10 +533,9 @@ internal sealed partial class GameClientHandler
                 cancellationToken,
                 "PetEnergyBootstrap");
         }
+        await LoadTitleExpiriesAsync(cancellationToken); // TITLE-EXPIRY: time left in the title list
         await _session.SendAsync(
-            PacketBuilder.MedusaDesignationInfo(
-                _character.SelectedTitleId,
-                _character.OwnedTitleIds),
+            PacketBuilder.MedusaDesignationInfo(_character),
             cancellationToken,
             "DesignationInfo");
         await _session.SendAsync(PacketBuilder.EnterComplete(), cancellationToken, "EnterComplete");
@@ -568,6 +655,16 @@ internal sealed partial class GameClientHandler
         [
             .. HeraLabyrinthProtocol.AddNpcs(_character.CurrentMap, npcDefinitions)
         ];
+        // HERCULES-WAVES: the Trials of Hercules Main City Transporter by the bottom portal (switch on).
+        npcDefinitions =
+        [
+            .. Godswar.Server.Application.WorldInstances.HerculesTrialPolicy.AddNpcs(_character.CurrentMap, npcDefinitions)
+        ];
+        // TITAN-FERRY: the Titan Ferryman at the Isle 1 landing of the Isles of the Titans (map 41, switch on).
+        npcDefinitions =
+        [
+            .. Godswar.Server.Application.WorldInstances.TitanFerryPolicy.AddNpcs(_character.CurrentMap, npcDefinitions)
+        ];
         if (npcDefinitions.Count != beforeInstanceNpcs)
         {
             Console.WriteLine(
@@ -594,6 +691,10 @@ internal sealed partial class GameClientHandler
         npcDefinitions = Godswar.Server.Application.Seasons.OrientalCarnivalSeason.ApplyRoster( // W3 oriental/carnival
             (short)_character.CurrentMap, npcDefinitions, DateTimeOffset.UtcNow);
         npcDefinitions.AddRange(EventsNpcSpawns((short)_character.CurrentMap, npcDefinitions)); // EVENTSNPC
+        npcDefinitions.AddRange(Godswar.Server.Application.Npc.PostmanPrizeChest.SpartaPostmanSpawn( // MAIL-P0
+            (short)_character.CurrentMap, npcDefinitions));
+        npcDefinitions.AddRange(Godswar.Server.Application.Npc.ParcelClerk.Spawn( // MAIL-PARCEL
+            (short)_character.CurrentMap, npcDefinitions));
         npcDefinitions = Godswar.Server.Application.Seasons.SeasonalEvents.Apply( // W3 seasons (F-26)
             (short)_character.CurrentMap, npcDefinitions, DateTimeOffset.UtcNow);
         npcDefinitions = Godswar.Server.Application.Seasons.EasterAnniversarySeason.ApplyRoster( // W3 easter/igg
@@ -642,6 +743,10 @@ internal sealed partial class GameClientHandler
             _character.CurrentMap,
             catalogTemplateKeys);
         var monsterDefinitions = new List<CapturedMonsterSpawn>(loadedMonsterDefinitions.Count);
+        // ENDGAME: a Titans run's monsters carry its difficulty's HP (the run is admitted before its first member enters).
+        var titanDifficulty = currentMapId == Godswar.Server.Application.WorldInstances.TitanIslesPolicy.MapId
+            ? _registry.TitanIslesDifficultyOf(_session)
+            : null;
         foreach (var monster in loadedMonsterDefinitions)
         {
             try
@@ -680,8 +785,11 @@ internal sealed partial class GameClientHandler
             }
 
             // FINALISE-PETS: capturable pets carry 10 health (ten hits of one).
-            monsterDefinitions.Add(Godswar.Server.Application.WorldInstances.AetherSanctumBossScale.NormalizeSpawn( // B23-S: Sanctum boss HP %
-                CapturablePetCombatPolicy.NormalizeSpawn(monster)));
+            monsterDefinitions.Add(Godswar.Server.Application.WorldInstances.HemlockIsleScale.NormalizeSpawn( // HEMLOCK: HP %
+                Godswar.Server.Application.WorldInstances.TitanIslesScale.NormalizeSpawn( // ENDGAME: run HP %
+                titanDifficulty,
+                Godswar.Server.Application.WorldInstances.AetherSanctumBossScale.NormalizeSpawn( // B23-S: Sanctum boss HP %
+                CapturablePetCombatPolicy.NormalizeSpawn(monster)))));
         }
 
         var monsterRuntimeInitializedAt = DateTimeOffset.UtcNow;
@@ -747,6 +855,7 @@ internal sealed partial class GameClientHandler
 
         await RefreshNearbyWorldObjectsAsync("initial", cancellationToken);
         await UpdateNorthSafeZoneLineAsync(cancellationToken); // FINALISE2 F-08: arriving inside a camp says so
+        await UpdateFactionPvpProjectionAsync(cancellationToken); // FACTION-PVP: PK byte at safe-area edges
         if (!RevalidateCurrentPlayerOwnership(ownership))
         {
             return;

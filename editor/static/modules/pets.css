@@ -175,3 +175,22 @@
 .gw-mod-pets .pt-planchart .pt-line { fill: none; stroke: #e8c46a; stroke-width: 2; }
 .gw-mod-pets .pt-planchart .pt-axis { fill: currentColor; font-size: 11px; opacity: .75; }
 .gw-mod-pets .pt-plantab td, .gw-mod-pets .pt-plantab th { white-space: nowrap; }
+
+/* PET-MAX (26 Nov): multi-select ticks, effect / source lines, Auto-skill and Max this pet */
+.gw-mod-pets .pt-famrow { grid-template-columns: 18px 36px minmax(0, 1fr) auto; grid-template-areas: "tk ic nm ti"; cursor: pointer; }
+.gw-mod-pets .pt-famrow > .pt-famtick { grid-area: tk; margin: 0; }
+.gw-mod-pets .pt-famrow.pt-ticked { background: #18323f; border-color: #8ff58f; }
+.gw-mod-pets .pt-famname { white-space: normal; }
+.gw-mod-pets .pt-sklines, .gw-mod-pets .pt-skrow .pt-sklines { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.gw-mod-pets .pt-skeff { font-size: 11px; color: #cfe8ff; }
+.gw-mod-pets .pt-sksrc { font-size: 10.5px; }
+.gw-mod-pets .pt-sklist { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 3px 10px; margin: 6px 0; }
+.gw-mod-pets .pt-skrow { display: flex; gap: 6px; align-items: flex-start; text-align: left; background: none; border: 1px solid transparent; border-radius: 3px; padding: 2px 4px; color: inherit; font: inherit; cursor: pointer; }
+.gw-mod-pets .pt-skrow:hover, .gw-mod-pets .pt-skrow:focus-visible { border-color: #6bccfe; outline: none; }
+.gw-mod-pets .pt-skcell { min-width: 1.4em; text-align: right; }
+.gw-mod-pets .pt-autolist { margin: 4px 0 8px 1.4em; padding: 0; }
+.gw-mod-pets .pt-autolist li { margin: 2px 0; }
+.gw-mod-pets .pt-rule { white-space: pre-wrap; font-size: 11px; max-width: 70ch; }
+.gw-mod-pets .pt-maxbox { max-width: 760px; }
+.gw-mod-pets .pt-maxrow { justify-content: flex-end; margin: 4px 0; }
+.gw-mod-pets .pt-legal > div { margin: 2px 0; }

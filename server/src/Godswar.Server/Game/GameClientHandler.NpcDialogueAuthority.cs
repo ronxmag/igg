@@ -1,4 +1,5 @@
 using Godswar.Server.Application.Npc; // B22
+using Godswar.Server.Application.WorldInstances; // ENDGAME
 using Godswar.Server.Application.World;
 using Godswar.Server.Application.Warehouse;
 using Godswar.Server.Domain.World.Content;
@@ -91,6 +92,7 @@ internal sealed partial class GameClientHandler
         CancellationToken cancellationToken)
     {
         ClearGearEnhancerSelection();
+        ClearParcelSelection(); // MAIL-PARCEL
         ClearInstanceCallerPageContext();
         ClearTransporterDialogueContext();
         ClearBattlefieldTransporterDialogueContext();
@@ -190,6 +192,12 @@ internal sealed partial class GameClientHandler
                 ? BattlefieldTransporterMenu(route.InitialMenuSubIds)
             : route.Behavior == NpcDialogueBehavior.ClassSuit // B22 G2 (d36): option 109, Class Suit V-VII
                 ? ClassSuitProtocol.MenuWithTierBeyond(route.InitialMenuSubIds)
+            : route.Behavior == NpcDialogueBehavior.InstanceCaller // ENDGAME: root 18 only while the Titans are open
+                ? InstanceCallerProtocol.MenuWithHemlockIsle( // HEMLOCK: root 19 only while Hemlock Island is open
+                    InstanceCallerProtocol.MenuWithTitanIsles(route.InitialMenuSubIds, TitanIslesPolicy.IsOpen),
+                    HemlockIslePolicy.IsOpen)
+            : route.Behavior == NpcDialogueBehavior.PetManager // WARDROBE-JADES: root 12 for clients with the page
+                ? PetManagerProtocol.MenuWithWardrobeTrade(route.InitialMenuSubIds, WardrobeJadesSupportedByClient)
             : route.InitialMenuSubIds.ToArray();
         if (route.Behavior == NpcDialogueBehavior.Transporter && _transporterDialogueContext is { } issued)
         {

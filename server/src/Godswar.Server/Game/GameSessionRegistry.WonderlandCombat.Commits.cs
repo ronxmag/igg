@@ -97,7 +97,7 @@ internal sealed partial class GameSessionRegistry
                 IsCurrentWonderlandPlayerLocked(directAttacker, life))
             {
                 CommitWonderlandReflectionLocked(runtime, state, directAttacker, life, current,
-                    WonderlandIslandScale.ScaleDamage(policy.Stage, reflected), now); // WL-SLIDERS
+                    WonderlandIslandScale.CurveDamage(policy.Stage, policy.Stats.Level, WonderlandIslandScale.ScaleDamage(policy.Stage, reflected)), now); // WL-SLIDERS
             }
             if (damage.Killed && policy.MechanicKey == "atlas")
             {

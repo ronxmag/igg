@@ -47,6 +47,7 @@ internal sealed class MonsterEcsSimulationSystem(
 
             if (!vitals.IsAlive)
             {
+                lifecycle.RetireRequested = false; // IG3: a retire asked for before a kill never touches the next spawn
                 AdvanceLifecycle(
                     context,
                     entity,
@@ -55,6 +56,18 @@ internal sealed class MonsterEcsSimulationSystem(
                     ref lifecycle,
                     deathsAnnounced);
                 continue;
+            }
+
+            // IG3: a GM respawn of a live boss. Taken before combat, so a hit landing between the request and this
+            // tick cannot pull the boss back into the fight; the next tick brings it back through the normal spawn path.
+            if (lifecycle.RetireRequested)
+            {
+                lifecycle.RetireRequested = false;
+                if (MonsterEcsState.ShouldRetireReturnedMonster(context.World, entity))
+                {
+                    Publish(context.Events, MonsterEcsState.RetireReturnedMonster(context.World, entity, frame.Now));
+                    continue;
+                }
             }
 
             // ROUND3: passive scenery still retires above, but never fights or roams.
@@ -343,6 +356,9 @@ internal sealed class MonsterEcsSimulationSystem(
         transform.X = transform.HomeX;
         transform.Z = transform.HomeZ;
         transform.Facing = transform.HomeFacing;
+        // MONSTER-CURVES: a respawn takes the HP curve as it is now (decision eo5: HP at the next respawn).
+        vitals.MaximumHealth = Godswar.Server.Game.MonsterCurveHealth.Maximum(
+            world.Get<MonsterIdentityComponent>(entity).Definition);
         vitals.CurrentHealth = vitals.MaximumHealth;
         vitals.IsAlive = true;
         vitals.IsSpawned = true;

@@ -11,13 +11,13 @@ META = {100: {"name": "Sword", "server": True, "overlap": 1, "slot": 1, "minlv":
         300: {"name": "Ghost", "server": False, "overlap": 1, "slot": -1, "minlv": 0, "classes": []}}
 CLIENT = {"100": {"max_quality": 10, "max_grade": 12, "append_attributes": [40]},
           "400": {"max_quality": 20, "max_grade": 25, "append_attributes": ["10", "11", 130]}}
-ATTRS = {"40": {"max": 25}, "50": {"max": 25}, "10": {"max": 25}, "14": {"max": 25}, "20": {"max": 25}, "24": {"max": 25},
+ATTRS = {"40": {"max": 25}, "50": {"max": 25}, "10": {"max": 25}, "12": {"max": 25}, "14": {"max": 25}, "20": {"max": 25}, "24": {"max": 25},
          "134": {"max": 25}, "999": {"max": 25}}
 META[400] = {"name": "Girdle", "server": True, "overlap": 1, "slot": 5, "minlv": 1, "classes": []}
 
 
 def item(**kw):
-    r = dict(id=1, prop_id=200, stack=1, item_quality=1, item_grade=1, item_location=1, holy_socket_count=0)
+    r = dict(id=1, prop_id=200, stack=1, item_quality=1, item_grade=1, item_location=1, slot_index=0, holy_socket_count=0)
     r.update(kw)
     return r
 

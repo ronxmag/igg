@@ -38,7 +38,7 @@ M = common.module(
     icon={"sprite": 696},
     order=95,
     status="ready",
-    description="gw251 commands (status, start, stop, restart, logs, check, backup, restore), resource monitor, realms, change log.",
+    description="The game server: status, start, stop, restart, logs, check, backup and restore; the resource monitor, realms and the change log.",
     needs_character=False,
 )
 
@@ -68,7 +68,7 @@ def _systemctl_show(unit=UNIT):
     try:
         p = subprocess.run([SYSTEMCTL, "show", unit, "-p", props], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return {"error": "systemctl unavailable (%s)" % type(e).__name__}
+        return {"error": "The server's service status cannot be read on this machine."}
     out = {}
     for line in p.stdout.splitlines():
         k, _, v = line.partition("=")
@@ -109,9 +109,8 @@ def overview(ctx):
     return {"unit": UNIT, "service": _systemctl_show(), "players_online": count, "players_detail": detail,
             "control_available": bool(rb) and W._control_ok(ctx), "writable": bool(rb and rb.writable),
             "database": rb.db if rb else None, "jobs": W._server_jobs(), "restore_rule":
-            "Restore is refused while anyone is online or signing in. A pre-restore dump is taken first; on failure the old "
-            "data is put back. Restoring an older dump also rolls back schema migrations; the game server re-applies newer "
-            "ones at start, so restore only dumps taken from this server lineage."}
+            "Restore is refused while anyone is online or signing in. A backup of the current data is taken first; if the "
+            "restore fails, it is put back. Restore only backups taken from this same server."}
 
 
 @M.get("check")
@@ -168,7 +167,7 @@ def features(ctx):
     try:
         p = subprocess.run([SYSTEMCTL, "show", UNIT, "-p", "Environment", "-p", "DropInPaths"], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired) as e:
-        return {"error": "systemctl unavailable (%s)" % type(e).__name__, "switches": [], "dropins": []}
+        return {"error": "The server's service settings cannot be read on this machine.", "switches": [], "dropins": []}
     env, dropins = "", []
     for line in p.stdout.splitlines():
         k, _, v = line.partition("=")
@@ -467,7 +466,7 @@ REALM_COLS = ["id", "name", "identifier", "ip_address", "game_port", "server_lim
 # migrations check its identity only BEFORE they run, and a fresh database seeds the row itself in the same migration, so
 # an already-migrated database can lose it. Deleting it still needs: disabled, nothing referring to it, no game process,
 # the name typed. Its id stays used (time-zone audit), so a new server gets the next id.
-PROTECTED = {1: "Realm 1 is the home realm of every existing character and the schema migrations check its identity"}
+PROTECTED = {1: "Realm 1 is the home of every existing character, so it cannot be removed"}
 PLACEHOLDER = {2: "Placeholder server the database set-up created (Dwargon). Players never see it while it is disabled. "
                   "Delete it if you do not want a second server, or set it up as one."}
 
@@ -583,15 +582,12 @@ def realms(ctx):
     return {"realms": rows, "next_id": next_id, "new_identifier": new_identifier(), "writable": bool(rb.writable),
             "character_rule": CHARACTER_RULE, "control_available": W._control_ok(ctx),
             "limits": {"name": NAME_MAX, "identifier": IDENT_LEN, "host": HOST_MAX, "enabled": MAX_ENABLED, "ids": "1..255"},
-            "how": ["The client's config.ini holds only the LOGIN server address (IP/PORT). After login the server sends the "
-                    "list of ENABLED rows of this table (ordered by display order), re-read at every login: name, enable, "
-                    "recommended and order changes show at the next login without a restart.",
-                    "Each game process serves ONE realm (appsettings Game:WorldInstances:RealmId). An enabled realm with no game "
-                    "process at its address and port disconnects whoever picks it. New realms start disabled.",
-                    "A realm that characters, accounts, world bosses, criers, awards or holy suits refer to cannot be removed; "
-                    "disable it instead. Realm ids are never reused (the time-zone audit keeps every id).",
-                    "Client files: AddressConfig.ini is per-map monster/safe-area data and Channel.ini is a client setting; "
-                    "neither is a server list."]}
+            "how": ["The game client only knows the login server. After login it shows the enabled servers below, in this "
+                    "order: name, enabled, recommended and order changes show at the next login, no restart needed.",
+                    "Each game server runs one realm. An enabled realm with no game server behind it disconnects whoever "
+                    "picks it, so new realms start disabled.",
+                    "A realm that characters or accounts use cannot be removed; disable it instead. A realm number is never "
+                    "used twice."]}
 
 
 def _realm_fields(values):

@@ -36,7 +36,9 @@ internal sealed partial class GameSessionRegistry
                     window: completed
                         ? WonderlandCompletionPolicy.TreasureWindow
                         : WonderlandCompletionPolicy.EndWindow,
-                    canLeave: () => !HasPendingWonderlandTitles(runtime.InstanceId)),
+                    canLeave: () => !HasPendingWonderlandTitles(runtime.InstanceId),
+                    // Timed out: the client's RepFail line; completed or ended by vote: RepWin (lead 26 Nov).
+                    succeeded: run.State != WonderlandRunState.TimedOut),
                 [.. members.Select(ToInstanceRunEndMember)],
                 now,
                 settle: null,
@@ -68,7 +70,7 @@ internal sealed partial class GameSessionRegistry
                      ending && previous.State == stamp.State)) continue;
                 var packets = new List<ReadOnlyMemory<byte>>();
                 if (previous?.InstanceId != stamp.InstanceId)
-                    packets.Add(PacketBuilder.RepetitionSync(WonderlandClientSceneId, 0, 0, 5, admission.DailyLimit));
+                    packets.Add(PacketBuilder.RepetitionSync(WonderlandClientSceneId, 0, 0, 5, PacketBuilder.RepetitionRosterCapacity /* PARTY-FIXES */));
                 if (previous?.InstanceId != stamp.InstanceId || previous.Roster != signature)
                     packets.Add(PacketBuilder.RepetitionInstanceMembers(roster));
                 packets.Add(PacketBuilder.RepetitionFightInfo(remaining, run.CompletedIslands));

@@ -1,0 +1,20 @@
+# Refreshes the public drop list (/drops) from the game database. Read-only (editor drop browser + item_templates);
+# rewrites the files in @DROPS_DIR@ only when something changed. Started by gwsignup-drops.timer and by install.sh.
+[Unit]
+Description=GodsWar site: refresh the public drop list
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -I @PREFIX@/tools/export_drops.py --out @DROPS_DIR@ --editor /opt/gweditor/tools/gwadmin-web --psql "runuser -u postgres -- psql" --hidden @PREFIX@/data/drops-hidden.json
+Nice=10
+TimeoutStartSec=180
+ProtectSystem=strict
+ReadWritePaths=@DROPS_DIR@
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6

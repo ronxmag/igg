@@ -93,6 +93,8 @@ internal static partial class GiftPackPolicy
         if (!(Packs.TryGetValue(itemId, out pack!) && (pack.SkillId == 0 ? templates.TryGet(itemId, out _) :
                 BagConsumableItemStats.TryResolveSkillId(templates, itemId, out var skill) && skill == pack.SkillId)))
             return false;
+        // BOXES-TIER: the tier contents replace the 31 Oct lists of 4400-4414 while box.tier_contents is on.
+        if (BoxTiersEnabled && TryGetBoxTierDefinition(itemId, out var tiered)) pack = tiered;
         // W0 F-111: keyed boxes follow the box.dial_contents rate (0 today's, 1 retail dial, 2 combined).
         if (pack.KeyItemId != 0) pack = GiftPackDialPools.Apply(itemId, pack, templates, GiftPackDialPools.Mode);
         return true;

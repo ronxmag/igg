@@ -124,6 +124,11 @@ internal static partial class PostgresItemTemplateBaselinePublisher
             transaction,
             definitions,
             cancellationToken);
+        definitions = await ReconcileReviewedWardrobeJadeItemsAsync( // WARDROBE-JADES
+            connection,
+            transaction,
+            definitions,
+            cancellationToken);
         definitions = await ReplaceReviewedMountDefinitionsAsync(
             connection,
             transaction,

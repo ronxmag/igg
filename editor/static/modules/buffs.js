@@ -7,7 +7,7 @@
     async mount(el,ctx){
       this.el=el;this.ctx=ctx;this.cid=ctx.cid;this.data=null;this.online=null;this.activeSnapshot=null;this.activeRequest=0;
       if(this.cid==null){el.append(h("p",null,"Pick a character in the top bar to apply buffs. The buff library below works without one."));this.libraryBox=h("section",{class:"gw-buff-library"});el.append(this.libraryBox);this.renderLibrary(true);return;}
-      this.banner=GW.onlineBanner(this.cid,{onState:state=>{const was=this.online&&this.online.online;this.online=state;if(this.data&&was!==!!(state&&state.online))this.render();}});el.append(this.banner);
+      this.banner=GW.onlineBanner(this.cid,{offlineText:" - buffs are given to a character who is online, so log in with it first.",onState:state=>{const was=this.online&&this.online.online;this.online=state;if(this.data&&was!==!!(state&&state.online))this.render();}});el.append(this.banner);
       this.body=h("div",{class:"gw-buff-body"});el.append(this.body);await this.reload();
     },
     unmount(){this.ctx=null;},

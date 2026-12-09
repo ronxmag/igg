@@ -44,6 +44,9 @@ internal sealed partial class BoundedReliableEgress : IAsyncDisposable
 
     internal BoundedByteQueueSnapshot Snapshot => _queue.Snapshot();
 
+    /// <summary>O48: true once the egress is sealed (the session is being torn down).</summary>
+    internal bool IsTerminal => Volatile.Read(ref _terminal) != 0;
+
     public async Task WriteAsync(
         ReadOnlyMemory<byte> clearBytes,
         CancellationToken cancellationToken)

@@ -67,7 +67,7 @@ def view(ctx, cid):
     titles = []
     for tid in ids:
         src = dict(TS.describe(tid))
-        name = (catalog.get(tid) or {}).get("display_name") or (client.get(tid) or {}).get("name") or src.get("name") or "Title #%d" % tid
+        name = (catalog.get(tid) or {}).get("display_name") or (client.get(tid) or {}).get("name") or src.get("name") or "Unnamed title"
         desc = (catalog.get(tid) or {}).get("description") or (client.get(tid) or {}).get("desc") or ""
         src.pop("name", None)
         if tid in medusa:

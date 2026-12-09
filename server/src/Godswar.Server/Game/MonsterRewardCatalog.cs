@@ -38,7 +38,16 @@ internal static class MonsterRewardCatalog
         MonsterRuntimeSnapshot monster,
         int playerLevel,
         MonsterRewardPolicySnapshot policy) =>
-        Resolve(monster.Definition.Tier, playerLevel, policy);
+        WithRank(Resolve(monster.Definition.Tier, playerLevel, policy), monster);
+
+    /// <summary>MR1: the 2008 rank step on kill EXP (elites x5, bosses x20/30/40 by level; hot switch). Talent EXP unchanged.</summary>
+    private static MonsterKillReward WithRank(MonsterKillReward reward, MonsterRuntimeSnapshot monster) =>
+        reward with
+        {
+            Experience = MonsterRankExperience.Apply(reward.Experience,
+                MonsterRankExperience.Current(monster.Definition.MapId, monster.Definition.TemplateKey,
+                    (int)Math.Min(monster.Definition.Tier, 10_000u)))
+        };
 
     public static bool IsEligible(
         MonsterRuntimeSnapshot monster,
@@ -61,9 +70,9 @@ internal static class MonsterRewardCatalog
     /// </summary>
     public static MonsterKillReward ResolveStockReward(
         MonsterRuntimeSnapshot monster) =>
-        new(
+        WithRank(new(
             BaseExperience(NormalizeTier(monster.Definition.Tier)),
-            NormalTalentExperience);
+            NormalTalentExperience), monster);
 
     /// <summary>
     /// PARTY (r02): whether a character of this level earns EXP from this

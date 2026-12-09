@@ -111,7 +111,8 @@ internal sealed record CharacterWalletSnapshot(
     int MedusaHonorPoints = 0,
     long MedusaRewardRevision = 0,
     int ExchangePoint = 0,
-    int ExchangeMedal = 0);
+    int ExchangeMedal = 0,
+    int Reputation = 0); // KILL-REPUTATION: character_base.prestige
 
 internal sealed record CharacterLoadoutSnapshot(
     string Equipment,
@@ -120,7 +121,8 @@ internal sealed record CharacterLoadoutSnapshot(
     int WeaponAuraEffect,
     short ArmorRank,
     int ArmorAuraEffect,
-    long InventoryRevision = 0);
+    long InventoryRevision = 0,
+    int BagPages = 4); // BAGS-RETAIL: character_base.bag_num
 
 internal sealed record CharacterZodiacSnapshot(
     byte Type,

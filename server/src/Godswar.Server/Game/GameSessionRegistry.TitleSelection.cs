@@ -102,7 +102,7 @@ internal sealed partial class GameSessionRegistry
             var character = current.Character;
             character.AddOwnedTitle(titleId);
             if (character.MedusaRewardRevision <= rewardRevision) character.MedusaRewardRevision = rewardRevision;
-            packet = PacketBuilder.MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds);
+            packet = PacketBuilder.MedusaDesignationInfo(character);
         }
         await session.SendAsync(packet, cancellationToken, "ItemTitleOwnership");
     }
@@ -120,7 +120,7 @@ internal sealed partial class GameSessionRegistry
         var title = PacketBuilder.PlayerTitleInfo(current.Character, current.ObjectId);
         var self = new ReadOnlyMemory<byte>[]
         {
-            PacketBuilder.MedusaDesignationInfo(current.Character.SelectedTitleId, current.Character.OwnedTitleIds),
+            PacketBuilder.MedusaDesignationInfo(current.Character),
             title
         };
         // Stage 4 audit: 2 packets, state-bearing (the client must show the committed title). They always fit an empty

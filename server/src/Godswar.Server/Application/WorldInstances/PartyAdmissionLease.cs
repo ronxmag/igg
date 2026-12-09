@@ -126,7 +126,10 @@ internal sealed class PartyAdmissionLease
                 "Party admission members require complete trusted eligibility evidence.",
                 nameof(orderedMembers));
         }
-        if (members.Select(static member => member.AccountId).Distinct().Count()
+        // MULTILOGIN-POLICY ml1: with account.multi_login = 1 two characters of one account may share a run. NOTE: only the
+        // durable Medusa admission store builds this lease (test and disposable databases, not live); its schema still
+        // has UNIQUE (admission_id, account_id) (PostgresMedusaAdmissionSchema), so drop that too if it is ever wired up.
+        if (!Godswar.Server.Application.Accounts.MultiLoginRates.Enabled && members.Select(static member => member.AccountId).Distinct().Count()
                 != members.Length ||
             members.Select(static member => member.CharacterId).Distinct().Count()
                 != members.Length)

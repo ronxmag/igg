@@ -26,6 +26,11 @@ internal sealed partial class GameClientHandler
             rewards = evidence.Rewards.Select(r => new WonderlandChestItemReward(r.ItemId, checked((short)r.Quantity), r.Bound)).ToArray();
         }
         await SendWonderlandRewardProjectionAsync(bagBefore, rewards, token);
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.HookOn(
+                Godswar.Server.Application.SystemAlerts.SystemAlertHooks.GiftPack)) // IG2: new alert (off by default)
+            foreach (var reward in rewards)
+                await RaiseItemSystemAlertAsync(Godswar.Server.Application.SystemAlerts.SystemAlertHooks.GiftPack,
+                    checked((uint)reward.ItemId), 1, 1, 0, 0, token);
         var bindingGold = rewards.Count > 0 ? receipt.GiftPack?.BindingGold ?? 0 : 0;
         if (rewards.Count > 0) // FINALISE: one summary line, after the chunked projection
             await SendGainLogAsync("Obtained: " + GainItemList(rewards.Select(static r => ((uint)r.ItemId, (int)r.Quantity))) +

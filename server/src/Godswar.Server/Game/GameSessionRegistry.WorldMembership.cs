@@ -95,6 +95,7 @@ internal sealed partial class GameSessionRegistry
         bool worldReady,
         DateTimeOffset? joinedAt)
     {
+        PetWardrobeLooks.Track(character); // WARDROBE-JADES: observers' 10248 reads the owner's Tool cell
         if (character.RealmId != runtime.RealmId)
         {
             throw new InvalidOperationException(
@@ -120,6 +121,14 @@ internal sealed partial class GameSessionRegistry
             {
                 throw new InvalidOperationException(
                     "A disconnected session cannot join a world instance.");
+            }
+            // MULTILOGIN: a newer window may have claimed this character (and detached this session) between the
+            // ownership check above and this lock; it must not appear in the world.
+            if (ownership.IsValid &&
+                !IsCurrentAccountSession(accountId, session, ownership))
+            {
+                throw new InvalidOperationException(
+                    "A replaced session cannot join a world instance.");
             }
 
             _sessions.TryGetValue(session, out previous);

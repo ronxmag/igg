@@ -36,14 +36,14 @@ internal sealed partial class PostgresWonderlandChestClaimStore
     }
 
     private static Dictionary<short, CompactItemEntry>? PlanRewards(Dictionary<short, ChestBagItem> bag,
-        IReadOnlyList<WonderlandChestItemReward> rewards)
+        IReadOnlyList<WonderlandChestItemReward> rewards, int openSlots) // BAGS-RETAIL: open bag pages only
     {
         var kitBag = string.Empty;
         foreach (var entry in bag)
             kitBag = KitBagSlots.SetSlot(kitBag, entry.Key, entry.Value.Item.ToCompactString());
         foreach (var reward in rewards)
             if (!KitBagItemGrantPlanner.TryAdd(kitBag, reward.ItemId, reward.Quantity,
-                    WonderlandChestRewardPolicy.StackCap, reward.Bound, out kitBag)) return null;
+                    WonderlandChestRewardPolicy.StackCap, reward.Bound, out kitBag, openSlots)) return null;
         var result = new Dictionary<short, CompactItemEntry>();
         for (short slot = 0; slot < KitBagItemGrantPlanner.SlotCount; slot++)
         {

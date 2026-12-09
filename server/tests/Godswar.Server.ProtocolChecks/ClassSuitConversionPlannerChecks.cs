@@ -44,7 +44,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 gear,
                 ClassSuitSlotSelection.Capture(
                     kitBag,
-                    MaterialSlot)));
+                    MaterialSlot)), openSlots: KitBagCapacity.TotalSlots);
 
         Check.True(
             result.Committed &&
@@ -78,7 +78,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 gear,
                 ClassSuitSlotSelection.Capture(
                     kitBag,
-                    MaterialSlot)));
+                    MaterialSlot)), openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             !wrongSlot.Committed &&
             wrongSlot.Status ==
@@ -193,7 +193,7 @@ internal static partial class ClassSuitConversionPlannerChecks
             playerLevel: 120,
             ForwardRequest(
                 kitBag,
-                ClassSuitConversionOperation.ExchangeTierI));
+                ClassSuitConversionOperation.ExchangeTierI), openSlots: KitBagCapacity.TotalSlots);
 
         Check.True(
             result.Committed,
@@ -242,7 +242,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 playerLevel: 149,
                 ForwardRequest(
                     kitBag,
-                    ClassSuitConversionOperation.UpgradeTierIV)),
+                    ClassSuitConversionOperation.UpgradeTierIV), openSlots: KitBagCapacity.TotalSlots),
             kitBag,
             ClassSuitConversionStatus.PlayerLevelTooLow,
             "target template minimum level is authoritative");
@@ -254,7 +254,7 @@ internal static partial class ClassSuitConversionPlannerChecks
             playerLevel: 200,
             ForwardRequest(
                 kitBag,
-                ClassSuitConversionOperation.UpgradeTierIV));
+                ClassSuitConversionOperation.UpgradeTierIV), openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             upgraded.Committed &&
             upgraded.EquipmentAfter.Id == 1035 &&
@@ -275,7 +275,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 playerLevel: 200,
                 ForwardRequest(
                     wrongClassAttributeBag,
-                    ClassSuitConversionOperation.UpgradeTierIV)),
+                    ClassSuitConversionOperation.UpgradeTierIV), openSlots: KitBagCapacity.TotalSlots),
             wrongClassAttributeBag,
             ClassSuitConversionStatus.InvalidEquipment,
             "Tier III to IV rejects another profession's Class Suit attribute");
@@ -297,7 +297,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 playerLevel: 200,
                 ForwardRequest(
                     invalidTierTwoBag,
-                    ClassSuitConversionOperation.UpgradeTierIII)),
+                    ClassSuitConversionOperation.UpgradeTierIII), openSlots: KitBagCapacity.TotalSlots),
             invalidTierTwoBag,
             ClassSuitConversionStatus.InvalidEquipment,
             "Tier II class attributes are rejected instead of silently dropped");
@@ -316,7 +316,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 playerLevel: 200,
                 ForwardRequest(
                     foreignKitBag,
-                    ClassSuitConversionOperation.UpgradeTierII)),
+                    ClassSuitConversionOperation.UpgradeTierII), openSlots: KitBagCapacity.TotalSlots),
             foreignKitBag,
             ClassSuitConversionStatus.ProfessionMismatch,
             "another profession cannot upgrade a Class Suit");
@@ -335,7 +335,7 @@ internal static partial class ClassSuitConversionPlannerChecks
                 playerLevel: 200,
                 ForwardRequest(
                     wrongInsigniaBag,
-                    ClassSuitConversionOperation.UpgradeTierII)),
+                    ClassSuitConversionOperation.UpgradeTierII), openSlots: KitBagCapacity.TotalSlots),
             wrongInsigniaBag,
             ClassSuitConversionStatus.InvalidInsignia,
             "each target tier requires its exact insignia");

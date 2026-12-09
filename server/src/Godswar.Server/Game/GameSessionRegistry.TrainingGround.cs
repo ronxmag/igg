@@ -68,7 +68,10 @@ internal sealed partial class GameSessionRegistry
         }
         return _trainingClearPlans.GetOrAdd(runtime.InstanceId, _ => new(
             MonsterRespawnPolicyForMap(runtime.MapId),
-            definitions.Sum(definition => ground.Score(definition.TemplateKey)))).Policy;
+            definitions.Sum(definition => ground.Score(definition.TemplateKey)),
+            definitions // HERCULES-WAVES: the loaded layout, for the waves' sources and points
+                .GroupBy(static definition => definition.ObjectId)
+                .ToDictionary(static group => group.Key, static group => group.First().TemplateKey))).Policy;
     }
 
     /// <summary>B21: the ground a run is scored and paid on: its own ground, or with one clear on, the same
@@ -84,7 +87,7 @@ internal sealed partial class GameSessionRegistry
             return admission.Ground; // no monsters loaded yet: nothing can have scored
         }
         var ground = plan.Policy == MonsterRespawnPolicy.Never
-            ? admission.Ground.WithFullClearTarget(plan.FullClearPoints)
+            ? admission.Ground.WithFullClearTarget(plan.FullClearPoints) // HERCULES-WAVES: waves never raise the target
             : admission.Ground;
         admission.RunGround = ground;
         if (ground.TargetScore != admission.Ground.TargetScore)
@@ -101,17 +104,19 @@ internal sealed partial class GameSessionRegistry
 
     internal bool TryStartTrainingGroundEncounter(
         WorldInstanceId instanceId,
+        Domain.World.Content.InstanceCallerEntryKind kind, // ENDGAME: the Titans' three difficulties share map 41
         ushort dailyLimit,
         IReadOnlyList<LegacyInstancePartyMember> members,
         DateTimeOffset startedAt,
-        Guid reservationId)
+        Guid reservationId,
+        bool gmRun = false) // GM-TELEPORT: a GM's private run (the map list) pays no reward and no scroll credit
     {
         if (dailyLimit == 0 ||
             reservationId == Guid.Empty ||
             members.Count is < 1 ||
             members.Count > Protocol.PartyProtocol.MaximumMembers ||
             !WorldInstances.TryFind(instanceId, out var runtime) ||
-            !TrainingGroundPolicy.TryGetGround(runtime.MapId, out var ground)) // WARRIOR (F-51)
+            !TrainingGroundPolicy.TryGetGround(runtime.MapId, kind, out var ground)) // WARRIOR (F-51), ENDGAME: by kind
         {
             return false;
         }
@@ -146,12 +151,19 @@ internal sealed partial class GameSessionRegistry
                 members.ToArray(),
                 startedAt.ToUniversalTime(),
                 checked((short)runtime.RealmId.Value),
-                ground);
+                ground)
+            {
+                HerculesWaves = PlanHerculesWaves(ground), // HERCULES-WAVES: pinned for the whole run (W52: count and delay)
+                GmRun = gmRun // GM-TELEPORT
+            };
             BeginInstanceRunLeader(instanceId, members[0].CharacterId);
             BeginInstanceRunMembership(instanceId, [.. members.Select(ToRosterEntry)]);
             Console.WriteLine(
                 $"[training] run started ground={ground.Key} instance={instanceId} reservation={reservationId} " +
-                $"members={string.Join(',', members.Select(static member => member.CharacterId))}");
+                $"members={string.Join(',', members.Select(static member => member.CharacterId))}" +
+                (_trainingAdmissions[instanceId].HerculesWaves.Waves.Count == 0 ? string.Empty // HERCULES-WAVES
+                    : $" waves={_trainingAdmissions[instanceId].HerculesWaves.Waves.Count}" +
+                      $" delay={_trainingAdmissions[instanceId].HerculesWaves.Delay.TotalSeconds:F0}s"));
             return true;
         }
     }
@@ -198,7 +210,8 @@ internal sealed partial class GameSessionRegistry
                 !IsCurrentTrainingGroundMember(context, context.WorldInstanceId) ||
                 DateTimeOffset.UtcNow >= admission.Deadline ||
                 _trainingTerminations.ContainsKey(context.WorldInstanceId) ||
-                TryGetTrainingGroundCompletion(context.WorldInstanceId, out _))
+                (TryGetTrainingGroundCompletion(context.WorldInstanceId, out _) &&
+                 !IsTrainingGroundHeldForWaves(context.WorldInstanceId))) // W52: still fighting the bonus waves
             {
                 return false;
             }
@@ -304,13 +317,24 @@ internal sealed partial class GameSessionRegistry
             return;
         }
 
-        CompleteWarriorScrollTasks(instanceId, admission.Ground.MapId, templateKey); // WARRIOR scrolls (F-146 b)
+        if (!admission.GmRun) // GM-TELEPORT: a GM's private run completes no Warrior scroll task
+        {
+            CompleteWarriorScrollTasks(instanceId, admission.Ground.MapId, templateKey); // WARRIOR scrolls (F-146 b)
+        }
+
+        RecordTitanIslesKill(instanceId, admission.Ground.MapId, objectId, templateKey); // ENDGAME: mini-bosses break the seal
+        RecordHemlockIsleKill(instanceId, admission.Ground.MapId, objectId, templateKey); // HEMLOCK: mini-bosses break the seal
         var progress = _trainingProgress.GetOrAdd(instanceId, _ => new(RunGround(admission))); // WARRIOR (F-51), B21
+        // HERCULES-WAVES: on Heracles, a kill of anything outside the layout this run loaded (the target's monsters)
+        // is a bonus kill (the waves): shown on the panels, never completing the run or changing the reward.
+        var bonus = admission.Ground.MapId == HerculesTrialPolicy.MapId &&
+            _trainingClearPlans.TryGetValue(instanceId, out var clearPlan) &&
+            !clearPlan.LayoutTemplates.ContainsKey(objectId);
         TrainingGroundKillOutcome outcome;
         int score;
         lock (progress)
         {
-            outcome = progress.Record(objectId, spawnGeneration, templateKey, at);
+            outcome = progress.Record(objectId, spawnGeneration, templateKey, at, bonus);
             score = progress.Score;
         }
         if (outcome == TrainingGroundKillOutcome.Ignored)
@@ -319,7 +343,7 @@ internal sealed partial class GameSessionRegistry
         }
         Console.WriteLine(
             $"[training] kill instance={instanceId} object={objectId} " +
-            $"template={templateKey} score={score}" +
+            $"template={templateKey} score={score}" + (bonus ? " bonus-wave" : string.Empty) + // HERCULES-WAVES
             (outcome == TrainingGroundKillOutcome.Completed
                 ? $" cleared={RunGround(admission).TargetScore}" : string.Empty) + // B21
             (WarriorTrainingGroundPolicy.IsMagmaScorpion(templateKey) ? " magma-scorpion" : string.Empty));
@@ -334,6 +358,20 @@ internal sealed partial class GameSessionRegistry
         lock (progress)
         {
             return progress.Score;
+        }
+    }
+
+    /// <summary>HERCULES-WAVES: the score the run panel and end panel show (target points plus bonus wave points).
+    /// Rewards and completion keep using <see cref="TrainingGroundScore"/>.</summary>
+    internal int TrainingGroundDisplayScore(WorldInstanceId instanceId)
+    {
+        if (!_trainingProgress.TryGetValue(instanceId, out var progress))
+        {
+            return 0;
+        }
+        lock (progress)
+        {
+            return progress.Score + progress.BonusScore;
         }
     }
 
@@ -409,9 +447,38 @@ internal sealed partial class GameSessionRegistry
                     var terminated = !completed &&
                         _trainingTerminations.TryGetValue(instanceId, out terminatedAt);
                     var expired = !completed && !terminated && now >= admission.Deadline;
-                    if (completed || terminated || expired)
+                    var held = false;
+                    if (completed)
                     {
-                        var endStartedAt = completed ? completedAt
+                        // W52: the reward is decided and written AT THE CLEAR, exactly as before; a Heracles run then
+                        // stays open for its bonus waves and only the end panel and the trip home wait.
+                        await WriteTrainingGroundRewardsAsync(
+                            admission, members, "completed", completedAt - admission.StartedAt,
+                            completedAt, cancellationToken);
+                        try
+                        {
+                            held = await AdvanceHerculesPostClearAsync(
+                                runtime, admission, members, completedAt, now, cancellationToken);
+                            admission.HerculesFailingSince = null;
+                        }
+                        catch (Exception waveError) when (waveError is not OperationCanceledException ||
+                            !cancellationToken.IsCancellationRequested)
+                        {
+                            // A faulting wave step must not freeze the run panel: log it, keep the hold for up to
+                            // 30 s of consecutive faults, then end the hold and let the end flow run.
+                            LogTrainingGroundDeferred(instanceId, now, waveError);
+                            admission.HerculesFailingSince ??= now;
+                            held = now - admission.HerculesFailingSince.Value < HerculesWaveGiveUpAfter &&
+                                admission.HerculesHoldEndedAt is null;
+                            if (!held && admission.HerculesHoldEndedAt is null)
+                            {
+                                EndHerculesHold(admission, now, "wave step kept failing");
+                            }
+                        }
+                    }
+                    if (!held && (completed || terminated || expired))
+                    {
+                        var endStartedAt = completed ? (admission.HerculesHoldEndedAt ?? completedAt) // W52: the hold's end
                             : terminated ? terminatedAt : admission.Deadline;
                         var reason = completed ? "completed" : terminated ? "terminated" : "deadline";
                         // Rewards first, once per run, for the members present at
@@ -424,8 +491,12 @@ internal sealed partial class GameSessionRegistry
                             InstanceRunKind.TrainingGround, "TrainingGround",
                             runtime.MapId,
                             checked((ushort)admission.Ground.ClientSceneId),
-                            admission.DailyLimit, TrainingGroundScore(instanceId),
-                            endStartedAt);
+                            admission.DailyLimit, TrainingGroundDisplayScore(instanceId), // HERCULES-WAVES
+                            endStartedAt,
+                            // A timed-out run shows the client's RepFail line, a completion or a vote RepWin
+                            // (lead 26 Nov). ENDGAME: a Titans run without the boss (timer or vote) says it failed.
+                            succeeded: admission.Ground.MapId is TitanIslesPolicy.MapId or HemlockIslePolicy.MapId // HEMLOCK
+                                ? completed : !expired);
                         if (members.Length != 0)
                         {
                             await PublishInstanceRunEndAsync(
@@ -489,6 +560,13 @@ internal sealed partial class GameSessionRegistry
         {
             return;
         }
+
+        if (admission.GmRun) // GM-TELEPORT: a GM's private run (/tp from the map list) pays nothing
+        {
+            admission.RewardsWritten = true;
+            Console.WriteLine($"[training] GM run {admission.ReservationId} ended ({reason}): no reward rows");
+            return;
+        }
         var store = TrainingGroundStore;
         if (store is null)
         {
@@ -549,7 +627,7 @@ internal sealed partial class GameSessionRegistry
         var roster = SnapshotInstanceRoster(
             runtime.InstanceId, InstanceRunKind.TrainingGround, now);
         var signature = InstanceRosterSignature(roster);
-        var score = TrainingGroundScore(runtime.InstanceId);
+        var score = TrainingGroundDisplayScore(runtime.InstanceId); // HERCULES-WAVES: panel shows bonus points too
         var stamp = new TrainingGroundUiStamp(runtime.InstanceId, remaining, signature, score);
 
         foreach (var member in members)
@@ -579,7 +657,7 @@ internal sealed partial class GameSessionRegistry
                         0,
                         0,
                         5,
-                        admission.DailyLimit));
+                        PacketBuilder.RepetitionRosterCapacity)); // PARTY-FIXES
                 }
                 if (previous?.InstanceId != stamp.InstanceId ||
                     previous.Roster != signature)
@@ -627,7 +705,7 @@ internal sealed partial class GameSessionRegistry
             BeginInstanceRunEnd(runtime.InstanceId, InstanceRunKind.TrainingGround,
                 "TrainingGround", runtime.MapId,
                 checked((ushort)admission.Ground.ClientSceneId),
-                admission.DailyLimit, TrainingGroundScore(runtime.InstanceId), endedAt),
+                admission.DailyLimit, TrainingGroundDisplayScore(runtime.InstanceId), endedAt), // HERCULES-WAVES
             [.. members.Select(ToInstanceRunEndMember)],
             TransitionPartyMemberToAuthoritativeInstanceAsync,
             cancellationToken);
@@ -746,7 +824,7 @@ internal sealed partial class GameSessionRegistry
     private bool IsTrainingGroundReconnectActive(WorldInstanceId instanceId) =>
         _trainingAdmissions.TryGetValue(instanceId, out var admission) &&
         !_trainingTerminations.ContainsKey(instanceId) &&
-        !TryGetTrainingGroundCompletion(instanceId, out _) &&
+        (!TryGetTrainingGroundCompletion(instanceId, out _) || IsTrainingGroundHeldForWaves(instanceId)) && // W52
         DateTimeOffset.UtcNow < admission.Deadline;
 
     private bool IsTrainingGroundReconnectMember(WorldInstanceId instanceId, int characterId) =>
@@ -770,6 +848,8 @@ internal sealed partial class GameSessionRegistry
         _trainingLastError.TryRemove(instanceId, out _);
         _trainingProgress.TryRemove(instanceId, out _);
         _trainingClearPlans.TryRemove(instanceId, out _); // B21
+        ForgetTitanIslesRun(instanceId); // ENDGAME
+        ForgetHemlockIsleRun(instanceId); // HEMLOCK
         ForgetInstanceRunMembership(instanceId);
         foreach (var cached in _trainingUi
                      .Where(pair => pair.Value.InstanceId == instanceId))
@@ -809,6 +889,9 @@ internal sealed partial class GameSessionRegistry
         public WorldInstanceId InstanceId { get; } = instanceId;
         public Guid ReservationId { get; } = reservationId;
         public ushort DailyLimit { get; } = dailyLimit;
+
+        /// <summary>GM-TELEPORT: opened by a GM from the map list: no rewards, no Warrior scroll credit.</summary>
+        public bool GmRun { get; init; }
         public short RealmId { get; } = realmId;
         public int LeaderId => owner.InstanceRunLeaderCharacterId(instanceId);
         public ClientSession LeaderSession { get; } = leaderSession;
@@ -818,12 +901,29 @@ internal sealed partial class GameSessionRegistry
         public bool RewardsWritten { get; set; }
         /// <summary>B21: the ground with this run's resolved target, once its monsters are loaded.</summary>
         public TrainingGroundDefinition? RunGround { get; set; }
+        /// <summary>HERCULES-WAVES: this run's waves and delay (rates read at admission; none off Heracles).</summary>
+        public HerculesWavePlan HerculesWaves { get; init; } = HerculesWavePlan.None;
+        /// <summary>HERCULES-WAVES: the wave numbers already released (once per run; the world tick is single-flight).</summary>
+        public HashSet<int> ReleasedHerculesWaves { get; } = [];
+        /// <summary>W52: 1 while the cleared run is held open for its waves (revive and reconnect keep working).</summary>
+        public int HerculesHeld;
+        /// <summary>W52: when the hold ended (the end panel's 30 seconds count from here); null while not ended.</summary>
+        public DateTimeOffset? HerculesHoldEndedAt { get; set; }
+        /// <summary>W52: when the next wave is due; null while waiting for the released wave to die.</summary>
+        public DateTimeOffset? NextHerculesWaveDueAt { get; set; }
+        /// <summary>W52: the released wave whose death times the next one.</summary>
+        public int? LastReleasedHerculesWave { get; set; }
+        /// <summary>W52: since when the wave step has been throwing (null = fine).</summary>
+        public DateTimeOffset? HerculesFailingSince { get; set; }
+        /// <summary>W52: the "cleared, wave 1 in N s" line went out.</summary>
+        public bool HerculesFirstNoteSent { get; set; }
 
         public DateTimeOffset Deadline => StartedAt + Ground.TimeLimit;
     }
 
     /// <summary>B21: the pinned respawn policy and full-clear points of one Training Ground instance.</summary>
-    private sealed record TrainingGroundClearPlan(MonsterRespawnPolicy Policy, int FullClearPoints);
+    private sealed record TrainingGroundClearPlan(MonsterRespawnPolicy Policy, int FullClearPoints,
+        IReadOnlyDictionary<uint, string> LayoutTemplates); // HERCULES-WAVES: LayoutTemplates
 
     private sealed record TrainingGroundUiStamp(
         WorldInstanceId InstanceId,

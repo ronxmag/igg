@@ -54,42 +54,129 @@ internal static class PostgresPetOwnerMergeBonusReconciler
         var reconciled = 0;
         foreach (var pet in pets)
         {
-            var rawSavvy = await ReadTotalSavvyAsync(
-                connection,
-                transaction,
-                pet.PetId,
-                cancellationToken);
-            var savvy = PetSoulContractPolicy.ResolveDisplayedTotal(
-                rawSavvy,
-                pet.SoulContractStage);
-            var contribution =
-                PetOwnerMergeContributionCalculator.Calculate(
-                    savvy,
-                    content);
-            var effects = PetOwnerMergeStoredBonusCodec
-                .ToStoredValues(contribution);
-            if (await HasCurrentBonusProjectionAsync(
+            if (await RebuildIfStaleAsync(
                     connection,
                     transaction,
                     pet,
-                    content.Revision.Sha256,
-                    effects,
+                    content,
                     cancellationToken))
             {
-                continue;
+                reconciled++;
             }
-            await ReplaceBonusRowsAsync(
-                connection,
-                transaction,
-                pet,
-                content.Revision.Sha256,
-                contribution,
-                cancellationToken);
-            reconciled++;
         }
 
         await transaction.CommitAsync(cancellationToken);
         return reconciled;
+    }
+
+    /// <summary>
+    /// PET-MARK (8 Dec 2026): rebuilds one merged pet's owner bonus rows inside
+    /// the caller's transaction, after the caller has advanced the pet
+    /// revision. Used when a Mark skill is learned or unlearned on a merged
+    /// pet so the owner's stats change at once. Returns false when the pet is
+    /// not merged or its rows are already current.
+    /// </summary>
+    public static async Task<bool> RebuildMergedPetAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        long petId,
+        IPetOwnerMergeContentCatalog content,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(connection);
+        ArgumentNullException.ThrowIfNull(content);
+        ActiveMergePet? pet = null;
+        await using (var command = new NpgsqlCommand(
+                         """
+                         SELECT pet.id, pet.revision, pet.soul_contract_stage
+                         FROM public.character_pets pet
+                         WHERE pet.id = @petId
+                           AND pet.contributes_to_character
+                         FOR UPDATE;
+                         """,
+                         connection,
+                         transaction))
+        {
+            command.Parameters.AddWithValue("petId", petId);
+            await using var reader =
+                await command.ExecuteReaderAsync(cancellationToken);
+            if (await reader.ReadAsync(cancellationToken))
+            {
+                pet = new ActiveMergePet(
+                    reader.GetInt64(0),
+                    reader.GetInt64(1),
+                    checked((byte)reader.GetInt16(2)));
+            }
+        }
+        return pet is { } merged && await RebuildIfStaleAsync(
+            connection,
+            transaction,
+            merged,
+            content,
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// PET-MARK: the effective Savvy owner Merge uses: raw total, Soul
+    /// Contract, then the pet's Mark skills. One definition for the merge
+    /// commit, the learn/unlearn rebuild and startup reconciliation.
+    /// </summary>
+    internal static async Task<PetSavvy> ResolveOwnerMergeSavvyAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        long petId,
+        PetSavvy displayedTotal,
+        CancellationToken cancellationToken) =>
+        displayedTotal + await PostgresPetMarkSavvyReader.ReadAsync(
+            connection,
+            transaction,
+            petId,
+            cancellationToken);
+
+    private static async Task<bool> RebuildIfStaleAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        ActiveMergePet pet,
+        IPetOwnerMergeContentCatalog content,
+        CancellationToken cancellationToken)
+    {
+        var rawSavvy = await ReadTotalSavvyAsync(
+            connection,
+            transaction,
+            pet.PetId,
+            cancellationToken);
+        var savvy = await ResolveOwnerMergeSavvyAsync(
+            connection,
+            transaction,
+            pet.PetId,
+            PetSoulContractPolicy.ResolveDisplayedTotal(
+                rawSavvy,
+                pet.SoulContractStage),
+            cancellationToken);
+        var contribution =
+            PetOwnerMergeContributionCalculator.Calculate(
+                savvy,
+                content);
+        var effects = PetOwnerMergeStoredBonusCodec
+            .ToStoredValues(contribution);
+        if (await HasCurrentBonusProjectionAsync(
+                connection,
+                transaction,
+                pet,
+                content.Revision.Sha256,
+                effects,
+                cancellationToken))
+        {
+            return false;
+        }
+        await ReplaceBonusRowsAsync(
+            connection,
+            transaction,
+            pet,
+            content.Revision.Sha256,
+            contribution,
+            cancellationToken);
+        return true;
     }
 
     private static async Task AcquireLockAsync(

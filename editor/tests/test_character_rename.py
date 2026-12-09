@@ -4,8 +4,8 @@ instance whose database is a private copy.
   python3 -I test_character_rename.py --editor http://127.0.0.1:58831 --character 2 --online-character 14 \
       --psql "psql -h 127.0.0.1 -p 55432 -U postgres" --db godswar_ed_rename --i-know-this-database-is-a-copy
 Checks: a rename is stored and Undo puts the old name back; a no-op save writes nothing; a case-only rename works; a
-name taken by another active character (any case) is refused; a name held by a deleted character that can still be
-restored is refused; bad characters, 32+ characters and leading spaces are refused; a stale page (expected name) gets
+name taken by another active character (any case) is refused; a name held only by a deleted character is ALLOWED
+(CHARNAMES, the admin 25 Nov: deleted characters do not hold names; restoring one asks for a new name); bad characters, 32+ characters and leading spaces are refused; a stale page (expected name) gets
 409; an online character gets 423; only character_base.name changes (no other table holds the name).
 The page side of the bug (static/modules/character.js set() dropped text changes) is tests/test_character_rename_ui.cjs."""
 import argparse, json, re, subprocess, sys, urllib.request, urllib.error
@@ -73,7 +73,7 @@ others = sql("select string_agg(name, ',') from character_base where lifecycle_s
 deleted = sql("select coalesce(string_agg(name, ','), '') from character_base where lifecycle_state = 'deleted' "
               "and restore_until > now() and id <> %d" % cid)
 new = (old[:6] + "Rn")[:31]
-while new.lower() in [o.lower() for o in others] + [d.lower() for d in deleted.split(",") if d]:
+while new.lower() in [o.lower() for o in others]:
     new = new + "x"
 before = fingerprint()
 
@@ -85,8 +85,12 @@ if others and others[0]:
     step("a name another active character holds, in another case (%s), is refused (400)" % others[0].swapcase(), st == 400 and "taken" in r.get("error", ""), r)
 if deleted:
     d = deleted.split(",")[0]
-    st, r = save(cid, d, old)
-    step("a restorable deleted character's name (%s) is refused (400)" % d, st == 400 and "deleted character" in r.get("error", ""), r)
+    if d.lower() not in [o.lower() for o in others]:
+        st, r = save(cid, d, old)
+        step("a name only a deleted character had (%s) is allowed (CHARNAMES)" % d, st == 200 and name_of(cid) == d, r)
+        if st == 200:
+            api("/api/undo", {"change": r["change"]["id"]})
+        step("Undo puts %s back" % old, name_of(cid) == old, name_of(cid))
 for bad, why in (("Bad<Name>", "symbols"), ("x" * 32, "32 characters"), (" Lead", "a leading space"), ("Trés", "non-ASCII"), ("", "empty")):
     st, r = save(cid, bad, old)
     # " Lead" is stripped to "Lead" by the server (ReadFixedAscii trims too), so it is accepted as "Lead" unless taken;

@@ -129,6 +129,10 @@ internal static partial class ControlledHostValidationCommand
             network.MaxConcurrentTlsHandshakes != 64 ||
             network.MaxUnauthenticatedConnections != 128 ||
             network.MaxUnauthenticatedConnectionsPerIp != 4 ||
+            // NODELETE: the running per-IP limit is the hot server_rates row network.prelogin_per_ip (read at every
+            // admission). This validation runs before the rates are loaded, so it checks the row's compiled default,
+            // which is also the value used until the table is read and whenever the source fails (the option above).
+            Godswar.Server.Application.Accounts.LoginAdmissionRates.DefaultPreLoginPerIp != 4 ||
             network.MaxUnauthenticatedConnectionsPerPrefix != 32 ||
             network.IngressQueueItems != 128 ||
             network.IngressQueueBytes != 524_288 ||

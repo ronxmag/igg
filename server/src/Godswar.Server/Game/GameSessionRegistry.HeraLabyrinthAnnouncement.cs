@@ -51,6 +51,9 @@ internal sealed partial class GameSessionRegistry
 
     internal async Task<int> PublishHeraLabyrinthAnnouncementAsync(CancellationToken cancellationToken)
     {
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.HeraLabyrinth, out var alert)) // IG2: the admin's row
+            return await DeliverSystemAlertAsync(alert, H.AnnouncementText, null, "HeraLabyrinthAnnouncement", cancellationToken);
         var packet = PacketBuilder.CenteredAnnouncement(H.AnnouncementText);
         var delivered = 0;
         foreach (var context in SnapshotWorldReadySessions())

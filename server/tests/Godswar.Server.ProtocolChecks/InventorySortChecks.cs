@@ -13,6 +13,7 @@ internal static class InventorySortChecks
         CheckWholeRecordsAndIdenticalItems();
         CheckEqualItemsKeepTheirOrder();
         CheckDefaultOrderOnRealItems();
+        CheckStackMerges(); // W52 od1
         return Task.CompletedTask;
     }
 
@@ -154,5 +155,63 @@ internal static class InventorySortChecks
         Check.True(ids[2].Quality > ids[3].Quality, "within one item id the better quality comes first");
         Check.Equal(99999999u, ids[4].Id, "an id the content does not know sorts last");
         Check.True(CompactItemEntry.Parse(sorted[^1]).IsEmpty, "empty slots are last");
+    }
+
+    // W52 (the admin 26 Nov, od1): the bag Sort also combines part-stacks, up to the cap (never above 99), same item + same
+    // binding + same attributes only.
+    private static void CheckStackMerges()
+    {
+        static string Stack(uint id, int stack, int bound = 0, string attribute = "") =>
+            CompactItemEntry.Parse($"[{id},{attribute},,,,,1,1,{bound},{stack},0]").ToCompactString();
+        static string Norm(string entry) => CompactItemEntry.Parse(entry).ToCompactString();
+        static short Cap99(CompactItemEntry entry) => entry.Id == 7000 ? (short)1 : (short)99;
+
+        static string[] Run(string[] entries, out int merges)
+        {
+            var plan = InventorySortPlanner.PlanMerges(entries, Cap99);
+            merges = plan.Count;
+            var state = entries.Select(CompactItemEntry.Parse).ToArray();
+            foreach (var merge in plan)
+            {
+                Check.True(ItemStackRule.TryMerge(state[merge.Source], state[merge.Destination], 99, out var sourceAfter, out var targetAfter),
+                    "every planned step is a real merge");
+                state[merge.Source] = sourceAfter;
+                state[merge.Destination] = targetAfter;
+            }
+            return [.. state.Select(static e => Norm(e.ToCompactString()))];
+        }
+
+        var forty30 = Run([Stack(5000, 40), "[]", Stack(5000, 30)], out var m1);
+        Check.True(m1 == 1 && forty30.Count(e => e != "[]") == 1 && forty30.Contains(Stack(5000, 70)), "40 + 30 become one stack of 70");
+
+        var seventy50 = Run([Stack(5000, 70), Stack(5000, 50)], out var m2);
+        Check.True(m2 == 1 && seventy50.Contains(Stack(5000, 99)) && seventy50.Contains(Stack(5000, 21)),
+            "70 + 50 become 99 + 21: a stack never goes above 99");
+
+        var three = Run([Stack(5000, 40), Stack(5000, 40), Stack(5000, 40)], out var m3);
+        Check.True(m3 == 2 && three.Where(e => e != "[]").Select(e => CompactItemEntry.Parse(e).Stack).OrderBy(x => x).Select(x => (int)x).ToArray() is [21, 99],
+            "40 + 40 + 40 become 99 + 21 (nothing lost)");
+
+        var bound = Run([Stack(5000, 30), Stack(5000, 30, bound: 1)], out var m4);
+        Check.True(m4 == 0 && bound.SequenceEqual([Stack(5000, 30), Stack(5000, 30, bound: 1)]), "a bound and an unbound stack never combine");
+
+        var attrs = Run([Stack(5000, 30), Stack(5000, 30, attribute: "11")], out var m5);
+        Check.True(m5 == 0, "stacks with different attributes never combine");
+
+        var singles = Run([Stack(7000, 1), Stack(7000, 1)], out var m6);
+        Check.True(m6 == 0 && singles.Length == 2, "an item that does not stack (cap 1) is left alone");
+
+        var full = Run([Stack(5000, 99), Stack(5000, 5)], out var m7);
+        Check.True(m7 == 0, "a full stack takes nothing and nothing moves");
+
+        var different = Run([Stack(5000, 30), Stack(5001, 30)], out var m8);
+        Check.True(m8 == 0, "different items never combine");
+
+        var again = InventorySortPlanner.PlanMerges(three, Cap99);
+        Check.True(again.Count == 0, "running the combine again plans nothing (idempotent)");
+        var total = three.Sum(e => CompactItemEntry.Parse(e).IsEmpty ? 0 : CompactItemEntry.Parse(e).Stack);
+        Check.Equal(120, total, "the item count is conserved");
+        Check.True(Enumerable.Range(0, 2).All(i => ItemStackRule.MaximumStack == 99), "the hard cap is 99");
+        _ = (attrs, different);
     }
 }

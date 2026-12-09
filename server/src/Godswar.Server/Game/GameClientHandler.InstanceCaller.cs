@@ -55,6 +55,22 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        // ENDGAME (the admin 26 Nov): the Isles of the Titans, root 18 (page, then a difficulty button).
+        if (dialogIndex == InstanceCallerProtocol.DialogIndex &&
+            subId == InstanceCallerProtocol.TitanIslesRootSubId)
+        {
+            await HandleTitanIslesCallerAsync(packet, route, npcId, dialogIndex, subId, arguments, cancellationToken);
+            return;
+        }
+
+        // HEMLOCK (the admin 28 Nov): Hemlock Island, root 19 (page, then the Enter button).
+        if (dialogIndex == InstanceCallerProtocol.DialogIndex &&
+            subId == InstanceCallerProtocol.HemlockIsleRootSubId)
+        {
+            await HandleHemlockIsleCallerAsync(packet, route, npcId, dialogIndex, subId, arguments, cancellationToken);
+            return;
+        }
+
         if (InstanceCallerProtocol.TryGetPage(
                 dialogIndex,
                 subId,

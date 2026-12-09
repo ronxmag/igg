@@ -13,6 +13,8 @@ internal sealed partial class PostgresOnlineAwardCommandExecutor
         int characterId,
         CancellationToken cancellationToken)
     {
+        // BAGS-RETAIL: read before the bag rows (one command at a time on this connection).
+        var openSlotsForBag = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
         var occupied = new bool[KitBagSlots];
         var items = new List<LockedBagItem>();
         await using var command = CreateCommand(
@@ -55,6 +57,8 @@ internal sealed partial class PostgresOnlineAwardCommandExecutor
             }
             items.Add(item);
         }
+        // BAGS-RETAIL: cells on locked bag pages are never free.
+        Godswar.Server.State.KitBagCapacity.MarkLockedCellsOccupied(occupied, openSlotsForBag);
         return new LockedKitBag(items, occupied);
     }
 

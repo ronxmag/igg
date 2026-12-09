@@ -42,7 +42,9 @@ internal sealed partial class PostgresGuildStore
                 SELECT guild_id
                 FROM public.guild_members
                 WHERE character_id = @characterId)
-            ORDER BY member.duty DESC, member.character_id;
+            -- SOFTDEL-NAMES: members of soft-deleted accounts last, so a by-name action (kick, duty, lord
+            -- transfer: first match) reaches the character that holds the name now
+            ORDER BY (character.name_released_at IS NOT NULL), member.duty DESC, member.character_id;
             """,
             connection);
         command.Parameters.AddWithValue("characterId", characterId);

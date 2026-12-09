@@ -1,5 +1,7 @@
 using System.Buffers.Binary;
 using Godswar.Server.Application.Characters;
+using Godswar.Server.Application.Titles;
+using Godswar.Server.State;
 using Godswar.Server.Protocol;
 
 namespace Godswar.Server.Packets;
@@ -17,7 +19,9 @@ internal static partial class PacketBuilder
     /// </summary>
     public static byte[] MedusaDesignationInfo(
         uint selectedTitleId,
-        IReadOnlyCollection<uint> ownedTitleIds)
+        IReadOnlyCollection<uint> ownedTitleIds,
+        IReadOnlyDictionary<uint, DateTimeOffset>? titleExpiresAt = null,
+        DateTimeOffset? now = null)
     {
         ArgumentNullException.ThrowIfNull(ownedTitleIds);
         if (ownedTitleIds.Count > CharacterSnapshotLimits.OwnedTitleCount ||
@@ -55,13 +59,29 @@ internal static partial class PacketBuilder
                 packet.AsSpan(offset),
                 titleIds[index]);
             packet[offset + 4] = DesignationTypeFor(titleIds[index]); // B22: was MedusaDesignationType for all
-            packet[offset + 5] = PermanentDesignationState;
             // +6..+7 are native padding; +8 is the remaining-duration field.
             // Zero is the captured permanent-title representation.
+            // TITLE-EXPIRY: a timed title is state 2 with its minutes left at +8 (the client prints
+            // "Time left: N Month/Day/Hour" for state 2 or 3 from that value; FUN_00555140).
+            if (titleExpiresAt is not null && titleExpiresAt.TryGetValue(titleIds[index], out var expiresAt))
+            {
+                packet[offset + 5] = TitleExpiryPolicy.TimedDesignationState;
+                BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(offset + 8),
+                    TitleExpiryPolicy.MinutesLeft(expiresAt, now ?? DateTimeOffset.UtcNow));
+            }
+            else
+            {
+                packet[offset + 5] = PermanentDesignationState;
+            }
         }
 
         return packet;
     }
+
+    /// <summary>TITLE-EXPIRY: the title list of a character, with the time left of its timed titles while on.</summary>
+    public static byte[] MedusaDesignationInfo(GameCharacter character) =>
+        MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds,
+            TitleExpiryPolicy.VisibleExpiries(character));
 
     /// <summary>
     /// B22: the Title window tab of a title (client Message.dat DesigType0-4: Leveling, Quest, Attribute, Ranking,

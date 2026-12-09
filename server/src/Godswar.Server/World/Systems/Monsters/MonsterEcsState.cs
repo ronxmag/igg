@@ -42,7 +42,10 @@ internal static class MonsterEcsState
             combat.StunnedUntil,
             vitals.SpawnGeneration,
             vitals.HealthRevision,
-            identity.RuntimeInstanceId);
+            identity.RuntimeInstanceId)
+        {
+            Controls = combat.Controls ?? MonsterControlState.Empty // MONSTER-CONTROLS
+        };
     }
 
     public static void StopCombatMovement(

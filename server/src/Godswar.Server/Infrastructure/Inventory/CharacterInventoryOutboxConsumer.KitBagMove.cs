@@ -12,7 +12,8 @@ internal sealed partial class CharacterInventoryOutboxConsumer
             message.Payload.Span);
         if (receipt.Status is not (
                 KitBagItemMoveResultStatus.Moved or
-                KitBagItemMoveResultStatus.Swapped) ||
+                KitBagItemMoveResultStatus.Swapped or
+                KitBagItemMoveResultStatus.Stacked) ||
             receipt.OutboxEventId != message.EventId ||
             receipt.InventoryRevision != message.AggregateRevision ||
             !string.Equals(

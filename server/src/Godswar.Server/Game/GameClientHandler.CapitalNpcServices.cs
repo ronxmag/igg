@@ -196,12 +196,34 @@ internal sealed partial class GameClientHandler
         return true;
     }
 
+    // W59: the Exchange Mentor tier page this session was last shown (npc, page sub 50/51, when).
+    private (uint Npc, int Page, DateTimeOffset At)? _creditExchangePageShown;
+
     private async Task HandleCapitalNpcCreditExchangeAsync(
         uint npcId,
         int dialogIndex,
         int subId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IReadOnlyList<int>? arguments = null)
     {
+        Console.WriteLine(
+            $"[reputation-exchange] request npc={npcId} dialog={dialogIndex} sub={subId} " +
+            $"args=[{string.Join(',', (arguments ?? []).Take(6))}]");
+        // W59 (rig, real client 1.5.13): the client's confirm OK on the tier page sends the PAGE sub (50 / 51) with the
+        // chosen tier (311-316) as its first argument, not the tier as the sub. Only bots sent the tier as the sub, so
+        // before this the real client got the tier page back and no exchange ever ran.
+        // Remapped only when this session was just shown that tier page by this NPC (review hardening), and only
+        // while reputation.features_use_prestige is on: switch 0 keeps today's behaviour, so the release changes
+        // nothing until the lead flips the rate, which then opens a working exchange paid from Reputation.
+        if (ReputationFeatures.UsePrestige &&
+            subId is 50 or 51 && arguments is { Count: > 0 } && arguments[0] is >= 311 and <= 316 &&
+            (subId == 50) == (arguments[0] <= 313) &&
+            _creditExchangePageShown is { } shown && shown.Npc == npcId && shown.Page == subId &&
+            DateTimeOffset.UtcNow - shown.At < TimeSpan.FromMinutes(5))
+        {
+            subId = arguments[0];
+            _creditExchangePageShown = null;
+        }
         if (dialogIndex != CapitalNpcServiceProtocol.ExchangeDialogIndex)
         {
             return;
@@ -211,6 +233,7 @@ internal sealed partial class GameClientHandler
                 subId,
                 out var pageSubIds))
         {
+            _creditExchangePageShown = (npcId, subId, DateTimeOffset.UtcNow);
             await _session.SendAsync(
                 PacketBuilder.NpcFunctionActionResponse(
                     npcId,

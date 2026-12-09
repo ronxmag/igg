@@ -159,7 +159,9 @@ def _char(rb, name):
         c.fighter_job_lv AS level, c.profession, c.camp, c."Map" AS map, c."Pos_X" AS x, c."Pos_Z" AS z,
         (c.checkpoint_owner_id IS NOT NULL OR a.login_presence_token IS NOT NULL) AS in_world, a.login_status
         FROM character_base c JOIN accounts a ON a.id = c.account_id WHERE lower(c.name) = lower(%s)
-        ORDER BY (c.lifecycle_state = 'active') DESC NULLS LAST, c.id LIMIT 1) q)""" % common.lit(name))
+        ORDER BY (c.lifecycle_state = 'active' AND (to_jsonb(c) ->> 'name_released_at') IS NULL) DESC NULLS LAST,
+                 (c.lifecycle_state = 'active') DESC NULLS LAST, c.id LIMIT 1) q)""" % common.lit(name))
+    # SOFTDEL-NAMES: the name's holder first (a soft-deleted account's character with the same name comes after it)
     if not r:
         raise NotFound("no character called %s" % name)
     return r
@@ -188,7 +190,7 @@ def _online(rb):
 def _mgmt(ctx):
     port = common.mgmt_port(ctx.app)
     if not port:
-        raise Bad("no game server management port is configured for this database")
+        raise Bad("Game server not connected.")
     return port
 
 

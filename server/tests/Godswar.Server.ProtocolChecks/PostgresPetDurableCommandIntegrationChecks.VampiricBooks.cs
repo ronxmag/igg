@@ -132,14 +132,16 @@ internal static partial class PostgresPetDurableCommandIntegrationChecks
 
         var wrongBook = await SeedBagItemAsync(source, fixture.CharacterId, 79, 10511, 2);
         var rejected = await executor.ExecuteAsync(Command(79));
-        Check.True(rejected.Disposition == PetDurableExecutionDisposition.TerminalRejected &&
-            rejected.Receipt?.Status == PetDurableReceiptStatus.PetSkillBookWrongSpecies &&
-            await ReadItemStackAsync(source, wrongBook) == 2,
-            "allowing Vampiric does not allow Wild Strength II on a Blue Crystal Dragon");
+        // PET-ANY-SKILL: Wild Strength II is no longer refused for the species; it may still be refused
+        // for another reason (tier I is missing), and then the book and the Vampiric VI row stay.
+        Check.True(rejected.Receipt?.Status != PetDurableReceiptStatus.PetSkillBookWrongSpecies,
+            "a Blue Crystal Dragon is not refused Wild Strength II for its species");
         var final = (await store.GetOwnedPetsAsync(fixture.AccountId, fixture.CharacterId))
             .Single(pet => pet.PetId == petId);
-        Check.True(final.Skills.Count == 2 && final.Skills.Single(skill => skill.SlotIndex == 0) == starter &&
-            final.Skills.Single(skill => skill.SlotIndex == 1).SkillId == 6405,
-            "wrong-species rejection preserves the final VI projection and its unrelated skill");
+        Check.True(final.Skills.Single(skill => skill.SlotIndex == 0) == starter &&
+            final.Skills.Single(skill => skill.SlotIndex == 1).SkillId == 6405 &&
+            (rejected.Disposition != PetDurableExecutionDisposition.TerminalRejected ||
+             (final.Skills.Count == 2 && await ReadItemStackAsync(source, wrongBook) == 2)),
+            "the cross-species book keeps the Vampiric VI projection and its unrelated skill");
     }
 }

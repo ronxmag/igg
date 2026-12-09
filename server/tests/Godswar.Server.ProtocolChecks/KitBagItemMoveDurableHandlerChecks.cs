@@ -14,6 +14,9 @@ internal static partial class KitBagItemMoveDurableHandlerChecks
     {
         await CheckCompactMoveCommitAndProjectionAsync();
         await CheckDetailedSwapCommitAsync();
+        await CheckStackedMergeProjectionAsync(); // ITEM-STACKS
+        await CheckSameItemSwapProjectionAsync(); // ITEM-STACKS
+        await CheckTargetFullProjectionAsync(); // ITEM-STACKS
         await CheckReplayPrecedesReversedStateCaptureAsync();
         await CheckTerminalRejectionAsync();
         await CheckStaleDestinationRejectionAsync();

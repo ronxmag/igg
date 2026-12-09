@@ -171,7 +171,8 @@ internal sealed partial class GameSessionRegistry
                             : cameIn
                                 ? RepetitionMemberState.Offline
                                 : RepetitionMemberState.Waiting,
-                    entry.Profession);
+                    entry.Profession,
+                    IsLeader: entry.CharacterId == leaderId); // PARTY-FIXES
             }
 
             // An invitation can name a character the run's own record only picks
@@ -186,7 +187,8 @@ internal sealed partial class GameSessionRegistry
 
                 rows[entry.CharacterId] = new(entry.CharacterId, entry.Name,
                     Math.Max(entry.Level, 1), RepetitionMemberState.Waiting,
-                    entry.Profession);
+                    entry.Profession,
+                    IsLeader: entry.CharacterId == leaderId); // PARTY-FIXES
             }
 
             // A session inside the instance is the member's current state, so it
@@ -197,10 +199,16 @@ internal sealed partial class GameSessionRegistry
                 rows[context.CharacterId] = new(context.CharacterId,
                     context.Character.Name, Math.Max(context.Character.Level, 1),
                     onlineStates[context.CharacterId],
-                    context.Character.Profession);
+                    context.Character.Profession,
+                    IsLeader: context.CharacterId == leaderId); // PARTY-FIXES
             }
 
-            return [.. rows.Values.OrderBy(static row => row.CharacterId)];
+            // PARTY-FIXES: the leader's row first. Origin's roster handler
+            // (0x4B5000) compares row 0's name with the local character and, on a
+            // match, sets the flag (+0x239d8) that enables the in-run Invite; by
+            // character id alone the lowest id was treated as the leader.
+            return [.. rows.Values.OrderBy(row => row.CharacterId == leaderId ? 0 : 1)
+                .ThenBy(static row => row.CharacterId)];
         }
     }
 
@@ -432,7 +440,7 @@ internal sealed partial class GameSessionRegistry
         IReadOnlyList<RepetitionInstanceMember> roster) =>
         string.Join('|', roster.Select(static member =>
             $"{member.CharacterId}:{member.Name}:{member.Level}:" +
-            $"{member.Profession}:{(byte)member.State}"));
+            $"{member.Profession}:{(byte)member.State}:{member.IsLeader}")); // PARTY-FIXES
 }
 
 /// <summary>

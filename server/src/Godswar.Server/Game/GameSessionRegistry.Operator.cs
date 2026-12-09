@@ -141,6 +141,19 @@ internal sealed partial class GameSessionRegistry
         }
     }
 
+    /// <summary>MULTILOGIN: every world session of the account (several windows may each play a character).</summary>
+    internal GameSessionContext[] FindOnlineAccountSessions(int accountId)
+    {
+        lock (_gate)
+        {
+            return _sessions.Values
+                .Where(candidate =>
+                    candidate.AccountId == accountId &&
+                    !candidate.Session.IsDisconnected)
+                .ToArray();
+        }
+    }
+
     internal GameSessionContext? FindOnlineAccount(int accountId)
     {
         lock (_gate)

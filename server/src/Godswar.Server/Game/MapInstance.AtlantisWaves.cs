@@ -34,9 +34,11 @@ internal sealed partial class MapInstance
 
             try
             {
-                var definitions = PrepareAtlantisWaveDefinitions(content, party);
+                // ATLANTIS-TIMED: the interval is read once, when the run starts.
+                var interval = AtlantisWaveReleaseInterval();
+                var definitions = PrepareAtlantisWaveDefinitions(content, party, interval > TimeSpan.Zero);
                 var petDefinitions = PrepareAtlantisPetDefinitions(content, party);
-                var waves = new AtlantisWaveRuntime(Descriptor, initializedAt);
+                var waves = new AtlantisWaveRuntime(Descriptor, initializedAt, interval);
                 var profiles = MonsterCombatProfileCatalog.Create(content);
                 var monsters = new AtlantisMonsterRuntime(MapId, waves.Snapshot().Deadline);
                 var pets = MonsterMapRuntimeFactory.Create(_monsterRuntimeMode, MapId,
@@ -74,6 +76,14 @@ internal sealed partial class MapInstance
                 return false;
             }
         }
+    }
+
+    /// <summary>ATLANTIS-TIMED: hot rate instance.atlantis_wave_interval_seconds (0 = clear-gated waves).</summary>
+    internal static TimeSpan AtlantisWaveReleaseInterval()
+    {
+        var seconds = Godswar.Server.Application.Rates.ServerRates.Current.Get(
+            Godswar.Server.Application.Rates.ServerRateKeys.AtlantisWaveIntervalSeconds);
+        return seconds <= 0m ? TimeSpan.Zero : TimeSpan.FromSeconds((double)Math.Min(seconds, 96m));
     }
 
     internal bool TryGetAtlantisWaveSnapshot(out AtlantisWaveSnapshot snapshot)
@@ -148,6 +158,13 @@ internal sealed partial class MapInstance
                     // Validation and staging complete before the publication point.
                     // Object IDs are disjoint across all 25 retained wave runtimes.
                     _atlantisMonsters.AttachValidated(staged, stagedMonsters);
+                    // ATLANTIS-TIMED: one line per release (the timeline evidence; also useful on live).
+                    var waveDefinition = pending.Definition;
+                    Console.WriteLine(
+                        $"[atlantis] wave {waveDefinition.WaveIndex + 1}/{AtlantisWavePlan.WaveCount} released " +
+                        $"t+{(now - _atlantisWaves.Snapshot().StartedAt).TotalSeconds:0}s stage={waveDefinition.StageIndex + 1} " +
+                        $"group={waveDefinition.GroupIndex + 1} monsters={stagedMonsters.Length} " +
+                        $"at=({definitions[0].X:0},{definitions[0].Z:0}) instance={Descriptor.InstanceId}");
                     return true;
                 }
             }

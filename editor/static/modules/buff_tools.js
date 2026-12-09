@@ -31,7 +31,7 @@
       const only = h("input", { type: "checkbox", checked: this.onlyApplicable || null, "aria-label": "Only buffs the server can give" });
       only.addEventListener("change", () => { this.onlyApplicable = only.checked; this.drawGroups(); });
       el.append(...[
-        this.L.server_supported ? null : h("p", { class: "tt-bad" }, "The running game server cannot give buffs (it needs the live buff tools update); the list is for reading only."),
+        this.L.server_supported ? null : h("p", { class: "tt-bad" }, "This game server cannot give buffs (needs a server update); the list is for reading only."),
         h("div", { class: "gw-bt-cols" },
           h("section", { class: "gw-frame-simplewindow gw-bt-col" }, h("h3", null, "1. Buff (sorted by effect)"),
             h("div", { class: "gw-bt-tools" }, search, cat, h("label", { "data-help": "Hide effects the running server cannot give to a player (mount rides, server-only rows)." }, only, " only ones the server can give")),

@@ -79,8 +79,9 @@ internal static class CapturedMonsterSpawnHydrator
             definition.AppearanceZ,
             BinaryPrimitives.ReadSingleLittleEndian(packet.AsSpan(40, 4)));
         var vitals = new MonsterVitalsComponent(
-            BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(20, 4)),
-            BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(24, 4)),
+            // MONSTER-CURVES: the map's HP curve on the packet HP (runtime only; the stored packet is untouched).
+            Godswar.Server.Game.MonsterCurveHealth.Current(definition),
+            Godswar.Server.Game.MonsterCurveHealth.Maximum(definition),
             spawnGeneration: 1);
         var lifecycle = new MonsterLifecycleComponent(
             corpseDespawnDelay,

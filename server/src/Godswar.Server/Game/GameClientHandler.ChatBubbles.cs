@@ -77,6 +77,7 @@ internal sealed partial class GameClientHandler
         Console.WriteLine($"[cypress-leave] character={_character!.Name} done={done}");
         if (!done) { await SendKitBagRefreshAsync(cancellationToken); return true; }
         MaskedNames.Set(_character.Id, until);
+        ScheduleMaskExpiry(cancellationToken); // TIMED-ITEMS: viewers get the real name back when it runs out
         await RefreshAfterEventsNpcAsync([], cancellationToken);
         await BroadcastEquipmentRefreshAsync("cypress-leave", cancellationToken);
         await SendGainLogAsync("Masked Man for 2 hours", cancellationToken);

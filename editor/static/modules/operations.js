@@ -1,7 +1,7 @@
 (function () {
   "use strict";
   const GW = window.GW, h = GW.h;
-  const TABS = [["server", "Game server (gw251)"], ["monitor", "Resource monitor"], ["realms", "Servers (realms)"], ["changes", "Change log"]];
+  const TABS = [["server", "Game server"], ["monitor", "Resource monitor"], ["realms", "Servers (realms)"], ["changes", "Change log"]];
   const MB = n => n === null || n === undefined ? "?" : n >= 1e9 ? (n / 1e9).toFixed(2) + " GB" : (n / 1e6).toFixed(0) + " MB";
   const RATE = n => n === null || n === undefined ? "?" : n >= 1e6 ? (n / 1e6).toFixed(1) + " MB/s" : (n / 1e3).toFixed(1) + " kB/s";
   const DUR = s => { if (s === null || s === undefined) return "?"; s = Math.floor(s); const d = Math.floor(s / 86400), hh = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60); return (d ? d + "d " : "") + hh + "h " + m + "m"; };
@@ -46,8 +46,8 @@
         function showStatus(o) {
           const s = o.service || {};
           GW.clear(statusBox).append(
-            card("Service", (s.ActiveState || "?") + " / " + (s.SubState || "?"), s.error || ("since " + (s.ActiveEnterTimestamp || "?"))),
-            card("Main PID", s.MainPID || "-", "restarts by systemd: " + (s.NRestarts || "0")),
+            card("Service", s.ActiveState ? ({ active: "running", inactive: "stopped", failed: "failed", activating: "starting", deactivating: "stopping" }[s.ActiveState] || s.ActiveState) : "Game server not connected", s.error || ("since " + (s.ActiveEnterTimestamp || "?"))),
+            card("Automatic restarts", s.NRestarts || "0", "times the server was restarted after a fault since the machine started"),
             card("Players online", o.players_online === null ? "?" : String(o.players_online), o.players_detail && o.players_detail.accounts !== undefined ? plural(o.players_detail.accounts, "signed-in account") + (o.players_detail.connections === null || o.players_detail.connections === undefined ? "" : ", " + plural(o.players_detail.connections, "open connection")) : ""),
             card("Database", o.database || "?", o.writable ? "writable" : "read-only"));
           players.textContent = o.players_online > 0 ? o.players_online + (o.players_online === 1 ? " player is" : " players are") + " online. Stop or restart disconnects them; a restore is refused until nobody is online." : "Nobody is online.";
@@ -80,7 +80,7 @@
           button.disabled = true;
           try {
             const r = await ctx.api("control", Object.assign({ action, players_seen: n, acknowledge_players: ack }, extra || {}));
-            const label = "gw251 " + action; op.textContent = label + ": " + r.job.state;
+            const label = "Game server " + action; op.textContent = label + ": " + r.job.state;
             const job = await waitJob(label, r.job);
             if (job && (job.output || job.error)) { out.hidden = false; out.textContent = job.output || job.error; }
             GW.status(label + ": " + (job ? job.state : "?"), job && job.state === "failed" ? "err" : undefined);
@@ -95,16 +95,17 @@
           checkBtn.disabled = true;
           try { const r = await ctx.api("check"); GW.clear(checkOut).append(h("table", { class: "ops-table" }, h("tbody", null, r.checks.map(c => h("tr", null, h("td", { class: c.ok ? "ops-ok" : "ops-bad" }, c.ok ? "OK" : "FAIL"), h("td", null, c.name), h("td", { class: "gw-dim" }, c.detail)))))); }
           catch (e) { GW.writeError(e); } finally { checkBtn.disabled = false; }
-        } }, "Check (gw251 check)");
+        } }, "Run the full check");
         const logsBtn = h("button", { type: "button", class: "gw-btnx", disabled: !d.control_available || null }, "Logs");
         logsBtn.onclick = () => run("logs", logsBtn, { lines: Number(lines.value) });
         box.append(
           h("div", { class: "gw-frame-simplewindow ops-panel" },
-            h("h2", null, "gw251 status"), statusBox, players,
-            h("div", { class: "ops-line" }, h("button", { type: "button", class: "gw-btnx", onclick: refresh }, "Status (gw251 status)"), checkBtn),
+            h("h2", null, "Game server status"), statusBox, players,
+            h("div", { class: "ops-line" }, h("button", { type: "button", class: "gw-btnx", onclick: refresh }, "Refresh status"), checkBtn,
+              h("a", { class: "gw-btnx", href: "/api/reborn/selftest?format=text", target: "_blank", rel: "noopener", "data-help": "Reads every character and lists what the database does not enforce. Writes nothing. Opens as plain text." }, "Technical self-test (plain text)")),
             checkOut,
             h("h2", null, "Commands"),
-            d.control_available ? null : h("p", { class: "tt-bad" }, "Server commands are off: this editor is not the live editor, or the root helper socket (/run/gweditor-control.sock) is missing."),
+            d.control_available ? null : h("p", { class: "tt-bad" }, "Start, stop and restart are off here: this editor is not the one on the live server, or its server controls are not running."),
             h("div", { class: "ops-line" }, btn("Start", "start"), btn("Restart", "restart"), btn("Stop", "stop", "danger"), btn("Back up database", "backup"), logsBtn, lines),
             op, out),
           restorePanel(),
@@ -127,7 +128,7 @@
 
         function restorePanel() {
           const list = h("div", { class: "ops-backups" });
-          const panel = h("div", { class: "gw-frame-simplewindow ops-panel" }, h("h2", null, "Restore a backup (gw251 restore)"),
+          const panel = h("div", { class: "gw-frame-simplewindow ops-panel" }, h("h2", null, "Restore a backup"),
             h("p", { class: "gw-dim" }, d.restore_rule),
             h("button", { type: "button", class: "gw-btnx", disabled: !d.control_available || null, onclick: listBackups }, "List backups"), list);
           async function listBackups() {
@@ -192,13 +193,13 @@
             card("Players online", m.players_online === null ? "?" : String(m.players_online), "last hour", spark(col("players"), 0, "players")));
           const rows = (m.services || []).map(name => {
             const s = (last.services || {})[name];
-            return h("tr", null, h("td", null, name), s ? h("td", { class: s.running ? "ops-ok" : "ops-bad" }, s.running ? "running" : "stopped") : h("td", { class: "gw-dim" }, "no cgroup"),
+            return h("tr", null, h("td", null, name), s ? h("td", { class: s.running ? "ops-ok" : "ops-bad" }, s.running ? "running" : "stopped") : h("td", { class: "gw-dim" }, "not found"),
               h("td", null, s ? MB(s.memory) : "-"), h("td", null, s && s.cpu_pct !== null ? s.cpu_pct + " %" : "-"), h("td", null, s && s.pids !== null ? String(s.pids) : "-"),
               h("td", null, spark(hist.map(r => r.services && r.services[name] ? r.services[name].memory : null), 0, "mem")),
               h("td", null, spark(hist.map(r => r.services && r.services[name] ? r.services[name].cpu_pct : null), 0, "cpu")));
           });
           GW.clear(svcBox).append(h("table", { class: "ops-table" }, h("thead", null, h("tr", null, ["Service", "State", "Memory", "CPU (of one core)", "Tasks", "Memory, last hour", "CPU, last hour"].map(t => h("th", null, t)))), h("tbody", null, rows)));
-          note.textContent = "Sampled every " + m.interval + " s by the editor (from /proc and the systemd cgroups; nothing is stored, the history restarts with the editor). " + hist.length + " samples. Graphs show the last hour.";
+          note.textContent = "Measured every " + m.interval + " s by the editor (nothing is stored; the history starts again when the editor restarts). " + hist.length + " samples. Graphs show the last hour.";
         }
         await load();
         self.timers.push(setInterval(() => { if (auto.checked && self.alive) load(); }, 5000));
@@ -228,7 +229,10 @@
             h("td", null, r.recommended ? "yes" : ""), h("td", { class: r.reachable ? "ops-ok" : "ops-bad" }, r.reachable ? "yes" : "no"),
             h("td", { class: r.process && (r.process.problem || r.process.state === "failed") ? "ops-bad" : "gw-dim" }, procText(r)),
             h("td", null, r.characters === undefined || r.characters === null ? "?" : String(r.characters)),
-            h("td", { class: "gw-dim" }, (r.references || []).map(x => x.table.replace("public.", "") + " " + (x.rows === null ? "?" : x.rows)).join(", ") || "nothing"),
+            h("td", { class: "gw-dim", "data-help": (r.references || []).map(x => x.table.replace("public.", "") + ": " + (x.rows === null ? "?" : x.rows)).join("\n") || null },
+              (r.references || []).filter(x => x.rows).map(x => { const t = x.table.replace("public.", ""), n = x.rows;
+                const plain = { character_base: "characters", account_realm: "accounts", faction_crier_daily_claims: "crier claims", gameplay_world_boss_definitions: "world bosses" }[t];
+                return n + " " + (plain || t.replace(/_/g, " ")); }).join(", ") || "nothing"),
             h("td", null, h("button", { type: "button", class: "gw-btnx small", disabled: !d.writable || null, onclick: () => edit(r) }, "Edit"),
               r.id >= 2 && r.id <= 255 && !r.enabled ? h("button", { type: "button", class: "gw-btnx small", disabled: !d.writable || null, onclick: () => guide(r.id) }, setUp ? "Test again" : "Set up") : null,
               r.id !== 1 && (r.enabled || setUp) ? h("button", { type: "button", class: "gw-btnx small danger", disabled: !d.writable || null, onclick: () => closeServer(r, false) }, "Close") : null,
@@ -373,8 +377,8 @@
         const clearBtn = h("button", { type: "button", class: "gw-btnx danger", onclick: clear }, "Clear change log…");
         box.append(h("div", { class: "gw-frame-simplewindow ops-panel" }, h("h2", null, "Change log housekeeping"),
           h("p", null, plural(s.records, "record") + " on disk" + (s.oldest ? " (" + s.oldest.slice(0, 10) + " to " + s.newest.slice(0, 10) + ")" : "") + "."),
-          s.keep ? h("p", { class: "gw-dim" }, plural(s.keep, "change") + " still wait for a game restart; clearing keeps them (Home lists them): " + s.keep_list.map(x => x.action).join("; ")) : null,
-          h("p", { class: "gw-dim" }, "Clearing first writes one export file with every record, then moves the records into web-changes/cleared-<time>/ on the editor's disk. Nothing is deleted, but Undo is no longer offered for archived changes."),
+          s.keep ? h("p", { class: "gw-dim" }, plural(s.keep, "change") + " still wait for a server restart; clearing keeps them (Home lists them): " + s.keep_list.map(x => x.action).join("; ")) : null,
+          h("p", { class: "gw-dim" }, "Clearing first saves one export file with every record, then files the records away on the editor's disk. Nothing is deleted, but Undo is no longer offered for archived changes."),
           s.archives.length ? h("p", { class: "gw-dim" }, "Earlier archives: " + s.archives.join(", ")) : null,
           h("div", { class: "ops-line" }, exportBtn, clearBtn), out));
         async function download() {

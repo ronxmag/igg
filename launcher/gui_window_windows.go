@@ -8,6 +8,8 @@ package main
 import (
 	"errors"
 	"image"
+
+	xdraw "golang.org/x/image/draw"
 	"runtime"
 	"sync"
 	"syscall"
@@ -40,6 +42,10 @@ var (
 	pTrackMouseEvent     = user32.NewProc("TrackMouseEvent")
 	pGetSystemMetrics    = user32.NewProc("GetSystemMetrics")
 	pGetWindowRect       = user32.NewProc("GetWindowRect")
+	pSetDpiCtx           = user32.NewProc("SetProcessDpiAwarenessContext") // Windows 10 1703+
+	pSetDPIAware         = user32.NewProc("SetProcessDPIAware")            // Vista+
+	pGetDpiForSystem     = user32.NewProc("GetDpiForSystem")               // Windows 10 1607+
+	pGetDeviceCaps       = gdi32.NewProc("GetDeviceCaps")
 	pCreateCompatibleDC  = gdi32.NewProc("CreateCompatibleDC")
 	pCreateDIBSection    = gdi32.NewProc("CreateDIBSection")
 	pSelectObject        = gdi32.NewProc("SelectObject")
@@ -101,11 +107,21 @@ type winWindow struct {
 	w, h     int
 	onEvent  func(kind, x, y int) bool
 	tracking bool
+	fit      *image.RGBA // HIDPI: reused fitting buffer (only the draw goroutine touches it)
 }
 
 var theWin *winWindow
 
 func (w *winWindow) Present(img *image.RGBA) {
+	if img.Rect.Dx() != w.w || img.Rect.Dy() != w.h { // HIDPI: drawn at a whole scale, fitted to the window's pixels
+		if w.fit == nil || w.fit.Rect.Dx() != w.w || w.fit.Rect.Dy() != w.h {
+			w.fit = image.NewRGBA(image.Rect(0, 0, w.w, w.h))
+		}
+		// ApproxBiLinear: a downscale from the next whole scale stays sharp, and it is about twice as fast as CatmullRom
+		// (review: CatmullRom took ~45 ms a frame at 150 %). Only 125-175 % pay for it; 100/200/300 % draw exactly.
+		xdraw.ApproxBiLinear.Scale(w.fit, w.fit.Rect, img, img.Rect, xdraw.Src, nil)
+		img = w.fit
+	}
 	b := make([]byte, len(img.Pix))
 	for i := 0; i < len(b); i += 4 { // RGBA -> BGRA, already premultiplied
 		b[i], b[i+1], b[i+2], b[i+3] = img.Pix[i+2], img.Pix[i+1], img.Pix[i], img.Pix[i+3]
@@ -150,7 +166,35 @@ func (w *winWindow) show() {
 		uintptr(unsafe.Pointer(&src)), 0, uintptr(unsafe.Pointer(&blend)), 2 /* ULW_ALPHA */)
 }
 
-func signed16(v uintptr) int { return int(int16(uint16(v))) }
+// winDPI is the screen's DPI (96 = 100 %) once setupDPI ran; mouse coordinates arrive in device pixels.
+var winDPI uintptr = 96
+
+// signed16 reads a mouse coordinate from lParam and turns it into window points (HIDPI 1.0.7).
+func signed16(v uintptr) int { return int(int16(uint16(v))) * 96 / int(winDPI) }
+
+// HIDPI (1.0.7): ask Windows for real pixels; draw the frame at the next whole scale up (125-200 % -> 2x, over 200 % ->
+// 3x) and fit it to the window's exact size (785x541 points x DPI/96), so a high-DPI screen gets sharp text and edges at
+// the same size as before instead of a blurred stretched 1x bitmap. GW_UI_SCALE overrides the drawing scale.
+func setupDPI() {
+	if pSetDpiCtx.Find() == nil {
+		pSetDpiCtx.Call(^uintptr(1)) // DPI_AWARENESS_CONTEXT_SYSTEM_AWARE = (HANDLE)-2: Windows stretches the window on a
+		// monitor with another DPI (review: per-monitor awareness without WM_DPICHANGED kept the wrong size there)
+	} else if pSetDPIAware.Find() == nil {
+		pSetDPIAware.Call()
+	}
+	dpi := uintptr(0)
+	if pGetDpiForSystem.Find() == nil {
+		dpi, _, _ = pGetDpiForSystem.Call()
+	} else if pGetDeviceCaps.Find() == nil {
+		dc, _, _ := pGetDC.Call(0)
+		dpi, _, _ = pGetDeviceCaps.Call(dc, 88) // LOGPIXELSX
+		pReleaseDC.Call(0, dc)
+	}
+	if dpi >= 96 && dpi <= 960 {
+		winDPI = dpi
+	}
+	uiScale = scaleFromEnv(min(3, max(1, int((winDPI+95)/96))))
+}
 
 func wndProc(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
 	w := theWin
@@ -203,6 +247,8 @@ func runWindow(w, h int, title string, onEvent func(kind, x, y int) bool, ready 
 	if err := user32.Load(); err != nil {
 		return errNoWindow
 	}
+	setupDPI()
+	w, h = (w*int(winDPI)+48)/96, (h*int(winDPI)+48)/96 // the window in device pixels; Present fits frames to it
 	inst, _, _ := pGetModuleHandleW.Call(0)
 	cls, _ := syscall.UTF16PtrFromString("GodsWarLauncher")
 	ttl, _ := syscall.UTF16PtrFromString(title)

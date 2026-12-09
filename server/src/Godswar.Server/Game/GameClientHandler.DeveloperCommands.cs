@@ -44,6 +44,22 @@ internal sealed partial class GameClientHandler
             return true;
         }
 
+        // IG4 player command (any account): /stats, the client's "More stats" page.
+        if (await HandlePlayerMoreStatsCommandAsync(
+                packet,
+                cancellationToken))
+        {
+            return true;
+        }
+
+        // MAIL-PARCEL player command (any account): /mail, typed or from the Mail window.
+        if (await HandlePlayerMailCommandAsync(
+                packet,
+                cancellationToken))
+        {
+            return true;
+        }
+
         // RANK-DISPLAY player command (any account): /rank.
         if (await HandlePlayerRankDisplayCommandAsync(
                 packet,

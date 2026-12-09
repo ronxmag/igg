@@ -10,6 +10,7 @@ package main
 import (
 	"crypto/sha256"
 	_ "embed"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
 	"os"
@@ -141,3 +142,45 @@ func ensureRuntime(c *Config, force bool) {
 }
 
 const runtimeHelp = "If GodsWar does not start, install \"Microsoft Visual C++ 2005 Service Pack 1 Redistributable Package MFC Security Update\" (x86) from microsoft.com, then open GodsWar again."
+
+// gameScreenSize is the screen as the game sees it (DISPLAY 1.0.7): the 2.51 client is not DPI aware, so Windows shows it
+// the display mode divided by the scaling (1999x1285 for the 3998x2570 Windows 11 VM at 200 %, checked against the game's
+// own full-screen window). The mode comes from EnumDisplaySettings (physical whatever this process's DPI awareness) and the
+// scaling from the user's AppliedDPI, so the answer does not depend on when setupDPI ran.
+func gameScreenSize() (int, int) {
+	var dm [220]byte
+	binary.LittleEndian.PutUint16(dm[68:], 220) // dmSize
+	w, h := 0, 0
+	if p := user32.NewProc("EnumDisplaySettingsW"); p.Find() == nil {
+		if r, _, _ := p.Call(0, ^uintptr(0), uintptr(unsafe.Pointer(&dm[0]))); r != 0 { // ENUM_CURRENT_SETTINGS
+			w, h = int(binary.LittleEndian.Uint32(dm[172:])), int(binary.LittleEndian.Uint32(dm[176:]))
+		}
+	}
+	if w <= 0 || h <= 0 {
+		sw, _, _ := pGetSystemMetrics.Call(0) // SM_CXSCREEN
+		sh, _, _ := pGetSystemMetrics.Call(1) // SM_CYSCREEN
+		w, h = int(sw), int(sh)
+	}
+	dpi := appliedDPI()
+	return w * 96 / dpi, h * 96 / dpi
+}
+
+// appliedDPI: HKCU\Control Panel\Desktop\WindowMetrics AppliedDPI (the scaling the user chose), else GetDpiForSystem, else 96.
+func appliedDPI() int {
+	adv := syscall.NewLazyDLL("advapi32.dll").NewProc("RegGetValueW")
+	if adv.Find() == nil {
+		key, _ := syscall.UTF16PtrFromString(`Control Panel\Desktop\WindowMetrics`)
+		val, _ := syscall.UTF16PtrFromString("AppliedDPI")
+		var v, n uint32 = 0, 4
+		if r, _, _ := adv.Call(0x80000001, uintptr(unsafe.Pointer(key)), uintptr(unsafe.Pointer(val)), 0x10, 0,
+			uintptr(unsafe.Pointer(&v)), uintptr(unsafe.Pointer(&n))); r == 0 && v >= 96 && v <= 960 {
+			return int(v)
+		}
+	}
+	if p := user32.NewProc("GetDpiForSystem"); p.Find() == nil {
+		if d, _, _ := p.Call(); d >= 96 && d <= 960 {
+			return int(d)
+		}
+	}
+	return 96
+}

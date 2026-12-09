@@ -6,7 +6,8 @@ namespace Godswar.Server.Game;
 /// <summary>
 /// W2 F-46 Exchange Mentor / Alcippe (Sparta_052 / Athens_052, function 2, client NpcFunCredit.lua): the captured menu
 /// [49, 50, 51] offers Masters Ethics -> B-Gold (311-313) and Reputation -> B-Gold (314-316), "only once per month".
-/// Reputation is the character's honour balance (medusa_honor_points, the balance the battlefield awarder pays).
+/// Reputation is the character's honour balance (medusa_honor_points), or with reputation.features_use_prestige
+/// (W59) the real Reputation (character_base.prestige, the character window's Repu row).
 /// Prices from the client texts TS311-TS316 / BD3811-BD3816. TS314 says "920 Gold", its result line BD3814 says
 /// "920 B-Gold": B-Gold is paid. One Reputation exchange per realm calendar month (the three tiers share it).
 /// Masters Ethics (F-23, mentor.masters_ethics) pays 311-313 the same way from public.mentor_ethics; switch off = 3802.
@@ -46,6 +47,7 @@ internal sealed partial class GameClientHandler
         }
 
         int result;
+        var usePrestige = ReputationFeatures.UsePrestige; // REPUTATION-FEATURES (W59): read once
         if (subId <= 313)
         {
             result = Godswar.Server.Application.Mentor.MentorPolicy.MastersEthicsOn
@@ -63,12 +65,7 @@ internal sealed partial class GameClientHandler
                     "SELECT used FROM public.finalise2_npc_daily WHERE character_id = @c AND day = @m AND counter = 'rep_bgold' FOR UPDATE;",
                     ("m", month));
                 if (used is int n && n > 0) return ReputationExchangeAlready;
-                var spent = await tx.ScalarAsync("""
-                    UPDATE public.character_base
-                    SET medusa_honor_points = medusa_honor_points - @n, medusa_reward_revision = medusa_reward_revision + 1
-                    WHERE id = @c AND COALESCE(medusa_honor_points, 0) >= @n
-                    RETURNING medusa_honor_points;
-                    """, ("n", offer.Cost));
+                var spent = await tx.ScalarAsync(ReputationFeatures.SpendSql(usePrestige), ("n", offer.Cost));
                 if (spent is null) return ReputationExchangeNotEnough;
                 await tx.ScalarAsync("""
                     INSERT INTO public.finalise2_npc_daily (character_id, day, counter, used) VALUES (@c, @m, 'rep_bgold', 1)
@@ -79,7 +76,8 @@ internal sealed partial class GameClientHandler
             }, ReputationExchangeNotEnough, cancellationToken);
         }
 
-        Console.WriteLine($"[reputation-exchange] character={character.Name} sub={subId} result={result}");
+        Console.WriteLine($"[reputation-exchange] character={character.Name} sub={subId} result={result}" +
+            (subId >= 314 ? $" balance={ReputationFeatures.Column(usePrestige)}" : ""));
         if (subId <= 313 && result == ReputationExchangeNotEnough &&
             Godswar.Server.Application.Mentor.MentorPolicy.MastersEthicsOn)
         {

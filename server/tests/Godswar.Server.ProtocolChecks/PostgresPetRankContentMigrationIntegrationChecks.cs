@@ -145,8 +145,8 @@ internal static class PostgresPetRankContentMigrationIntegrationChecks
                 VALUES (@username)
                 RETURNING id
             ), character_row AS (
-                INSERT INTO public.character_base (account_id, name)
-                SELECT id, @characterName
+                INSERT INTO public.character_base (bag_num, account_id, name)
+                SELECT 4, id, @characterName
                 FROM account
                 RETURNING id
             )

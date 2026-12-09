@@ -45,11 +45,11 @@ internal static partial class FighterLevelSealDurabilityChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession,
                 fighter_job_lv, fighter_job_exp, "SkillPoint",
                 "Money", "Stone", "BindingGold")
-            VALUES (
+            VALUES (4,
                 @accountId, @realmId, @name, 1, 0,
                 @level, 0, 0, 0, 0, @bindingGold)
             RETURNING id;

@@ -20,5 +20,9 @@ internal static class MaskedNames
         Masks.TryGetValue(characterId, out var until) &&
         (DateTimeOffset.UtcNow < until || !Masks.TryRemove(characterId, out _) && false);
 
+    /// <summary>TIMED-ITEMS: when the mask runs out (false once it has).</summary>
+    public static bool TryGetExpiry(int characterId, out DateTimeOffset until) =>
+        Masks.TryGetValue(characterId, out until) && DateTimeOffset.UtcNow < until;
+
     public static string DisplayName(GameCharacter character) => IsMasked(character.Id) ? MaskName : character.Name;
 }

@@ -122,7 +122,7 @@ internal sealed partial class GameClientHandler
             _characterSnapshotBootstrapPending ||
             IsMapTransitionPending;
         var visibilityChanged =
-            HasEquippedFashion(_character) &&
+            HasEquippedFashion(_character) && // DEER-HORN-FASHION: Show governs the horn only while a fashion item is worn
             _character.FashionHidden != fashionHidden;
         var rateLimited =
             visibilityChanged &&
@@ -176,7 +176,8 @@ internal sealed partial class GameClientHandler
             visibilityChanged,
             publishVisibility,
             rateLimited,
-            forceSelfProjection: HasEquippedFashion(_character),
+            forceSelfProjection: HasEquippedFashion(_character) ||
+                Godswar.Server.Application.Items.DeerHornFashion.ShowsLook(_character), // DEER-HORN-FASHION: self look at entry
             cancellationToken: cancellationToken);
 
         if (!requiresDetailFlow)
@@ -256,9 +257,7 @@ internal sealed partial class GameClientHandler
         await SendTalentRankPacketsAsync(skillStates, talentStates, "post-enter", cancellationToken);
         await SendRelationBootstrapAsync(cancellationToken);
         await _session.SendAsync(
-            PacketBuilder.MedusaDesignationInfo(
-                _character.SelectedTitleId,
-                _character.OwnedTitleIds),
+            PacketBuilder.MedusaDesignationInfo(_character),
             cancellationToken,
             "DesignationInfo");
         // RANK-DISPLAY: the client builds its own avatar's rank effects; tell it this character's chosen caps.

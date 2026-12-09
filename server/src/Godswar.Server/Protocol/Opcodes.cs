@@ -65,6 +65,7 @@ internal static class Opcodes
     // MSG_STORAGE_ITEM is bidirectional: the client requests a transfer and
     // the server echoes the same canonical 20-byte descriptor after commit.
     public const ushort WarehouseTransfer = 10059;
+    public const ushort SplitStack = 10058; // ITEM-STACKS: 2.51 MSG_BREAK_ITEM (retail _MSG_BREAK_ITEM), 16-byte C2S, 20-byte S2C
     // Quest protocol family, captured from the reference server on 2026-09-13.
     // Offsets below count from the start of the frame, so "+4" is the first
     // payload word after the 4-byte length+opcode header. 10082 and 10084 are
@@ -257,6 +258,10 @@ internal static class Opcodes
     public const ushort PetRecallRequest = 10241;
     // ITEMS-HERMES (F-55): pet rename, built by the client at 0x69c680: [u32 pet id][char name[32]].
     public const ushort PetRenameRequest = 10242;
+    // O26 (2026-12-04): the Pet window's "Details" button (PetUI.xml MessBtn 810007 = 0xc5c17, client 0x5c4ee0 ->
+    // sender 0x69d720) sends [u16 8][u16 10243][u32 selected pet id] and then opens CPetDetailUI from the client's own
+    // pet record. No reply is read; the server only checks and logs it (it was the most-hit unknown message on live).
+    public const ushort PetDetailsOpened = 10243;
     public const ushort PetOperationResult = 10244;
     public const ushort PetCareState = 10245;
     public const ushort PetExperience = 10261;
@@ -356,6 +361,7 @@ internal static class Opcodes
             SellItem => nameof(SellItem),
             BagItemAction => nameof(BagItemAction),
             WarehouseTransfer => nameof(WarehouseTransfer),
+            SplitStack => nameof(SplitStack),
             PlayerAcceptedQuests => nameof(PlayerAcceptedQuests),
             QuestAction => nameof(QuestAction),
             QuestSelection => nameof(QuestSelection),
@@ -440,6 +446,7 @@ internal static class Opcodes
             PetOwnerMergeStarted => nameof(PetOwnerMergeStarted),
             PetEnergy => nameof(PetEnergy),
             PetOwnerMergeEnded => nameof(PetOwnerMergeEnded),
+            PetDetailsOpened => nameof(PetDetailsOpened), // O26
             PackedPetDetailRequest => nameof(PackedPetDetailRequest),
             PackedPetDetailResponse => nameof(PackedPetDetailResponse),
             PetLevelUpgradeRequest => nameof(PetLevelUpgradeRequest),

@@ -111,13 +111,14 @@ internal static partial class TrainingDummyHostileStatusSkillChecks
                 $"hostile status skill {entry.SkillId} matches published combat content");
         }
 
+        // SKILL-CONTROLS-L6-10: levels 6-10 (85, 325-329, 335) now resolve
+        // through their level-5 entry (SkillControlLevelExtensionChecks);
+        // ids outside the families stay absent.
         Check.True(
             !TrainingDummyHostileStatusSkillCatalog.TryGet(69, out _) &&
-            !TrainingDummyHostileStatusSkillCatalog.TryGet(85, out _) &&
             !TrainingDummyHostileStatusSkillCatalog.TryGet(319, out _) &&
-            !TrainingDummyHostileStatusSkillCatalog.TryGet(325, out _) &&
-            !TrainingDummyHostileStatusSkillCatalog.TryGet(329, out _) &&
-            !TrainingDummyHostileStatusSkillCatalog.TryGet(335, out _),
+            !TrainingDummyHostileStatusSkillCatalog.TryGet(340, out _) &&
+            !TrainingDummyHostileStatusSkillCatalog.TryGet(345, out _),
             "only the bounded Spear/Meteor Injury rank families are admitted");
     }
 

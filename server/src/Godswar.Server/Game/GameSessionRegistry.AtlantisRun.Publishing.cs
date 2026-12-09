@@ -83,7 +83,7 @@ internal sealed partial class GameSessionRegistry
                 if (previous?.InstanceId != stamp.InstanceId)
                 {
                     packets.Add(PacketBuilder.RepetitionSync(
-                        AtlantisClientSceneId, 0, 0, 5, delivery.DailyEntryLimit));
+                        AtlantisClientSceneId, 0, 0, 5, PacketBuilder.RepetitionRosterCapacity)); // PARTY-FIXES
                 }
                 if (previous?.Roster != signature || previous?.InstanceId != stamp.InstanceId)
                 {

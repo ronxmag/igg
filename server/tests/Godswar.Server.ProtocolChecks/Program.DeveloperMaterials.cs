@@ -337,7 +337,7 @@ internal static partial class Program
                 quantity: 101,
                 stackCap: 99,
                 bound: 1,
-                out var plannedBag),
+                out var plannedBag, openSlots: KitBagCapacity.TotalSlots),
             "bag planner can fill one partial stack and allocate additional stacks");
         Check.Equal((short)99, KitBagSlots.GetItem(plannedBag, 2).Stack, "partial native stack is filled first");
         Check.Equal((short)99, KitBagSlots.GetItem(plannedBag, 3).Stack, "new native stack respects cap");
@@ -361,7 +361,7 @@ internal static partial class Program
                 quantity: 2,
                 stackCap: 99,
                 bound: 1,
-                out var rejectedBag),
+                out var rejectedBag, openSlots: KitBagCapacity.TotalSlots),
             "bag planner rejects a quantity that cannot fully fit");
         Check.Equal(nearlyFullBag, rejectedBag, "failed capacity plan is atomic and leaves the bag byte-for-byte unchanged");
     }

@@ -14,6 +14,20 @@ internal sealed partial class GameClientHandler
         }
 
         var current = _character;
+        if (current is null || current.Id != updated.Id)
+        {
+            // MULTICHAR: another character is installed (switch, create, delete on the character screen); the
+            // instance-reconnect recovery the login prepared was for the previous one. Its state must never reach
+            // this character, and this character's own recovery is prepared again on entry.
+            if (_reconnectPreparedForCharacterId is not null)
+            {
+                _pendingInstanceReconnect = null;
+                _unavailableInstanceReconnectMap = null;
+                _positionDirty = false;
+                _reconnectRecoveryStale = true;
+            }
+            _reconnectPreparedForCharacterId = null;
+        }
         if (current is not null && current.Id == updated.Id)
         {
             if (current.RealmId != updated.RealmId)
@@ -50,8 +64,16 @@ internal sealed partial class GameClientHandler
             updated.Quests = current.Quests;
             updated.QuestCompletedIds = current.QuestCompletedIds;
             updated.QuestDailyCompletions = current.QuestDailyCompletions;
+            // BAGS-RETAIL: open bag pages are session state, loaded with the character and changed only by a
+            // Parcel Stone (which sets them before its refresh). Store reloads do not all carry bag_num.
+            updated.BagPages = current.BagPages;
         }
 
+        if (current is not null && current.Id != updated.Id)
+        {
+            PetWardrobeLooks.Forget(current.Id); // WARDROBE-JADES: character switch
+        }
+        PetWardrobeLooks.Track(updated); // WARDROBE-JADES: every install (login, reloads after equip/unequip)
         _character = updated;
     }
 

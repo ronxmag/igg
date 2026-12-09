@@ -195,6 +195,12 @@ internal sealed partial class GameClientHandler
             $"outcome={execution.Disposition} " +
             $"revision={receipt.InventoryRevision} " +
             $"selections=({selectionSummary})");
+        if (receipt.Status == GearEnhancementCommandResultStatus.Succeeded &&
+            execution.Disposition == GearEnhancementExecutionDisposition.Committed) // IG2: new alert (off by default)
+            foreach (var mutation in receipt.Mutations)
+                if (mutation.Role == GearEnhancementCommandItemRole.Gear)
+                    await RaiseCompactItemSystemAlertAsync(Godswar.Server.Application.SystemAlerts.SystemAlertHooks.Enhance,
+                        mutation.AfterCompactItemState, cancellationToken, mutation.BeforeCompactItemState);
     }
 
     private async Task<GearEnhancementExecutionResult>

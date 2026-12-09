@@ -28,7 +28,7 @@
           h("div", null, h("div", { class: "gw-gearui-dolltitle" }, "Kit bag (gear only)"), UI.bag({ rows: at(1).map(byRow), mark: mark(1), onClick: s => pick(1, s) })),
           at(3).length ? h("div", null, h("div", { class: "gw-gearui-dolltitle" }, "Warehouse (gear only)"), UI.bag({ rows: at(3).map(byRow), label: "Box", pages: 9, page: whPage, mark: mark(3), onClick: s => pick(3, s) })) : null));
       }
-      el.append(h("p", { class: "gw-dim" }, "Pick a piece of gear. The menu offers only the attributes IGG's Enhancement guide (2011, acid=229) lists for that slot. New choices use the maximum supported Quartz strength. Existing lower strength is retained until changed; unlevelled stats have no level control. Every amount uses the current gear grade. Writing replaces all of the item's green attributes (the 5th is cleared). The character must be logged out."),
+      el.append(h("p", { class: "gw-dim" }, "Pick a piece of gear. The menu offers only the attributes the official Enhancement guide lists for that slot. New choices use the maximum supported Quartz strength. Existing lower strength is retained until changed; unlevelled stats have no level control. Every amount uses the current gear grade. Writing replaces all of the item's green attributes (the 5th is cleared). The character must be logged out."),
         slots, h("div", { class: "gw-gs-body" }, h("details", { class: "gw-gs-listbox" }, h("summary", null, "All gear as a list"), list), pane));
       let D = null, current = null;
       async function load() {
@@ -51,7 +51,7 @@
         if (current) { const again = D.items.find(x => x.location === current.location && x.slot === current.slot); if (again) { current = again; await open(again); } }
       }
       async function open(it) {
-        const o = await ctx.api("options/" + it.item + "?grade=" + it.row.item_grade);
+        const o = await ctx.api("options/" + it.item + "?grade=" + it.row.item_grade + "&profession=" + (D.character.profession || 0));
         GW.clear(pane).append(h("h2", null, it.name), h("p", { class: "gw-dim" }, (LOC[it.location] || "") + " · IGG type: " + o.guide_type + " · source: " + o.source));
         const picks = [];
         const cur = [1, 2, 3, 4].map(i => ({ id: it.row["attribute" + i], level: it.row["attribute_level" + i] }));
@@ -97,7 +97,9 @@
             await load();
           } catch (e) { if (await GW.writeError(e) === "conflict") await load(); }
         };
-        const quick = h("button", { class: "gw-btnx", type: "button", onclick: () => { picks.length = 0; for (const x of o.options.filter(x => x.levels.length > 1).concat(o.options.filter(x => x.levels.length === 1))) { if (picks.length < 4) picks.push({ key: x.key, level: x.levels[x.levels.length - 1].level }); } draw(); } }, "Quick: best 4 (levelled ones at Lv5 first)");
+        const quick = h("button", { class: "gw-btnx", type: "button", "data-help": "The four stats that suit a " + (D.character.class || "character") + " (" + o.set + " set), each at its top level.",
+          onclick: () => { picks.length = 0; for (const k of o.best) { const x = o.options.find(y => y.key === k); picks.push({ key: k, level: x.levels[x.levels.length - 1].level }); } draw();
+            GW.status((o.set === "magic" ? "Magic" : "Physical") + " set for a " + (D.character.class || "character") + ": " + o.best.map(k => o.options.find(y => y.key === k).name).join(", "), "ok"); } }, "Quick: best 4 for a " + (D.character.class || "character") + " (" + o.set + ")");
         pane.append(rows, h("div", { class: "gw-inv-btns" }, quick, h("button", { class: "gw-btnx", type: "button", disabled: !D.writable || null, onclick: write }, "Write stats")), preview);
         draw();
       }

@@ -335,6 +335,33 @@ internal sealed partial class GameSessionRegistry
         {
             merged = Godswar.Server.Application.World.Content.CorpseLootLimit.AddFixed(merged, gemDrop.ItemId, gemDrop.Quantity);
         }
+        // ENDGAME (the admin 26 Nov): the Isles of the Titans' end-game drops, by the run's difficulty (map 41 only).
+        // AddFixed keeps the corpse at its 16-drop limit (it replaces the lowest table rows), so a full table can lose
+        // ordinary drops to these; TitanIslesLoot rolls at most 6 extras and the boss table is held to 4 rows (titan_isles.py).
+        var titansRun = damage.Monster.Definition.MapId == Godswar.Server.Application.WorldInstances.TitanIslesPolicy.MapId &&
+            TitanIslesDifficultyOf(context.WorldInstanceId) is not null;
+        if (lootKey is not null && titansRun &&
+            Godswar.Server.Application.WorldInstances.TitanIslesPolicy.DropsOn &&
+            TitanIslesDifficultyOf(context.WorldInstanceId) is { } titanDifficulty)
+        {
+            foreach (var (titanItem, titanQuantity) in Godswar.Server.Application.World.Content.TitanIslesLoot.Roll(
+                         damage.Monster.Definition, titanDifficulty.Tier, deathEventId))
+            {
+                merged = Godswar.Server.Application.World.Content.CorpseLootLimit.AddFixed(merged, titanItem, titanQuantity);
+            }
+        }
+        // HEMLOCK (the admin 28 Nov): Hemlock Island's boss rewards (the two mini-bosses and the Hydra; map 43 runs only).
+        // At most 7 extras on the Hydra, whose table is held to 4 rows (tools/hemlock-instance), so the corpse stays <= 16.
+        var hemlockRun = damage.Monster.Definition.MapId == Godswar.Server.Application.WorldInstances.HemlockIslePolicy.MapId &&
+            IsHemlockIsleRun(context.WorldInstanceId);
+        if (lootKey is not null && hemlockRun && Godswar.Server.Application.WorldInstances.HemlockIslePolicy.DropsOn)
+        {
+            foreach (var (hemlockItem, hemlockQuantity) in Godswar.Server.Application.World.Content.HemlockIsleLoot.Roll(
+                         damage.Monster.Definition, deathEventId))
+            {
+                merged = Godswar.Server.Application.World.Content.CorpseLootLimit.AddFixed(merged, hemlockItem, hemlockQuantity);
+            }
+        }
         if (mermaidStone)
         {
             merged = Godswar.Server.Application.World.Content.CorpseLootLimit.AddFixed(
@@ -388,6 +415,19 @@ internal sealed partial class GameSessionRegistry
             out var withheld,
             out var filtered,
             corpsePages);
+        if (titansRun || hemlockRun) // HEMLOCK: every drop on Hemlock Island is bound too, code rewards first
+        {
+            // the admin 27 Nov (console ei7): every drop on the Isles of the Titans is bound. The corpse's ground loot carries the
+            // bind flag; pickup (PickupMonsterLootAsync) forces bound = 1 for it, single pick and Pick All alike.
+            // The code rewards go FIRST so they land on page 1 of a paged corpse (a lord's table can fill the 8 slots of
+            // page 1 and push a late code drop onto page 2, easy to miss).
+            var titanTable = tableDrops.Select(static drop => drop.LootIndex).ToHashSet();
+            rolled =
+            [
+                .. rolled.Where(drop => !titanTable.Contains(drop.LootIndex)).Select(static drop => drop with { BoundOnPickup = true }),
+                .. rolled.Where(drop => titanTable.Contains(drop.LootIndex)).Select(static drop => drop with { BoundOnPickup = true })
+            ];
+        }
         if (withheld > 0)
         {
             Console.WriteLine($"[atlantis] mermaid kill Morning Dew withheld monster={damage.ObjectId} death={deathEventId:N}");
@@ -410,6 +450,8 @@ internal sealed partial class GameSessionRegistry
                 : godGem is { } gg && extra.ItemId == gg ? "god-gem"
                 : medal is { } md && extra.ItemId == md.ItemId ? "medal" // B22 G2
                 : sanctumGem is { } sg && extra.ItemId == sg.ItemId ? "sanctum-gem" // B22 G2
+                : damage.Monster.Definition.MapId == Godswar.Server.Application.WorldInstances.TitanIslesPolicy.MapId ? "titans"
+                : damage.Monster.Definition.MapId == Godswar.Server.Application.WorldInstances.HemlockIslePolicy.MapId ? "hemlock"
                 : "season";
             Console.WriteLine(
                 $"[{tag}] {tag} drop monster={damage.ObjectId} template={damage.Monster.Definition.TemplateKey} item={extra.ItemId} death={deathEventId:N}");
@@ -509,6 +551,40 @@ internal sealed partial class GameSessionRegistry
         }
     }
 
+    /// <summary>
+    /// IG6 (2026-11-25): the client opened this drop (C2S 10050, answered by S2C 10050). Only an opened drop can be
+    /// claimed by item id alone on 10056; see <see cref="GroundLootClaim"/>.
+    /// </summary>
+    internal void MarkMonsterLootOpened(
+        ClientSession session,
+        uint monsterObjectId,
+        int dropIndex)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        if (monsterObjectId == 0 || dropIndex < 0 ||
+            !_sessions.TryGetValue(session, out var context))
+        {
+            return;
+        }
+
+        var key = new MonsterLootRuntimeKey(
+            context.WorldInstanceId,
+            monsterObjectId);
+        if (!_monsterLoot.TryGetValue(key, out var state) ||
+            state.ClaimantCharacterId != context.CharacterId)
+        {
+            return;
+        }
+
+        lock (state.Gate)
+        {
+            if (state.Entries.ContainsKey(dropIndex))
+            {
+                state.Opened.Add((state.Pages.PageNumber, dropIndex));
+            }
+        }
+    }
+
     internal bool TryReserveMonsterLootPickup(
         ClientSession session,
         uint monsterObjectId,
@@ -592,7 +668,13 @@ internal sealed partial class GameSessionRegistry
                     hasGroundKey &&
                     key.High == groundKeyHigh &&
                     key.Low == groundKeyLow;
-                if (matchesKey || entry.Value.ItemId == itemId)
+                bool opened;
+                lock (state.Gate)
+                {
+                    opened = state.Opened.Contains((state.Pages.PageNumber, entry.Key));
+                }
+
+                if (GroundLootClaim.Accepts(matchesKey, entry.Value.ItemId == itemId, opened))
                 {
                     candidates.Add((pair.Key, state, entry.Key));
                 }
@@ -903,6 +985,9 @@ internal sealed partial class GameSessionRegistry
         /// <summary>The current 10029 page, by page-local pickup index (LOOT PAGING: later pages stay hidden).</summary>
         public Dictionary<int, MonsterLootEntry> Entries => Pages.Current;
         public Dictionary<int, Guid> Pending { get; } = [];
+
+        /// <summary>IG6: (page number, page-local drop index) the claimant opened with C2S 10050. Under <see cref="Gate"/>.</summary>
+        public HashSet<(int Page, int Index)> Opened { get; } = [];
     }
 
     private sealed record PreparedMonsterLoot(

@@ -49,6 +49,15 @@ internal sealed partial class GameClientHandler
             _session.Disconnect();
             return false;
         }
+        if (!_registry.IsCharacterClaimConsistent(accountId, _session, characterId))
+        {
+            // MULTILOGIN: the 10006 claim and the character taking the checkpoint must be the same, and no other
+            // window of the account may hold it.
+            Console.WriteLine(
+                $"[multilogin] checkpoint refused account={accountId} character={characterId}: claim mismatch");
+            _session.Disconnect();
+            return false;
+        }
 
         var ownership = await _characterCheckpoints.AcquireAsync(
             accountId,

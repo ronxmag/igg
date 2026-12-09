@@ -16,7 +16,10 @@ internal static class WorldBossCatalogChecks
         };
 
         Check.Equal(TimeSpan.FromHours(12), catalog.RespawnInterval, "world bosses refresh twice daily");
-        var firstBoss = catalog.Definitions[0];
+        // MR4: four bosses take a per-boss Server rates time (2008 timers); the published interval applies to the rest
+        Check.Equal(TimeSpan.FromHours(3), catalog.ResolveRespawnInterval(3, catalog.Definitions.First(d => d.MapId == 3).TemplateKey,
+            TimeSpan.FromSeconds(10)), "MR4: Boar King Tomas (map 3) returns after its 2008 3 hours");
+        var firstBoss = catalog.Definitions.First(d => WorldBossRespawn.Override(d.MapId) is null);
         Check.Equal(
             firstBoss.RespawnInterval,
             catalog.ResolveRespawnInterval(

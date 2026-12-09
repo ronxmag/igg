@@ -137,6 +137,78 @@ internal static class InventorySortPlanner
         return swaps;
     }
 
+    /// <summary>W52: drag <see cref="Source"/> onto <see cref="Destination"/> (the same-item merge a drag does).</summary>
+    internal readonly record struct Merge(int Source, int Destination);
+
+    /// <summary>
+    /// W52 (the admin 26 Nov, od1): the merges that combine part-stacks of the same item before the sort. Two cells combine
+    /// only under <see cref="ItemStackRule.CanMerge"/> (same item id, same binding, same appended attributes, sockets,
+    /// item experience, expiry and no linked sealed pet) and a stack never goes above its cap (the template's Overlap,
+    /// never above 99). Full stacks stay as they are. Each step drags the smallest part-stack onto the largest one, so
+    /// 40 + 30 becomes 70, and 70 + 50 becomes 99 + 21. Returns the steps in order; the entries are not changed.
+    /// </summary>
+    public static IReadOnlyList<Merge> PlanMerges(IReadOnlyList<string> entries, Func<CompactItemEntry, short> capOf)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        ArgumentNullException.ThrowIfNull(capOf);
+        var parsed = entries.Select(CompactItemEntry.Parse).ToArray();
+        var merges = new List<Merge>();
+        foreach (var group in Enumerable.Range(0, parsed.Length)
+                     .Where(slot => !parsed[slot].IsEmpty && parsed[slot].Stack >= 1)
+                     .GroupBy(slot => parsed[slot].Id))
+        {
+            var cap = ItemStackRule.ClampCap(capOf(parsed[group.First()]));
+            if (cap <= 1)
+            {
+                continue;
+            }
+
+            // Part-stacks of one id, split into classes of cells that really are one stack.
+            var classes = new List<List<int>>();
+            foreach (var slot in group.Where(slot => parsed[slot].Stack < cap))
+            {
+                var home = classes.FirstOrDefault(known => ItemStackRule.CanMerge(parsed[known[0]], parsed[slot]));
+                if (home is null)
+                {
+                    classes.Add([slot]);
+                }
+                else
+                {
+                    home.Add(slot);
+                }
+            }
+
+            foreach (var open in classes)
+            {
+                while (open.Count > 1)
+                {
+                    var destination = open.OrderByDescending(slot => parsed[slot].Stack).ThenBy(slot => slot).First();
+                    var source = open.Where(slot => slot != destination)
+                        .OrderBy(slot => parsed[slot].Stack).ThenByDescending(slot => slot).First();
+                    if (!ItemStackRule.TryMerge(parsed[source], parsed[destination], cap, out var sourceAfter, out var destinationAfter))
+                    {
+                        break;
+                    }
+
+                    merges.Add(new Merge(source, destination));
+                    parsed[source] = sourceAfter;
+                    parsed[destination] = destinationAfter;
+                    if (sourceAfter.IsEmpty || sourceAfter.Stack >= cap)
+                    {
+                        open.Remove(source);
+                    }
+
+                    if (destinationAfter.Stack >= cap)
+                    {
+                        open.Remove(destination);
+                    }
+                }
+            }
+        }
+
+        return merges;
+    }
+
     /// <summary>Applies a plan to a copy of the entries (used by tests and to mirror the stored state).</summary>
     public static string[] Apply(IReadOnlyList<string> entries, IEnumerable<Swap> swaps)
     {

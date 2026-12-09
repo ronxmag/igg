@@ -387,7 +387,8 @@ internal static partial class KitBagItemMoveDurableHandlerChecks
             int characterId,
             int sourceSlot,
             int destinationSlot,
-            CancellationToken cancellationToken = default)
+            CancellationToken cancellationToken = default,
+        bool mergeStacks = false)
         {
             cancellationToken.ThrowIfCancellationRequested();
             MoveCount++;

@@ -24,6 +24,21 @@ internal sealed partial class GameClientHandler
 
         if (TryReadStorageItemEquipmentBagTransfer(packet.Payload, out var equipmentSlot, out var bagSlot))
         {
+            // BAGS-RETAIL: a bag cell on a locked page is always empty, so it can only be an unequip target.
+            if (!KitBagCapacity.IsOpen(bagSlot, _character.BagPages))
+            {
+                Console.WriteLine($"[bags] unequip refused: character={_character.Name} cell={bagSlot} is on a locked bag page (pages={_character.BagPages})");
+                if (packet.ClientOperationId is { } lockedTransferId && _session.IsSecure)
+                {
+                    await RejectUnsupportedDurableEquipmentBagTransferAsync(equipmentSlot, bagSlot, lockedTransferId, cancellationToken);
+                }
+                else
+                {
+                    await SendEquipmentBagTransferRejectionRefreshAsync(equipmentSlot, bagSlot, cancellationToken);
+                }
+                return;
+            }
+
             if (packet.ClientOperationId is { } transferOperationId)
             {
                 if (_session.IsSecure &&
@@ -107,6 +122,22 @@ internal sealed partial class GameClientHandler
 
         if (TryReadStorageItemKitBagMove(packet.Payload, out var moveSourceSlot, out var moveDestinationSlot))
         {
+            // BAGS-RETAIL: nothing moves onto a locked bag page (the source there is always empty).
+            if (!KitBagCapacity.IsOpen(moveDestinationSlot, _character.BagPages) ||
+                !KitBagCapacity.IsOpen(moveSourceSlot, _character.BagPages))
+            {
+                Console.WriteLine($"[bags] move refused: character={_character.Name} {moveSourceSlot}->{moveDestinationSlot} touches a locked bag page (pages={_character.BagPages})");
+                if (packet.ClientOperationId is { } lockedMoveId && _session.IsSecure)
+                {
+                    await RejectUnsupportedDurableKitBagItemMoveAsync(lockedMoveId, cancellationToken);
+                }
+                else
+                {
+                    await SendKitBagRefreshAsync(cancellationToken);
+                }
+                return;
+            }
+
             if (packet.ClientOperationId is { } moveOperationId)
             {
                 if (_session.IsSecure &&
@@ -486,6 +517,10 @@ internal sealed partial class GameClientHandler
                     cancellationToken,
                     "RejectedStorageActualKitBagIndexRefresh");
             }
+            if (equipmentSlot == EquipmentSlots.Create)
+            {
+                await RefreshWardrobeLookAsync("unequip-destination-mismatch", cancellationToken); // WARDROBE-JADES
+            }
             return;
         }
 
@@ -522,6 +557,11 @@ internal sealed partial class GameClientHandler
             cancellationToken,
             "EquipmentEffectVisibility");
         await BroadcastEquipmentRefreshAsync("unequip", cancellationToken);
+        if (equipmentSlot == EquipmentSlots.Create &&
+            !Godswar.Server.Application.Items.DeerHornFashion.IsDeerHorn(previousItemId)) // DEER-HORN-FASHION: no pet look to undo
+        {
+            await RefreshWardrobeLookAsync("unequip", cancellationToken); // WARDROBE-JADES: back to the real look
+        }
     }
 
     internal static int ResolveMovedKitBagDestination(

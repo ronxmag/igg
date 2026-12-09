@@ -53,6 +53,16 @@ static int gwW, gwH;
 
 static GWDelegate *gwDel;
 
+// ICON (1.0.6): the Dock icon at run time, from the embedded PNG, so a Mac whose app bundle predates the bundle icon
+// (players who updated in place from 1.0.5 or older) still shows the GodsWar "G".
+void gwuiSetIcon(const void *png, int n) {
+	@autoreleasepool {
+		[NSApplication sharedApplication];
+		NSImage *im = [[NSImage alloc] initWithData:[NSData dataWithBytes:png length:n]];
+		if (im != nil) NSApp.applicationIconImage = im;
+	}
+}
+
 void gwuiRun(int w, int h, const char *title) {
 	@autoreleasepool {
 		gwW = w; gwH = h;
@@ -105,6 +115,14 @@ void gwuiPresent(const void *rgba, int w, int h) {
 
 // gwuiScale: the highest backing scale of the attached screens (2 on a Retina Mac), so the window stays sharp
 // wherever it is dragged; on a 1x screen macOS scales the 2x frame down.
+// DISPLAY 1.0.7: the main screen's usable size in points (menu bar and Dock taken off).
+void gwuiScreenPoints(int *w, int *h) {
+	@autoreleasepool {
+		NSRect r = NSScreen.mainScreen ? NSScreen.mainScreen.visibleFrame : NSZeroRect;
+		*w = (int)r.size.width; *h = (int)r.size.height;
+	}
+}
+
 int gwuiScale(void) {
 	CGFloat s = 1;
 	for (NSScreen *sc in NSScreen.screens) if (sc.backingScaleFactor > s) s = sc.backingScaleFactor;

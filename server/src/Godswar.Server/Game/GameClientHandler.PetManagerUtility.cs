@@ -93,10 +93,7 @@ internal sealed partial class GameClientHandler
         {
             return PetManagerProtocol.GenderNoPetResultSubId;
         }
-        if (!pet.IsBound)
-        {
-            return PetManagerProtocol.GenderUnboundPetResultSubId;
-        }
+        // PET-UNBOUND (the admin 26 Nov): unbound pets may change gender too.
         if (pet.ActivityState != "owned" ||
             pet.ContributesToCharacter)
         {
@@ -261,12 +258,17 @@ internal sealed partial class GameClientHandler
                     {
                         return false;
                     }
-                    await _session.SendAsync(
-                        PacketBuilder.PetGenderRefresh(
+                    // PET-UNBOUND: no 10286 while summoned (false
+                    // level-up line); see SendPetRecordRefreshAsync.
+                    await SendPetRecordRefreshAsync(
+                        pet,
+                        pets,
+                        current => PacketBuilder.PetGenderRefresh(
                             RequirePetContent(),
-                            pet),
-                        cancellationToken,
-                        "DurablePetGenderRefresh");
+                            current),
+                        "DurablePetGender",
+                        allowCycle: true,
+                        cancellationToken);
                     break;
             }
         }

@@ -147,7 +147,8 @@ internal static class InstanceRosterPanelChecks
             RosterCharacterId(afterDrop, 1) == MemberCharacterId &&
             ReadName(afterDrop, 1) == member.Name &&
             RosterLevel(afterDrop, 1) == member.Level &&
-            afterDrop[8 + MemberBytes + 41] == member.Profession &&
+            afterDrop[8 + MemberBytes + 39] == member.Profession && // PARTY-FIXES: class at +39
+            afterDrop[8 + 41] == 1 && afterDrop[8 + MemberBytes + 41] == 0 &&
             RosterState(afterDrop, 0) == 1 &&
             RosterState(afterDrop, 1) == 0,
             "a dropped member stays on the published roster as offline");

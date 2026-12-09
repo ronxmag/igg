@@ -26,6 +26,45 @@ internal sealed partial class MonsterMapRuntime
         }
     }
 
+    public bool TryScheduleRespawn(uint objectId, DateTimeOffset respawnAt) // IG3
+    {
+        lock (_gate)
+        {
+            if (!_monsters.TryGetValue(objectId, out var monster) || monster.IsAlive ||
+                monster.RespawnPolicy != MonsterRespawnPolicy.Timed)
+            {
+                return false;
+            }
+
+            var at = respawnAt.ToUniversalTime();
+            if (monster.IsSpawned && (monster.DespawnAt is null || monster.DespawnAt > at))
+            {
+                monster.DespawnAt = at;
+            }
+
+            monster.RespawnAt = at;
+            return true;
+        }
+    }
+
+    public bool TryRetireForRespawn(uint objectId) // IG3
+    {
+        lock (_gate)
+        {
+            if (!_monsters.TryGetValue(objectId, out var monster) || !monster.IsAlive || !monster.IsSpawned ||
+                monster.RespawnPolicy != MonsterRespawnPolicy.Timed)
+            {
+                return false;
+            }
+
+            monster.AggroCharacterId = null;
+            monster.FirstHitCharacterId = null;
+            monster.DamageThreat = [];
+            monster.RetireRequested = true;
+            return true;
+        }
+    }
+
     public bool TrySetCorpseDespawnAt(
         uint objectId,
         uint expectedSpawnGeneration,

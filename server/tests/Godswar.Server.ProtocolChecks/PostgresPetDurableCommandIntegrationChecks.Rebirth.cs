@@ -68,32 +68,9 @@ internal static partial class
             fixture.CharacterId,
             petId);
 
-        var restrictedEnvelope = CreatePetRebirthEnvelope(
-            subject,
-            secureCorrelation,
-            Guid.NewGuid(),
-            checked((int)PetItemCatalog.RebornHarpyia));
-        var rejected = await executor.ExecuteAsync(restrictedEnvelope);
-        var rejectedReplay = await restarted.ExecuteAsync(
-            restrictedEnvelope);
-        var afterRestrictedRejection = await ReadPetRebirthStateAsync(
-            dataSource,
-            fixture.CharacterId,
-            petId);
-        Check.True(
-            rejected.Disposition ==
-                PetDurableExecutionDisposition.TerminalRejected &&
-            rejected.Receipt?.Status ==
-                PetDurableReceiptStatus
-                    .PetRebirthRestrictedRequiresBound &&
-            rejectedReplay.Disposition ==
-                PetDurableExecutionDisposition.Duplicate &&
-            rejectedReplay.Receipt == rejected.Receipt,
-            "restricted rebirth spirit durably rejects an unbound pet");
-        AssertPetRebirthValueUnchanged(
-            before,
-            afterRestrictedRejection,
-            "restricted rebirth rejection");
+        // PET-UNBOUND (the admin 26 Nov): Reborn Harpyia no longer requires a
+        // bound pet, so the former unbound-pet rejection step is gone; the
+        // planner check covers the restricted variant on an unbound pet.
 
         var operationId = Guid.NewGuid();
         var envelope = CreatePetRebirthEnvelope(
@@ -145,15 +122,15 @@ internal static partial class
             after,
             receipt.RebirthGrowth);
         Check.True(
-            after.RebirthAuditCount == 2 &&
+            after.RebirthAuditCount == 1 &&
             after.RebirthCommittedAuditCount == 1 &&
-            after.RebirthRejectedAuditCount == 1 &&
+            after.RebirthRejectedAuditCount == 0 &&
             after.ConsumedStackCount == 2 &&
             after.ConsumedQuantity ==
                 PetRebirthGrowthPolicy.RequiredSpiritCount &&
-            after.CommandAuditCount == 2 &&
-            after.CommandInboxCount == 2 &&
-            after.CommandOutboxCount == 2 &&
+            after.CommandAuditCount == 1 &&
+            after.CommandInboxCount == 1 &&
+            after.CommandOutboxCount == 1 &&
             after.InventoryLedgerCount == 2 &&
             after.InventoryReasonCount == 2,
             "rebirth retains command, pet, split-stack inventory, inbox, and outbox evidence");
