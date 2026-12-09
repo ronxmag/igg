@@ -110,7 +110,6 @@ internal sealed partial class GameSessionRegistry
         {
             return PvpEligibilityResult.Denied(PvpEligibilityFailure.SafeZone);
         }
-
         if (!ArenaFeatureGates.DuelArenaPvp ||
             !DuelArenaCombatArea.Contains(
                 attacker.CurrentMap,
