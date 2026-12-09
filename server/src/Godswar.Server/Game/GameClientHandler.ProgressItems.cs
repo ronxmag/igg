@@ -128,35 +128,12 @@ internal sealed partial class GameClientHandler
             {
                 if (StatusItemPolicy.TryResolve(RequireItemContent().Templates, evidence.ItemTemplateId, out var statusItem))
                 {
-                    var now = DateTimeOffset.UtcNow;
-                    var previousPeaceUntil = _character.PeaceUntil;
-                    var appliesPeace = StatusItemPolicy.IsPeace(evidence.ItemTemplateId);
-                    if (appliesPeace)
-                    {
-                        // Set protection before publication so PvP-map wire
-                        // projection can suppress the client-blocking icon.
-                        _character.PeaceUntil = now + statusItem.Duration;
-                    }
-
-                    var applied = await _registry.ApplyRuntimeStatusAndPublishAsync(
-                        _session,
-                        statusItem,
-                        now,
-                        "status-item",
-                        token);
-                    if (appliesPeace && !applied)
-                    {
-                        _character.PeaceUntil = previousPeaceUntil;
-                    }
-                    else if (appliesPeace &&
-                             _registry.TrainingDummySpawnPkMode(_character) == 1)
-                    {
-                        // Refresh remote player objects: existing viewers must
-                        // receive hostile PK mode after peace is used on a PvP map.
-                        await BroadcastEquipmentRefreshAsync(
-                            "peace-status-pvp-map",
-                            token);
-                    }
+                    var appliedAt = DateTimeOffset.UtcNow;
+                    var applied = await _registry.ApplyRuntimeStatusAndPublishAsync(_session, statusItem, appliedAt,
+                        "status-item", token);
+                    // TIMED-ITEMS: peace only when the status really went on, stored on wall-clock time.
+                    if (applied && StatusItemPolicy.IsPeace(evidence.ItemTemplateId))
+                        await StorePeaceAsync(evidence.ItemTemplateId, statusItem, appliedAt + statusItem.Duration, token);
                 }
             }
             else if (firstCommit && evidence.Kind == ProgressItemKind.Sigil)
