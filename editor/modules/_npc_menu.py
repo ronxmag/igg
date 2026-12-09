@@ -164,6 +164,7 @@ def save_draft(ctx, labels, version):
             clean[k] = v              # same as the client = no change
     new = {"labels": dict(sorted(clean.items())), "client": doc.get("client"), "built": doc.get("generated"),
            "saved_at": common.now_iso()}
+    common.stage_point("file", "next_client_update", target="NPC option text draft", action="NPC words")
     path = draft_path(ctx)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".npc-menu-")

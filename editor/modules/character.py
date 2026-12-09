@@ -18,9 +18,11 @@ Where the rules come from (reborn source src/Godswar.Server, commit b85a1244, an
     PacketText.DecodeLoginName does not undo, GodsWar-VPS/signup/README.md), rename, entitlements and deletion.
   * deleting a character the game's way = the server's own compatibility delete
     (State/PostgresGameStore.CharacterLifecycle.cs DeleteCharacterAsync): lifecycle_state 'deleted', restorable for
-    30 days, purged 7 days later (State/CharacterLifecycleState.cs), account_realm.character_lifecycle_version + 1,
+    30 days in the game's own terms (State/CharacterLifecycleState.cs), account_realm.character_lifecycle_version + 1,
     the accounts mirror for realm 1 (Tempest); refused when the durable lifecycle stream has started for the account.
-    Restore mirrors PostgresCharacterLifecycleCommandExecutor.Mutations.cs RestoreCharacterAsync.
+    Restore mirrors PostgresCharacterLifecycleCommandExecutor.Mutations.cs RestoreCharacterAsync, but at ANY age
+    (NODELETE, the admin 26 Nov: nothing deletes a character by itself; restore_until / purge_after are shown, not enforced).
+    Only "Delete permanently" (a typed confirm, a full backup, Restore from Deleted completely) removes one for good.
   * deleting an ACCOUNT for good = the same cascade the server's purge uses (DELETE ... ON DELETE CASCADE); refused
     while the account is online and while evidence rows (settlements, claims, guild leadership, sealed pets, titles)
     reference it - those foreign keys are RESTRICT, and evidence is never deleted by the editor.
@@ -35,11 +37,13 @@ import os
 import re
 
 from . import common
-from .common import Bad, Refused, NotFound, Conflict, OnlineRefused, lit, ident
+from .common import Bad, Refused, NotFound, Conflict, NameTaken, OnlineRefused, lit, ident
 
 from . import _account_holds as AH       # W4A: soft delete, user-name holds, e-mail verification reset
 from . import _account_purge as AP       # W23: delete an account completely + Restore from its backup
 from . import _character_identity as CI  # W4A: faction / gender / class change, hair + face, legal limits
+from . import _character_base_stats as CBS  # B9: base max HP / MP, their defaults, what adds on top, reset
+from . import _character_look3d as LOOK3D  # B8: 3D hair / face preview (client avatar parts)
 
 try:
     from . import accounts as ACC          # the framework's Accounts module: verifier(), create/password/edit/ban
@@ -113,6 +117,59 @@ GAME_USER_RULE = "4-16 characters: lower-case letters a-z and digits 0-9 (the ga
 # but may be cut off in narrow windows - the page warns, it does not refuse.
 CHAR_NAME_RX = re.compile(r"^[A-Za-z0-9_\-\.](?:[A-Za-z0-9_\-\. ]{0,29}[A-Za-z0-9_\-\.])?$")
 CHAR_NAME_RULE = "1-31 ASCII letters, digits, _ - . or inner spaces"
+# CHARNAMES (25 Nov): a NEW name given while restoring follows the game's create screen: 4-8 characters (the edit box
+# takes 8, LoginUI.xml EditName MaxText="8"; GodsWar.exe 0x5ed622 refuses under 4 bytes with NameDemand "Name should be
+# 4-8 letters"), the same characters as CHAR_NAME_RX, and no ACTIVE character may have it in any case
+# (ux_character_base_active_name_ci). Deleted characters never hold a name.
+CREATE_NAME_MIN, CREATE_NAME_MAX = 4, 8
+CREATE_NAME_RULE = "4-8 ASCII letters, digits, _ - . or inner spaces (the game's create screen)"
+
+
+def _active_holder(pg, name, exclude=()):
+    """The ACTIVE character (any account) whose name equals `name` ignoring case, or None. Deleted characters do not
+    count: the live index ux_character_base_active_name_ci covers active rows only. SOFTDEL-NAMES: nor do the characters
+    of a soft-deleted account (name_released_at set)."""
+    return pg.json("(SELECT json_build_object('id', c.id, 'name', c.name) FROM character_base c WHERE %s "
+                   "AND lower(c.name) = lower(%s) AND c.id NOT IN (%s) ORDER BY c.id LIMIT 1)" % (
+                       AH.name_held("c"), lit(name), _ids_or_none(exclude)))
+
+
+def _ids_or_none(ids):
+    """An id list for NOT IN (...); -1 when empty (NOT IN (NULL) would match nothing at all)."""
+    return ", ".join(str(int(x)) for x in ids) or "-1"
+
+
+def _new_name_problem(pg, name, exclude=()):
+    """(clean name, None) when `name` may be given to a character being restored, else (clean name, why)."""
+    s = str(name or "").strip()
+    if not CREATE_NAME_MIN <= len(s) <= CREATE_NAME_MAX or not CHAR_NAME_RX.match(s):
+        return s, "a new name is %s (got %r)" % (CREATE_NAME_RULE, name)
+    hold = _active_holder(pg, s, exclude)
+    if hold:
+        return s, "the name %s is taken by character #%s %s (names are unique without regard to case)" % (s, hold["id"], hold["name"])
+    return s, None
+
+
+def _suggest_name(pg, base, exclude=(), also=()):
+    """The first free name2, name3, ... (cut to fit 8 characters) that no ACTIVE character has in any case and that is not
+    in `also` (names already chosen in the same restore)."""
+    base = re.sub(r"[^A-Za-z0-9_\-\. ]", "", str(base or "")).strip() or "Hero"
+    # every candidate starts with the first 3 characters of base (a 5-digit tail cuts base to 3), so this prefix
+    # finds every active name a candidate could clash with
+    pre = base[:CREATE_NAME_MAX - 5].rstrip().lower()
+    like = pre.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    ex = _ids_or_none(exclude)
+    used = set(pg.json("(SELECT coalesce(json_agg(lower(c.name)), '[]') FROM character_base c WHERE %s "
+                       "AND lower(c.name) LIKE %s AND c.id NOT IN (%s))" % (AH.name_held("c"), lit(like), ex)) or [])
+    used |= {str(x).lower() for x in also}
+    for n in range(2, 100000):
+        tail = str(n)
+        cand = (base[:CREATE_NAME_MAX - len(tail)].rstrip() + tail)
+        if len(cand) < CREATE_NAME_MIN:
+            cand = (base + "0" * CREATE_NAME_MIN)[:CREATE_NAME_MIN - len(tail)] + tail
+        if CHAR_NAME_RX.match(cand) and cand.lower() not in used:
+            return cand
+    return None
 TEXT_COLS = {"name", "gender"}
 
 # character_base columns this page edits: kind, and whether the field is "advanced" (edit_advanced in write_rules)
@@ -127,6 +184,7 @@ EDIT = {
     "Map": "int", "Pos_X": "float", "Pos_Z": "float",
     "hair_style": "int", "face_shap": "int", "pet_shed_capacity": "int", "selected_title_id": "int",
     "consortia_contribute": "int",
+    "bag_num": "int",  # BAGS-RETAIL: open bag pages 1-4, applies at next login
 }
 ADVANCED = {"MaxHP", "MaxMP", "consortia_contribute"}
 
@@ -203,7 +261,7 @@ def sheet(ctx, cid):
                        "advanced": col in ADVANCED, "why": f.get("why") or "", "live": col in common.LIVE_FIELDS,
                        "min": f.get("min"), "max": f.get("max")}
     for col in ("profession", "camp", "prestige", "earl_rank", "consortia", "guild_duty", "consortia_job", "warehouse_capacity",
-                "holy_suit_points", "GM", "Register_time", "LastLogin_time", "lifecycle_state", "bag_num", "store_num"):
+                "holy_suit_points", "GM", "Register_time", "LastLogin_time", "lifecycle_state", "store_num"):
         f = common.GLOSSARY.field("character_base", col)
         fields[col] = {"label": f.get("label") or col, "editable": False, "why": f.get("why") or "", "live": False}
     acct = r.get("account") or {}
@@ -228,9 +286,44 @@ def sheet(ctx, cid):
         "limits": _limits(ctx, b),
         "looks": {"hair": CI.hair_sets(b.get("gender")), "hair_by_gender": {g: CI.hair_sets(g) for g in ("male", "female")},
                   "faces": CI.FACES, "sheet": CI.SHEET, "male_only_hair": sorted(CI.MALE_ONLY_HAIR),
-                  "female_only_hair": sorted(CI.FEMALE_ONLY_HAIR)},
+                  "female_only_hair": sorted(CI.FEMALE_ONLY_HAIR), "in_game_set": _in_game_set(),
+                  "can_build_3d": LOOK3D.can_build()},
+        # B9: base stats, their creation defaults (same for every class), what the game adds on top, reset values
+        "base_stats": CBS.describe(b),
         "identity": {"classes": CI.CLASSES, "camps": CI.CAMPS},
     }
+
+
+def _in_game_set():
+    """"old" or "new": the avatar set the game client draws (static/graphics/models.json avatar_set, from config.ini)."""
+    try:
+        from . import graphics
+        return ((graphics._static_json("models.json") or {}).get("avatar_set") or {}).get("in_game") or "old"
+    except Exception:          # noqa: BLE001 - no models.json: the shipped client draws the old set
+        return "old"
+
+
+@M.get("look3d")
+def look3d(ctx):
+    """GET /api/m/character/look3d?set=old|new&gender=male|female&hair=N&face=N - B8: the 3D model (.glb, base64) of a
+    new character's starting outfit with this hair and face, for the hair / face pop-up. Read-only; built from the
+    client's avatar parts on first use and cached (modules/_character_look3d.py)."""
+    set_ = (ctx.q("set") or "old").strip().lower()
+    gender = (ctx.q("gender") or "male").strip().lower()
+    hair, face = ctx.qint("hair", 0, 0, 9999), ctx.qint("face", 0, 0, 9)
+    note = None
+    try:
+        rel, p, built = LOOK3D.get(set_, gender, hair, face)
+    except NotFound as e:          # not prebuilt and no client here: the nearest prebuilt look, else pictures + why
+        near = LOOK3D.nearest(set_, gender, hair, face)
+        if not near:
+            return {"available": False, "why": str(e)}
+        rel, p, note = near
+        built = False
+    with open(p, "rb") as f:
+        data = f.read()
+    import base64
+    return {"available": True, "glb": rel, "bytes": len(data), "built_now": built, "note": note, "data": base64.b64encode(data).decode("ascii")}
 
 
 def _talent_rate(ctx):
@@ -310,18 +403,11 @@ def _validate(ctx, cid, vals, base, extra):
                 raise Bad("a character name is %s (got %r)" % (CHAR_NAME_RULE, v))
             if s != base["name"]:
                 # ux_character_base_active_name_ci: lower(name) unique among ACTIVE characters (the live index; the
-                # older ux_character_base_name in schema/live-schema-meta.json is gone). A deleted character that can
-                # still be restored keeps its name too: restoring it would otherwise hit that index.
-                hold = ctx.rb.pg.json(
-                    "(SELECT json_build_object('id', id, 'name', name, 'state', lifecycle_state, 'until', restore_until) "
-                    "FROM character_base WHERE lower(name) = lower(%s) AND id <> %d AND (lifecycle_state = 'active' "
-                    "OR (lifecycle_state = 'deleted' AND restore_until > now())) ORDER BY lifecycle_state LIMIT 1)" % (lit(s), int(cid)))
-                if hold and hold.get("state") == "active":
-                    raise Bad("the name %s is taken by character #%s %s (names are unique without regard to case)" % (s, hold["id"], hold["name"]))
+                # older ux_character_base_name in schema/live-schema-meta.json is gone). CHARNAMES (the admin, 25 Nov):
+                # deleted characters do not hold their names; restoring one whose name was reused asks for a new name.
+                hold = _active_holder(ctx.rb.pg, s, [cid])
                 if hold:
-                    raise Bad("the name %s belongs to deleted character #%s %s, which can be restored until %s; restoring it would "
-                              "fail if another character had the name. Pick another name (or purge / rename that character "
-                              "first)." % (s, hold["id"], hold["name"], hold.get("until")))
+                    raise Bad("the name %s is taken by character #%s %s (names are unique without regard to case)" % (s, hold["id"], hold["name"]))
             v = s
         elif kind == "gender":
             v = str(v).strip().lower()
@@ -397,6 +483,15 @@ def _validate(ctx, cid, vals, base, extra):
                   "Atlantis and Wonderland runs)" % out["selected_title_id"])
     if "pet_shed_capacity" in out and out["pet_shed_capacity"] < int(extra.get("pets") or 0):
         raise Bad("the character owns %s pets; the pet shed needs at least that many cells" % extra.get("pets"))
+    if "bag_num" in out and int(out["bag_num"]) < common.open_bag_slots(base) // common.BAG_PAGE:
+        # BAGS-RETAIL: the database refuses closing a page that still holds items; say so plainly, naming the character
+        keep = int(out["bag_num"]) * common.BAG_PAGE
+        held = ctx.rb.pg.json("(SELECT json_build_object('n', count(*), 'last', max(slot_index)) FROM character_items "
+                              "WHERE user_id = %d AND item_location = 1 AND slot_index BETWEEN %d AND 95)" % (int(cid), keep)) or {}
+        if int(held.get("n") or 0):
+            raise Bad("%s still has %d item%s on the bag pages you are closing (cells %d-%d). Move or remove them "
+                      "(Inventory) first, then close the pages." % (base["name"], int(held["n"]), "" if int(held["n"]) == 1 else "s",
+                                                                    keep + 1, int(held["last"]) + 1))
     for col in ("curHP", "curMP", "MaxHP", "MaxMP"):
         if col in out and not 0 <= out[col] <= I32:
             raise Bad("%s must be 0..%s" % (_label(col), format(I32, ",")))
@@ -477,8 +572,11 @@ def _account(ctx, aid):
           'characters', (SELECT coalesce(json_agg(json_build_object('id', c.id, 'name', c.name, 'level', c.fighter_job_lv,
                 'profession', c.profession, 'camp', c.camp, 'realm', c.server_id, 'state', c.lifecycle_state,
                 'deleted_at', c.deleted_at, 'restore_until', c.restore_until, 'purge_after', c.purge_after,
-                'restorable', c.lifecycle_state = 'deleted' AND c.restore_until > now(),
-                'online', c.checkpoint_owner_id IS NOT NULL, 'last_login', c."LastLogin_time") ORDER BY c.id), '[]')
+                'restorable', c.lifecycle_state = 'deleted',
+                'deleted_days', CASE WHEN c.lifecycle_state = 'deleted' AND c.deleted_at IS NOT NULL
+                                     THEN floor(extract(epoch FROM now() - c.deleted_at) / 86400)::int END,
+                'online', c.checkpoint_owner_id IS NOT NULL, 'last_login', c."LastLogin_time", 'slot', c.character_slot,
+                'name_released', (to_jsonb(c) ->> 'name_released_at') IS NOT NULL) ORDER BY c.id), '[]')
               FROM character_base c WHERE c.account_id = a.id))
         FROM accounts a WHERE a.id = %d)""" % int(aid))
     if not a:
@@ -499,6 +597,7 @@ def _account(ctx, aid):
                             "WHERE h.account_id = %d)" % int(aid)) if ready.get("holds") else []
     a["signup_email"] = rb.pg.json("(SELECT json_build_object('email', email, 'verified_at', verified_at) FROM signup.account_emails "
                                    "WHERE account_id = %d)" % int(aid)) if ready.get("signup") else None
+    a["character_slots"] = _slot_limit(rb.pg)      # MULTICHAR: the server's effective limit per account and realm
     a["tier_name"] = TIERS.get(a["donator_tier"], "?")
     a["game_safe_name"] = bool(GAME_USER_RX.match(a["username"]))
     return a
@@ -525,8 +624,8 @@ def _hold_scope(*names):
 
 def _refuse_deleted(a, what):
     if a.get("deleted"):
-        raise Refused("%s: account %s is deleted (restorable until %s). Restore it first." % (
-            what, a["username"], str((a.get("deletion") or {}).get("purge_after") or "")[:16]))
+        raise Refused("%s: account %s is deleted (since %s). Restore it first." % (
+            what, a["username"], str((a.get("deletion") or {}).get("deleted_at") or "")[:16]))
 
 
 def _online_refuse(a, what):
@@ -767,6 +866,22 @@ def account_entitlement(ctx, aid):
 
 
 # ------------------------------------------------------------------ character delete / restore (the game's rules)
+# MULTICHAR: the server's hot limit (Application/Characters/CharacterSlotLimits.cs): min(account.character_slots,
+# account.character_slots_client_max). The server writes both rows at start-up; the defaults match its catalog.
+SLOTS_DEFAULT, SLOTS_CLIENT_DEFAULT = 4, 1
+SLOT_LIMIT_SQL = ("trunc(LEAST(COALESCE((SELECT value FROM server_rates WHERE rate_key = 'account.character_slots'), %d), "
+                  "COALESCE((SELECT value FROM server_rates WHERE rate_key = 'account.character_slots_client_max'), %d)))::int"
+                  % (SLOTS_DEFAULT, SLOTS_CLIENT_DEFAULT))
+
+
+def _slot_limit(pg):
+    try:
+        v = pg.json("(SELECT to_jsonb(GREATEST(1, LEAST(16, %s))))" % SLOT_LIMIT_SQL)
+        return int(v) if v is not None else 1
+    except Exception:
+        return 1
+
+
 def _lifecycle_scope(aid, cids):
     ids = ", ".join(str(int(x)) for x in cids) or "NULL"
     return [
@@ -801,7 +916,7 @@ def _tombstone_sql(aid, cid):
             "  UPDATE character_base SET lifecycle_state = 'deleted', lifecycle_version = v, deleted_at = transaction_timestamp(), "
             "restore_until = transaction_timestamp() + interval '%(rd)d days', purge_after = transaction_timestamp() + "
             "interval '%(rd)d days' + interval '%(pd)d days' WHERE id = %(cid)d AND account_id = %(aid)d AND server_id = realm "
-            "AND character_slot = 0 AND lifecycle_state = 'active' AND checkpoint_owner_id IS NULL;\n"
+            "AND lifecycle_state = 'active' AND checkpoint_owner_id IS NULL;\n"
             "  GET DIAGNOSTICS n = ROW_COUNT;\n"
             "  IF n <> 1 THEN RAISE EXCEPTION 'gwadmin: character #%(cid)d is not an active, offline character of account #%(aid)d; "
             "nothing written'; END IF;\n"
@@ -809,27 +924,40 @@ def _tombstone_sql(aid, cid):
             "END $gwt$" % {"aid": aid, "cid": cid, "t": TEMPEST, "rd": RESTORE_DAYS, "pd": PURGE_DAYS})
 
 
-def _restore_sql(aid, cid):
-    """PostgresCharacterLifecycleCommandExecutor RestoreCharacterAsync + AdvanceAccountVersionAsync."""
+def _restore_sql(aid, cid, new_name=None):
+    """PostgresCharacterLifecycleCommandExecutor RestoreCharacterAsync + AdvanceAccountVersionAsync. CHARNAMES: with
+    new_name the deleted row is renamed first, in the same block, so the name check below and the restore see the new
+    name and a failure leaves the old one."""
     aid, cid = int(aid), int(cid)
-    return ("DO $gwr$ DECLARE v bigint; n int; realm int; BEGIN\n"
+    rename = ("  UPDATE character_base SET name = %s WHERE id = %d AND account_id = %d AND lifecycle_state = 'deleted';\n" % (
+        lit(new_name), cid, aid)) if new_name else ""
+    return (("DO $gwr$ DECLARE v bigint; n int; realm int; used int; lim int; slot int; BEGIN\n"
             "  SELECT server_id INTO realm FROM character_base WHERE id = %(cid)d AND account_id = %(aid)d;\n"
-            "  IF EXISTS (SELECT 1 FROM character_base WHERE account_id = %(aid)d AND server_id = realm AND character_slot = 0 "
-            "AND lifecycle_state = 'active') THEN RAISE EXCEPTION 'gwadmin: the account already has an active character in this "
-            "realm (one per account: ux_character_base_active_account_realm_slot); delete it first; nothing written'; END IF;\n"
+            + rename.replace("%", "%%") +
+            # MULTICHAR: lock the account's realm row first (as the server's create does), then room under the
+            # server's slot limit, then the lowest free slot (0..15)
+            "  PERFORM 1 FROM account_realm WHERE account_id = %(aid)d AND realm_id = realm FOR UPDATE;\n"
+            "  SELECT count(*) INTO used FROM character_base WHERE account_id = %(aid)d AND server_id = realm "
+            "AND lifecycle_state = 'active';\n"
+            "  lim := GREATEST(1, LEAST(16, " + SLOT_LIMIT_SQL.replace("%", "%%") + "));\n"
+            "  IF used >= lim THEN RAISE EXCEPTION USING MESSAGE = 'gwadmin: the account already has ' || used || ' of ' || lim "
+            "|| ' characters in this realm (the server limit: account.character_slots / account.character_slots_client_max); "
+            "delete one first or use Swap; nothing written'; END IF;\n"
+            "  SELECT min(s) INTO slot FROM generate_series(0, 15) s WHERE NOT EXISTS (SELECT 1 FROM character_base o "
+            "WHERE o.account_id = %(aid)d AND o.server_id = realm AND o.lifecycle_state = 'active' AND o.character_slot = s);\n"
             "  IF EXISTS (SELECT 1 FROM character_base o, character_base d WHERE d.id = %(cid)d AND o.id <> d.id "
-            "AND o.lifecycle_state = 'active' AND lower(o.name) = lower(d.name)) THEN RAISE EXCEPTION 'gwadmin: an active "
+            "AND " + AH.name_held("o") + " AND lower(o.name) = lower(d.name)) THEN RAISE EXCEPTION 'gwadmin: an active "
             "character already has this name (ux_character_base_active_name_ci); rename one of them first; nothing written'; END IF;\n"
             "  UPDATE account_realm SET character_lifecycle_version = character_lifecycle_version + 1 WHERE account_id = %(aid)d "
             "AND realm_id = realm RETURNING character_lifecycle_version INTO v;\n"
             "  UPDATE character_base SET lifecycle_state = 'active', lifecycle_version = v, deleted_at = NULL, restore_until = NULL, "
-            "purge_after = NULL WHERE id = %(cid)d AND account_id = %(aid)d AND server_id = realm AND character_slot = 0 "
-            "AND lifecycle_state = 'deleted' AND restore_until > transaction_timestamp();\n"
+            "purge_after = NULL, character_slot = slot WHERE id = %(cid)d AND account_id = %(aid)d AND server_id = realm "
+            "AND lifecycle_state = 'deleted';\n"
             "  GET DIAGNOSTICS n = ROW_COUNT;\n"
-            "  IF n <> 1 THEN RAISE EXCEPTION 'gwadmin: character #%(cid)d is not a deleted character still inside its %(rd)d-day "
-            "restore window; nothing written'; END IF;\n"
+            "  IF n <> 1 THEN RAISE EXCEPTION 'gwadmin: character #%(cid)d is not a deleted character of account #%(aid)d; "
+            "nothing written'; END IF;\n"
             "  IF realm = %(t)d THEN UPDATE accounts SET character_lifecycle_version = v WHERE id = %(aid)d; END IF;\n"
-            "END $gwr$" % {"aid": aid, "cid": cid, "t": TEMPEST, "rd": RESTORE_DAYS})
+            "END $gwr$") % {"aid": aid, "cid": cid, "t": TEMPEST, "rd": RESTORE_DAYS})
 
 
 def _char_account(ctx, cid):
@@ -840,51 +968,141 @@ def _char_account(ctx, cid):
     return row
 
 
+def _name_info(pg, cid, name, exclude):
+    """CHARNAMES: {id, name, taken_by, suggestion} for a character about to be restored (taken_by None = name is free)."""
+    hold = _active_holder(pg, name, exclude)
+    return {"id": int(cid), "name": name, "taken_by": hold,
+            "suggestion": _suggest_name(pg, name, exclude) if hold else None}
+
+
+def _name_rules():
+    return {"rule": CREATE_NAME_RULE, "min": CREATE_NAME_MIN, "max": CREATE_NAME_MAX}
+
+
+def _restore_name(ctx, ch, exclude):
+    """CHARNAMES (the admin, 25 Nov): the name a deleted character comes back under. body.new_name (when given and different)
+    is checked like the game's create screen; without one, a name an active character now has stops the restore with
+    409 name_taken (the page then asks for a new name, suggesting name2, name3...). Returns the new name or None."""
+    pg = _rb(ctx).pg
+    want = str((ctx.body or {}).get("new_name") or "").strip()
+    if want and want != ch["name"]:
+        clean, why = _new_name_problem(pg, want, exclude)
+        if why:
+            raise Bad(why)
+        return clean
+    info = _name_info(pg, ch["id"], ch["name"], exclude)
+    if info["taken_by"]:
+        t = info["taken_by"]
+        raise NameTaken("%s cannot come back under its old name: active character #%s %s has it now. Give it a new name "
+                        "(for example %s)." % (ch["name"], t["id"], t["name"], info["suggestion"] or "another name"),
+                        dict(_name_rules(), characters=[info]))
+    return None
+
+
+def _name_race(e):
+    """True when a write failed because an active character took the name after the check (the restore block's own
+    check, or the unique index ux_character_base_active_name_ci)."""
+    t = str(e)
+    return "an active character already has this name" in t or "ux_character_base_active_name_ci" in t
+
+
+def _restore_write(ctx, ch, exclude, write):
+    """write(); when the name was taken between the check and the write, 409 name_taken like the check."""
+    try:
+        return write()
+    except common.RebornError as e:
+        if not _name_race(e):
+            raise
+        _restore_name(ctx, dict(ch, name=str((ctx.body or {}).get("new_name") or "").strip() or ch["name"]), exclude)
+        raise
+
+
+def _swap_partner(ctx, cid, name=None, with_id=None):
+    """(character row, account, deleted character entry, active character in the same realm or None). MULTICHAR: with
+    several active characters the partner is the one named (the swap's confirm) or given by id (?with=); else the only
+    one, or the first by id."""
+    ch = _char_account(ctx, cid)
+    a = _account(ctx, ch["account_id"])
+    me = next((c for c in a["characters"] if c["id"] == int(cid)), None)
+    actives = [c for c in a["characters"] if c["state"] == "active" and me and c.get("realm") == me.get("realm")]
+    act = next((c for c in actives if with_id and c["id"] == int(with_id)), None) or \
+        next((c for c in actives if name and c["name"] == name), None) or (actives[0] if actives else None)
+    return ch, a, me, act
+
+
+@M.get(r"lifecycle/(\d+)/name-check")
+def lifecycle_name_check(ctx, cid):
+    """GET /api/m/character/lifecycle/<cid>/name-check[?swap=1] - CHARNAMES: can this deleted character come back under
+    its name? {id, name, taken_by: {id, name} | null, suggestion, rule, min, max}. With swap=1 the account's active
+    character (deleted by the swap in the same transaction) does not count."""
+    w = ctx.q("with")
+    ch, _a, me, act = _swap_partner(ctx, cid, with_id=int(w) if w and w.isdigit() else None)
+    if w and (not w.isdigit() or not act or act["id"] != int(w)):
+        raise Bad("character #%s is not an active character of this account in the realm" % w)
+    if ch["state"] != "deleted":
+        raise Bad("%s is not a deleted character" % ch["name"])
+    exclude = [int(cid)] + ([act["id"]] if ctx.q("swap") == "1" and act else [])
+    return dict(_name_rules(), **_name_info(_rb(ctx).pg, cid, ch["name"], exclude))
+
+
 @M.post(r"lifecycle/(\d+)/(delete|restore)")
 def lifecycle(ctx, cid, op):
     """POST /api/m/character/lifecycle/<cid>/delete|restore {confirm: name} - delete a character the game's way
-    (restorable for 30 days, then the server purges it) or restore it inside that window. Account must be logged out."""
+    (kept, restorable at any age: NODELETE, nothing purges it) or restore it. Account must be logged out.
+    CHARNAMES: restore takes {new_name}; when the old name is taken by an active character and no new name is given,
+    409 {name_taken} (nothing written)."""
     ch = _char_account(ctx, cid)
     aid = ch["account_id"]
     a = _account(ctx, aid)
     if op == "delete" and str((ctx.body or {}).get("confirm") or "") != ch["name"]:
         raise Bad("type the character's name to confirm the delete")
+    _refuse_deleted(a, "%s %s" % (op, ch["name"]))       # SOFTDEL-NAMES: Restore the account first (names, prompt)
     _online_refuse(a, "%s %s" % (op, ch["name"]))
-    sql = _tombstone_sql(aid, cid) if op == "delete" else _restore_sql(aid, cid)
-    what = ("delete character %s (restorable for %d days)" % (ch["name"], RESTORE_DAYS) if op == "delete"
+    new_name = _restore_name(ctx, ch, [int(cid)]) if op == "restore" else None
+    sql = _tombstone_sql(aid, cid) if op == "delete" else _restore_sql(aid, cid, new_name)
+    what = ("delete character %s (kept, restorable any time)" % ch["name"] if op == "delete"
+            else "restore deleted character %s as %s (renamed: its old name is taken)" % (ch["name"], new_name) if new_name
             else "restore deleted character %s" % ch["name"])
     # character_base.* / accounts.*: the table-level rule. The lifecycle columns are read-only for single edits; this
     # route writes them only with the server's own statements (module docstring).
-    r = ctx.rows_write(_lifecycle_scope(aid, [cid]), what, lambda before: [_offline_sql(aid), sql],
-                       fields=["character_base.*", "accounts.*"], applies="next_login", target="character " + ch["name"])
+    r = _restore_write(ctx, ch, [int(cid)], lambda: ctx.rows_write(
+        _lifecycle_scope(aid, [cid]), what, lambda before: [_offline_sql(aid), sql],
+        fields=["character_base.*", "accounts.*"], applies="next_login", target="character " + ch["name"]))
     r["account"] = _account(ctx, aid)
+    if new_name:
+        r["renamed"] = {"id": int(cid), "from": ch["name"], "to": new_name}
     return r
 
 
 @M.post(r"lifecycle/(\d+)/swap")
 def lifecycle_swap(ctx, cid):
-    """POST /api/m/character/lifecycle/<cid>/swap {confirm: active character's name} - W4A: restore a deleted character
-    while the account has another active one in the realm (one active character per account and realm): the active one
-    is deleted the game's way first (restorable for 30 days), then this one is restored, in one transaction."""
-    ch = _char_account(ctx, cid)
+    """POST /api/m/character/lifecycle/<cid>/swap {confirm: active character's name, new_name?} - W4A: restore a deleted
+    character while the account has its slots full in the realm (MULTICHAR: the confirm names which active one): the
+    active one is deleted the game's way first (kept, restorable any time), then this one is restored, in one transaction.
+    CHARNAMES: the same name rules as Restore (the swapped-out character does not hold its name)."""
+    ch, a, me, act = _swap_partner(ctx, cid, name=str((ctx.body or {}).get("confirm") or ""))
     aid = ch["account_id"]
-    a = _account(ctx, aid)
-    me = next((c for c in a["characters"] if c["id"] == int(cid)), None)
-    if not me or me["state"] != "deleted" or not me.get("restorable"):
-        raise Bad("%s is not a deleted character inside its restore window" % ch["name"])
-    active = [c for c in a["characters"] if c["state"] == "active" and c.get("realm") == me.get("realm")]
-    if not active:
+    if not me or me["state"] != "deleted":
+        raise Bad("%s is not a deleted character" % ch["name"])
+    if not act:
         raise Bad("no active character to swap with: use Restore")
-    act = active[0]
     if str((ctx.body or {}).get("confirm") or "") != act["name"]:
-        raise Bad("type %s to confirm: it is deleted (restorable for %d days) so %s can come back" % (act["name"], RESTORE_DAYS, ch["name"]))
+        names = [c["name"] for c in a["characters"] if c["state"] == "active" and c.get("realm") == me.get("realm")]
+        raise Bad("type %s to confirm: it is deleted (kept, restorable any time) so %s can come back" % (
+            act["name"] if len(names) == 1 else "the name of one of " + ", ".join(names), ch["name"]))
+    _refuse_deleted(a, "swap %s for %s" % (act["name"], ch["name"]))     # SOFTDEL-NAMES
     _online_refuse(a, "swap %s for %s" % (act["name"], ch["name"]))
-    stmts = [_offline_sql(aid), _tombstone_sql(aid, act["id"]), _restore_sql(aid, cid)]
-    r = ctx.rows_write(_lifecycle_scope(aid, [act["id"], int(cid)]),
-                       "swap characters: delete %s (restorable %d days), restore %s" % (act["name"], RESTORE_DAYS, ch["name"]),
-                       lambda before: stmts, fields=["character_base.*", "accounts.*"], applies="next_login",
-                       target="character " + ch["name"])
+    new_name = _restore_name(ctx, ch, [int(cid), act["id"]])
+    stmts = [_offline_sql(aid), _tombstone_sql(aid, act["id"]), _restore_sql(aid, cid, new_name)]
+    r = _restore_write(ctx, ch, [int(cid), act["id"]], lambda: ctx.rows_write(
+        _lifecycle_scope(aid, [act["id"], int(cid)]),
+        "swap characters: delete %s (kept, restorable), restore %s%s" % (
+            act["name"], ch["name"], " as %s (renamed: its old name is taken)" % new_name if new_name else ""),
+        lambda before: stmts, fields=["character_base.*", "accounts.*"], applies="next_login",
+        target="character " + ch["name"]))
     r["account"] = _account(ctx, aid)
+    if new_name:
+        r["renamed"] = {"id": int(cid), "from": ch["name"], "to": new_name}
     return r
 
 
@@ -970,11 +1188,11 @@ def _delete_plan(ctx, aid, preview=False):
     return _delete_plan_counts(ctx, fks, where, seq, meta, preview)
 
 
-def _cascade_closure(fks, aid):
+def _cascade_closure(fks, aid, root="accounts"):
     """W23: the ON DELETE CASCADE closure from accounts #aid (no row counts, so it needs no table rights):
-    ({table: condition}, [tables parents first])."""
-    where = {"accounts": "id = %d" % int(aid)}
-    parents = {"accounts": []}
+    ({table: condition}, [tables parents first]). NODELETE: root="character_base" starts from character #aid instead."""
+    where = {root: "id = %d" % int(aid)}
+    parents = {root: []}
     changed = True
     while changed:                               # closure over ON DELETE CASCADE
         changed = False
@@ -991,7 +1209,7 @@ def _cascade_closure(fks, aid):
                 parents[f["child"]].append(f["parent"])
                 changed = True
             if len(where[f["child"]]) > 6000:
-                raise Bad("the cascade from accounts is too deep to plan safely")
+                raise Bad("the cascade from %s is too deep to plan safely" % root)
     # parents first
     done, seq = set(), []
     pending = [t for t in where]
@@ -1066,13 +1284,13 @@ def _delete_plan_counts(ctx, fks, where, seq, meta, preview):
 def account_delete(ctx, aid):
     """POST /api/m/character/account/<id>/delete {confirm: username, mode: "soft"|"delete"|"wipe"|"retire"}
     soft:   (W4A, the admin 2026-11-12, the default) hidden and unusable: accounts.status = 2 (login refused like a ban), the
-            name is held, a row in account_deletions with purge_after = now + 30 days. Restore brings it back; after 30
-            days the VPS timer gw-account-purge removes it for good (DB backup first, same rows as Wipe).
+            name is held, a row in account_deletions with purge_after = infinity (NODELETE, the admin 26 Nov: kept until
+            someone deletes it by hand with Delete permanently = the complete delete). Restore brings it back any time.
     delete: the account and every row that cascades from it, for good (backup first; Undo re-inserts the rows). Refused
             while online or while evidence rows reference the account.
     wipe:   the same, plus the account's kill / loot / claim evidence rows (WIPE_EVIDENCE). Still refused while online
             or while anything outside that list points at the account (a guild it leads).
-    retire: what the game itself allows: delete the active characters the game's way (restorable 30 days) and ban
+    retire: what the game itself allows: delete the active characters the game's way (kept, restorable) and ban
             the account (the ban needs the round-2 server). Works when evidence blocks a permanent delete."""
     aid = int(aid)
     a = _account(ctx, aid)
@@ -1086,23 +1304,35 @@ def account_delete(ctx, aid):
         if not (ready.get("holds") and ready.get("deletions")):
             raise Refused("Delete (restorable) " + AH.NEEDS_SERVER)
         _refuse_deleted(a, "delete")
-        stmts = [_offline_sql(aid)] + AH.soft_delete_sql(aid, a["username"], a["status"])
+        # SOFTDEL-NAMES (the admin 25 Nov, eo8): the active characters' names are free at once (name_released_at); Undo
+        # takes them back only while nobody has reused one (the name index stops it otherwise, nothing written)
+        release = bool(ready.get("names"))
+        freed = [c["name"] for c in a["characters"] if c["state"] == "active"] if release else []
+        stmts = [_offline_sql(aid)] + AH.soft_delete_sql(aid, a["username"], a["status"], release_names=release)
         scope = [_acc_scope(aid), common.scope(AH.DELETIONS, "account_id = %d" % aid, pk=["account_id"], counters=[], ignore=[]),
-                 _hold_scope(a["username"])]
-        r = ctx.rows_write(scope, "delete account %s (restorable for %d days, then purged)" % (a["username"], AH.RESTORE_DAYS),
-                           lambda before: stmts, fields=["accounts.status"], applies="now", target="account " + a["username"])
+                 _hold_scope(a["username"])] + ([_names_scope(a)] if release else [])
+        r = ctx.rows_write(scope, "delete account %s (kept, restorable until deleted permanently)%s" % (
+                               a["username"], "; character names freed: " + ", ".join(freed) if freed else ""),
+                           lambda before: stmts, fields=["accounts.status"] + (["character_base.*"] if release else []),
+                           applies="now", target="account " + a["username"])
         r["account"] = _account(ctx, aid)
-        r["note"] = ("Account %s is deleted: nobody can log in with it and its name cannot be registered again. Restore it from "
-                     "the account list (Show deleted) until %s; after that the purge timer removes it for good." % (
-                         a["username"], str((r["account"].get("deletion") or {}).get("purge_after") or "")[:16]))
+        r["note"] = ("Account %s is deleted: nobody can log in with it and its name cannot be registered again.%s It is kept: "
+                     "Restore it any time from the account list (Show deleted). Nothing removes it unless someone uses Delete "
+                     "permanently on it.%s" % (
+                         a["username"],
+                         (" Its character names (%s) are free for new characters now; if one is taken before a Restore, the "
+                          "Restore asks for a new name." % ", ".join(freed)) if freed else
+                         "" if release else " Its characters keep their names (this database has no "
+                         "migration 20261125_252 yet).", ""))
+        r["names_freed"] = freed
         return r
     _refuse_deleted(a, "%s" % mode) if mode == "retire" else None
     if mode == "retire":
         active = [c["id"] for c in a["characters"] if c["state"] == "active"]
         stmts = [_offline_sql(aid)] + [_tombstone_sql(aid, c) for c in active] + ["UPDATE accounts SET status = 1 WHERE id = %d" % aid]
         r = ctx.rows_write(_lifecycle_scope(aid, [c["id"] for c in a["characters"]]),
-                           "retire account %s: delete %d character%s the game's way (restorable %d days) and ban" % (
-                               a["username"], len(active), "" if len(active) == 1 else "s", RESTORE_DAYS),
+                           "retire account %s: delete %d character%s the game's way (kept, restorable) and ban" % (
+                               a["username"], len(active), "" if len(active) == 1 else "s"),
                            lambda before: stmts, fields=["character_base.*", "accounts.status"], applies="next_login",
                            target="account " + a["username"])
         r["account"] = _account(ctx, aid)
@@ -1329,8 +1559,14 @@ def full_deletes(ctx):
     if out:
         ids = ", ".join(str(int(x["account_id"])) for x in out)
         exist = set(rb.pg.json("(SELECT coalesce(jsonb_agg(id), '[]') FROM accounts WHERE id IN (%s))" % ids) or [])
+        cids = ", ".join(str(int(x["character_id"])) for x in out if x.get("character_id")) or "NULL"
+        cexist = set(rb.pg.json("(SELECT coalesce(jsonb_agg(id), '[]') FROM character_base WHERE id IN (%s))" % cids) or [])
         for x in out:
-            x["restored"] = x["account_id"] in exist
+            if x.get("kind") == AP.KIND_CHAR:       # NODELETE: one permanently deleted character
+                x["restored"] = x["character_id"] in cexist
+                x["account_exists"] = x["account_id"] in exist
+            else:
+                x["restored"] = x["account_id"] in exist
     return {"backups": out, "writable": bool(rb.writable)}
 
 
@@ -1343,18 +1579,17 @@ def full_delete_restore(ctx):
     if not rb.writable:
         raise Refused("this editor is read-only")
     doc, path = AP.load_backup(rb.backup_dir, (ctx.body or {}).get("file"), rb.db)
+    if doc.get("kind") == AP.KIND_CHAR:            # NODELETE: one permanently deleted character
+        return _char_full_restore(ctx, rb, doc, path)
     aid, user = int(doc["account_id"]), doc["username"]
     taken = rb.pg.json("""(SELECT jsonb_build_object(
         'id', EXISTS (SELECT 1 FROM accounts WHERE id = %d),
-        'name', (SELECT jsonb_agg(id) FROM accounts WHERE lower(username) = lower(%s)),
-        'chars', (SELECT coalesce(jsonb_agg(name), '[]') FROM character_base WHERE lifecycle_state = 'active' AND lower(name) IN (%s))))""" % (
-        aid, lit(user), ", ".join("lower(%s)" % lit(c["name"]) for c in doc.get("characters") or [] if c.get("state") == "active") or "NULL"))
+        'name', (SELECT jsonb_agg(id) FROM accounts WHERE lower(username) = lower(%s))))""" % (aid, lit(user)))
     if taken.get("id"):
         raise Refused("account #%d exists again (restored already, or a new account got that number). Nothing was changed." % aid)
     if taken.get("name"):
         raise Refused("the user name %s is used by account #%s now. Nothing was changed." % (user, taken["name"][0]))
-    if taken.get("chars"):
-        raise Refused("an active character already uses the name %s. Rename it first. Nothing was changed." % ", ".join(taken["chars"]))
+    renames = _full_restore_names(rb.pg, doc, (ctx.body or {}).get("names") or {})
     tables = [t["table"] for t in doc["tables"]]
     rights = AP.missing_rights(rb, tables + ["public.account_username_holds"])
     if rights:
@@ -1377,26 +1612,581 @@ def full_delete_restore(ctx):
         ev = [_in(f["cols"], f["pcols"], f["parent"], cwhere[f["parent"]]) for f in fks
               if t == "public." + f["child"] and f["child"] in WIPE_EVIDENCE and f["parent"] in cwhere]
         where[t] = " OR ".join("(%s)" % c for c in conds + ev) or "false"
+    # NODELETE review: rows of a guild disbanded since are left out (characters come back guildless), other gone
+    # parents refuse with their name; a guard after the inserts checks every restored row's parents
+    ptables, dropped, n_out = _prepare_restore(rb, fks, doc["tables"])
+    doc = dict(doc, tables=ptables)
     expect = {t["table"]: t["rows"] for t in doc["tables"]}
     stamp = datetime.datetime.now()
     with rb.lock:
         lines = ["BEGIN;", "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '%ds';" % AP.TIMEOUT, rb.db_guard_sql()]
-        lines += AP.restore_statements(doc)
+        # CHARNAMES: characters whose names active characters took meanwhile go back in under the names chosen on the
+        # page (the backup rows are renamed in memory; the file stays as it was). ux_character_base_active_name_ci
+        # still stops the whole transaction on any clash.
+        lines += AP.restore_statements(_rename_in_backup(doc, renames))
         lines += [AP.count_guard_sql(where, expect, "the restored rows do not match the backup"),
-                  AP.fk_guard_sql(AP.fk_pairs(rb, tables)), "COMMIT;"]
-        rb.pg.run("\n".join(x for x in lines if x) + "\n", timeout=AP.TIMEOUT)
+                  AP.fk_guard_sql(AP.fk_pairs(rb, tables)), _orphan_guard_sql(_outside_parent_fks(rb, fks, tables), where),
+                  "COMMIT;"]
+        try:
+            rb.pg.run("\n".join(x for x in lines if x) + "\n", timeout=AP.TIMEOUT)
+        except common.RebornError as e:       # CHARNAMES: a name taken after the check -> ask again (409)
+            if _name_race(e):
+                _full_restore_names(rb.pg, doc, (ctx.body or {}).get("names") or {})
+            raise
     c = {"engine": "rows", "id": "rw-" + stamp.strftime("%Y%m%d-%H%M%S-%f"), "time": stamp.isoformat(timespec="seconds"),
          "database": rb.db, "character": "account " + user, "cid": None,
-         "action": "RESTORE completely deleted account %s (%d rows from %s)" % (user, doc["total_rows"], os.path.basename(path)),
+         "action": "RESTORE completely deleted account %s (%d rows from %s)%s" % (
+             user, doc["total_rows"] - n_out, os.path.basename(path),
+             ("; renamed (old names taken): " + ", ".join("%s -> %s" % v for _c, v in sorted(renames.items())) if renames else "") +
+             ("; left out: " + "; ".join(dropped) if dropped else "")),
          "sql": [{"db": rb.db, "sql": "restore of account #%d from %s" % (aid, os.path.basename(path))}], "backup": path,
-         "diff": {}, "output": "%d rows restored" % doc["total_rows"], "undone": False, "module": "character", "applies": "now",
-         "applies_text": common.APPLIES_TEXT.get("now", "now"), "tables": [t for t in tables if expect[t]],
+         "diff": {}, "output": "%d rows restored" % (doc["total_rows"] - n_out), "undone": False, "module": "character",
+         "applies": "now", "applies_text": common.APPLIES_TEXT.get("now", "now"), "tables": [t for t in tables if expect.get(t)],
          "no_undo": "to remove it again use Delete completely on the account"}
     ctx.app.record_reborn_change(c)
-    return {"change": common.public_change(c), "account": _account(ctx, aid), "rows": doc["total_rows"],
-            "note": "Account %s is back with its characters (%s) and every row it had (%d). The old password works." % (
-                user, ", ".join(x["name"] for x in doc.get("characters") or []) or "none", doc["total_rows"])}
+    names = [renames[x["id"]][1] if x["id"] in renames else x["name"] for x in doc.get("characters") or []]
+    return {"change": common.public_change(c), "account": _account(ctx, aid), "rows": doc["total_rows"] - n_out,
+            "renamed": [{"id": k, "from": v[0], "to": v[1]} for k, v in sorted(renames.items())], "rows_left_out": dropped,
+            "note": "Account %s is back with its characters (%s) and %s (%d). The old password works.%s%s" % (
+                user, ", ".join(names) or "none", "the rows it had" if dropped else "every row it had", doc["total_rows"] - n_out,
+                " Renamed because their old names are taken: " + ", ".join("%s -> %s" % v for _c, v in sorted(renames.items())) + "."
+                if renames else "", (" Left out because what they belonged to is gone: %s." % "; ".join(dropped)) if dropped else "")}
 
+
+def _rename_in_backup(doc, renames):
+    """A copy of a full-delete backup whose public.character_base rows carry the new names {cid: (old, new)}."""
+    if not renames:
+        return doc
+    out = dict(doc)
+    out["tables"] = []
+    for t in doc["tables"]:
+        if t["table"] == "public.character_base" and t["rows"]:
+            rows = json.loads(t["json"])
+            for r in rows:
+                if int(r["id"]) in renames:
+                    r["name"] = renames[int(r["id"])][1]
+            t = dict(t, json=json.dumps(rows, ensure_ascii=False))
+        out["tables"].append(t)
+    return out
+
+
+def _full_restore_names(pg, doc, chosen):
+    """CHARNAMES: {cid: (old, new)} for the backup's ACTIVE characters whose names an active character has now, from
+    `chosen` ({cid: new name}); raises NameTaken (with suggestions) when one is missing and Bad when one breaks the
+    create-screen rules, clashes with an active character or with another chosen name. Deleted characters in the
+    backup come back deleted and hold no name."""
+    chosen = {int(k): str(v or "").strip() for k, v in (chosen or {}).items() if str(v or "").strip()}
+    # SOFTDEL-NAMES: a backup of a soft-deleted account (the nightly purge) brings its characters back with
+    # name_released_at set and the account still deleted: they hold no name now; account Restore asks later
+    cb = next((t for t in doc.get("tables") or [] if t.get("table") == "public.character_base" and t.get("rows")), None)
+    released = {int(r["id"]) for r in (json.loads(cb["json"]) if cb else []) if r.get("name_released_at")}
+    act = [c for c in doc.get("characters") or [] if c.get("state") == "active" and int(c["id"]) not in released]
+    renaming = {int(c["id"]) for c in act if chosen.get(int(c["id"])) and chosen[int(c["id"])] != c["name"]}
+    # names the account's other characters keep: a chosen name may not repeat one of them
+    picked = [c["name"].lower() for c in act if int(c["id"]) not in renaming]
+    out, need = {}, []
+    for c in act:
+        cid = int(c["id"])
+        if cid in renaming:
+            clean, why = _new_name_problem(pg, chosen[cid])
+            if why:
+                raise Bad("%s: %s" % (c["name"], why))
+            if clean.lower() in picked:
+                raise Bad("two characters cannot both have the name %s" % clean)
+            picked.append(clean.lower())
+            out[cid] = (c["name"], clean)
+            continue
+        hold = _active_holder(pg, c["name"])
+        if hold:
+            need.append({"id": cid, "name": c["name"], "taken_by": hold})
+    if need:
+        for x in need:
+            x["suggestion"] = _suggest_name(pg, x["name"], also=picked + [x["name"].lower()])
+            picked.append((x["suggestion"] or "").lower())
+        raise NameTaken("active characters now use the name%s %s: give %s a new name to restore the account. Nothing was "
+                        "changed." % ("" if len(need) == 1 else "s", ", ".join(x["name"] for x in need),
+                                      "it" if len(need) == 1 else "them"), dict(_name_rules(), characters=need))
+    return out
+
+
+@M.get("full-deletes/name-check")
+def full_delete_name_check(ctx):
+    """GET /api/m/character/full-deletes/name-check?file= - CHARNAMES: which characters of a completely deleted account
+    cannot come back under their names. {characters: [{id, name, taken_by, suggestion}], rule, min, max}."""
+    rb = ctx.need_rb()
+    doc, _path = AP.load_backup(rb.backup_dir, ctx.q("file"), rb.db)
+    try:
+        _full_restore_names(rb.pg, doc, {})
+    except NameTaken as e:
+        return e.info
+    return dict(_name_rules(), characters=[])
+
+
+# ------------------------------------------------------------------ NODELETE: delete ONE deleted character permanently
+# the admin 26 Nov: "online editor should keep old character and not auto delete but allow manual delete". Nothing removes a
+# deleted character by itself any more; this is the manual way. It is the complete delete (modules/_account_purge.py)
+# narrowed to one character that the game (or the editor) has already deleted: every row that cascades from its
+# character_base row, its kill / loot / claim evidence, and every row in a reviewed column that holds its number or one
+# of its pets' numbers. Foreign keys declared ON DELETE SET NULL keep their rows with the link cleared, exactly as the
+# database would do on DELETE FROM character_base (a per-account login award claim stays claimed for the account; a
+# marriage or pet audit row stays as history). The account and its other characters are not touched. One backup file
+# first (kind character-full-delete, listed under Deleted completely); Restore puts the character back, still deleted,
+# exactly as it was (cleared links too); then Restore or Swap in brings it into play.
+NULL_PARENTS = ("character_base", "character_pets")        # SET NULL keys emulated with literal ids (others: refused)
+
+
+def _char_scope(ctx, rb, aid, cid, pids, fks):
+    """The rows a permanent delete of character #cid touches: ({qt: delete condition}, [qt parents first],
+    [set-null entries {qt, col, ids, parent}], cascade where, evidence where, kept, unreviewed, odd SET NULL keys)."""
+    cwhere, cseq = _cascade_closure(fks, cid, root="character_base")
+    ev = {}
+    for f in fks:
+        if f["parent"] in cwhere and f["child"] in WIPE_EVIDENCE and f["child"] not in cwhere:
+            ev.setdefault(f["child"], []).append(_in(f["cols"], f["pcols"], f["parent"], cwhere[f["parent"]]))
+    ev_where = {t: " OR ".join("(%s)" % c for c in cs) for t, cs in ev.items()}
+    ids = {"character_base": [int(cid)], "character_pets": sorted({int(x) for x in pids})}
+    setnull, odd = [], []
+    for f in fks:
+        if f["del"] not in ("n", "d") or f["parent"] not in cwhere:
+            continue
+        if (f["del"] == "d" or f["child"] in cwhere or f["child"] in WIPE_EVIDENCE or f["parent"] not in NULL_PARENTS
+                or len(f["cols"]) != 1 or f["pcols"] != ["id"]):
+            odd.append("%s(%s) -> %s" % (f["child"], ", ".join(f["cols"]), f["parent"]))
+            continue
+        setnull.append({"qt": AP.qualify(f["child"]), "col": f["cols"][0], "ids": ids[f["parent"]], "parent": f["parent"]})
+    nulled = {x["qt"] for x in setnull}
+    covered, kept, unreviewed = AP.classify(rb.pg.json(AP.columns_sql()) or [])
+    # the account and its other characters stay; a table with a SET NULL key to the character keeps its rows (the
+    # database's own rule: only the link is cleared), so none of its columns (snapshots included) selects rows to delete
+    covered = [c for c in covered if c["by"] != "account" and c["qt"] not in nulled]
+    id_where = AP.id_conditions(covered, aid, [cid], pids)
+    where, order = AP.merge_plan(cwhere, cseq, ev_where, id_where)
+    return where, order, setnull, cwhere, ev_where, kept, unreviewed, odd
+
+
+def _null_rights(rb, setnull):
+    """The column UPDATE rights a permanent delete / restore needs to clear and put back SET NULL links (a table-level
+    check does not see column grants; editor/sql/nodelete-grants.sql gives them). Empty for a superuser."""
+    if not setnull or rb.pg.json("(SELECT to_jsonb(rolsuper) FROM pg_roles WHERE rolname = current_user)"):
+        return []
+    q = ", ".join("(%s, %s)" % (lit(x["qt"]), lit(x["col"])) for x in setnull)
+    bad = rb.pg.json("(SELECT coalesce(jsonb_agg(DISTINCT t || '.' || c ORDER BY t || '.' || c), '[]') FROM (VALUES %s) v(t, c) "
+                     "WHERE NOT has_column_privilege(t, c, 'UPDATE'))" % q) or []
+    return ["clear and put back the link column%s %s" % ("" if len(bad) == 1 else "s", ", ".join(bad))] if bad else []
+
+
+def _null_cond(x):
+    return "%s IN (%s)" % (ident(x["col"]), ", ".join(str(int(i)) for i in x["ids"]) or "NULL")
+
+
+def _stream_sql(aid, cid):
+    """DO-block: RAISE when the durable character lifecycle stream has started for this account's slot (the same guard
+    as _tombstone_sql: the server then owns character deletes for that account)."""
+    aid, cid = int(aid), int(cid)
+    return ("DO $gws$ DECLARE realm int; BEGIN SELECT server_id INTO realm FROM character_base WHERE id = %(cid)d;\n"
+            "  IF EXISTS (SELECT 1 FROM outbox_consumer_positions WHERE consumer_key = CASE WHEN realm = %(t)d THEN 'character_lifecycle_v1' "
+            "ELSE 'character_lifecycle_v2' END AND aggregate_key = CASE WHEN realm = %(t)d THEN '%(aid)d:0' ELSE '%(aid)d:' || realm || ':0' END\n"
+            "     UNION ALL SELECT 1 FROM outbox_events WHERE consumer_key = CASE WHEN realm = %(t)d THEN 'character_lifecycle_v1' "
+            "ELSE 'character_lifecycle_v2' END AND aggregate_key = CASE WHEN realm = %(t)d THEN '%(aid)d:0' ELSE '%(aid)d:' || realm || ':0' END) THEN\n"
+            "    RAISE EXCEPTION 'gwadmin: the durable character lifecycle stream has started for account #%(aid)d; nothing written';\n"
+            "  END IF; END $gws$;" % {"aid": aid, "cid": cid, "t": TEMPEST})
+
+
+def _online_partners(rb, aid, cids):
+    """Names of OTHER accounts' characters among cids that are in the game now (their session holds shared rows)."""
+    cids = sorted({int(x) for x in cids})
+    if not cids:
+        return []
+    return rb.pg.json("""(SELECT coalesce(jsonb_agg(DISTINCT c.name), '[]') FROM character_base c JOIN accounts pa ON pa.id = c.account_id
+        WHERE c.account_id <> %d AND c.id IN (%s)
+          AND (c.checkpoint_owner_id IS NOT NULL OR pa.login_status <> 0 OR pa.login_presence_token IS NOT NULL))"""
+                      % (int(aid), ", ".join(map(str, cids)))) or []
+
+
+def _char_full_plan(ctx, cid):
+    rb = _rb(ctx)
+    ch = _char_account(ctx, cid)
+    cid, aid = int(cid), int(ch["account_id"])
+    a = _account(ctx, aid)
+    me = next((c for c in a["characters"] if c["id"] == cid), None) or {}
+    fks = _fk_graph(ctx)
+    pids = rb.pg.json("(SELECT coalesce(jsonb_agg(id ORDER BY id), '[]') FROM character_pets WHERE user_id = %d)" % cid) or []
+    where, order, setnull, cwhere, ev_where, kept, unreviewed, odd = _char_scope(ctx, rb, aid, cid, pids, fks)
+    rights = AP.missing_rights(rb, order + sorted({x["qt"] for x in setnull})) + _null_rights(rb, setnull)
+    plan = {"character": {"id": cid, "name": ch["name"], "state": ch["state"], "deleted_at": me.get("deleted_at"),
+                          "deleted_days": me.get("deleted_days"), "level": me.get("level"), "class": me.get("class")},
+            "account": {"id": aid, "username": a["username"], "online": a["online"]},
+            "rights": rights, "kept": kept, "unreviewed": unreviewed, "blockers": [], "tables": [], "set_null": [],
+            "total_rows": 0, "writable": bool(rb.writable)}
+    if ch["state"] != "deleted":
+        plan["blockers"].append("%s is not deleted. Delete it the game's way first (it is kept and can be restored); only "
+                                "a deleted character can be deleted permanently." % ch["name"])
+    if odd:
+        plan["blockers"].append("foreign keys this editor has not reviewed would lose their link (%s). Nothing can be "
+                                "deleted until the editor knows them." % "; ".join(odd))
+    if rights:
+        plan["blockers"].append("this editor's database login may not %s. The lead runs editor/sql/w23-account-delete-grants.sql "
+                                "and then editor/sql/nodelete-grants.sql once (as postgres)." % "; ".join(rights))
+        plan["can_delete"] = False
+        return plan, None
+    meta = _table_meta(ctx, sorted({x["qt"].split(".", 1)[1] for x in setnull}))
+    for x in setnull:
+        if not (meta.get(x["qt"].split(".", 1)[1]) or {}).get("pk"):
+            plan["blockers"].append("%s has no primary key: its link to the character could not be put back by Restore." % x["qt"])
+    for f in fks:
+        pq, cq = AP.qualify(f["parent"]), AP.qualify(f["child"])
+        if pq in where and cq not in where and f["del"] in ("r", "a"):
+            n = rb.pg.json("(SELECT to_jsonb(count(*)) FROM %s WHERE %s)" % (AP.qsql(cq), _in(f["cols"], f["pcols"], AP.qsql(pq), where[pq])))
+            if n:
+                g = _gtable(f["child"])
+                plan["blockers"].append("%s: %d row%s (%s) point at it. %s" % (
+                    f["child"], n, "" if n == 1 else "s", g.get("description") or g.get("label") or "another player's data",
+                    "Transfer or disband the guild in the Guild editor first." if f["child"] == "guilds" else "Remove that first."))
+    for gd in rb.pg.json("(SELECT coalesce(jsonb_agg(jsonb_build_object('id', id, 'name', name)), '[]') FROM guilds "
+                         "WHERE lord_character_id = %d)" % cid) or []:
+        msg = "%s leads the guild %s (#%s): transfer or disband it in the Guild editor first." % (ch["name"], gd.get("name"), gd.get("id"))
+        if msg not in plan["blockers"]:
+            plan["blockers"].append(msg)
+    if a["online"]:
+        plan["blockers"].append("account %s is logged in: log it out first." % a["username"])
+    linked = rb.pg.json("(SELECT coalesce(jsonb_agg(x), '[]') FROM (%s) q(x) WHERE x IS NOT NULL)"
+                        % (" UNION ".join(q % {"ids": cid} for q in AP.PARTNER_SQL if AP.exists(rb, q)) or "SELECT NULL::int")) or []
+    partners = _online_partners(rb, aid, linked)
+    if partners:
+        plan["blockers"].append("linked players are online (%s): the mentor or friend-list rows they share with %s would be "
+                                "removed (a marriage row only loses its link) while their game holds a copy. Wait until "
+                                "they log out." % (", ".join(partners), ch["name"]))
+    if AP.exists(rb, "SELECT 1 FROM outbox_events"):
+        pending = rb.pg.json("""(SELECT to_jsonb(count(*)) FROM outbox_events WHERE delivered_at IS NULL AND poisoned_at IS NULL
+            AND (aggregate_key ~ ('^character:%d(:|$)') OR aggregate_key ~ ('^%d:')))""" % (cid, aid))
+        if pending:
+            plan["blockers"].append("%d server event%s for %s or its account %s not delivered yet: start the game server and let "
+                                    "it finish them, then delete." % (pending, "" if pending == 1 else "s", ch["name"],
+                                                                      "is" if pending == 1 else "are"))
+        keys = lit("%d:0" % aid) + ", " + lit("%d:%s:0" % (aid, me.get("realm") or 1))
+        stream = rb.pg.json("""(SELECT to_jsonb(EXISTS (SELECT 1 FROM outbox_consumer_positions WHERE aggregate_key IN (%s)
+              AND consumer_key IN ('character_lifecycle_v1', 'character_lifecycle_v2')
+            UNION ALL SELECT 1 FROM outbox_events WHERE aggregate_key IN (%s)
+              AND consumer_key IN ('character_lifecycle_v1', 'character_lifecycle_v2'))))""" % (keys, keys)) \
+            if AP.exists(rb, "SELECT 1 FROM outbox_consumer_positions") else False
+        if stream:
+            plan["blockers"].append("the server's durable character lifecycle stream has started for account %s: the server "
+                                    "owns its character deletes, so the editor does not delete them." % a["username"])
+    counts = rb.pg.json(_jobj(["%s, (SELECT count(*) FROM %s x WHERE %s)" % (lit(t), AP.qsql(t), where[t]) for t in order]))
+    for t in order:
+        n = int(counts.get(t) or 0)
+        if n:
+            g = _gtable(t.split(".", 1)[1]) if t.startswith("public.") else {}
+            why = ("cascade" if t.split(".", 1)[1] in cwhere and t.startswith("public.") else
+                   "evidence" if t.split(".", 1)[1] in ev_where else "by number")
+            plan["tables"].append({"table": t, "rows": n, "why": why, "label": g.get("description") or g.get("label") or ""})
+    for x in setnull:
+        n = int(rb.pg.json("(SELECT to_jsonb(count(*)) FROM %s WHERE %s)" % (AP.qsql(x["qt"]), _null_cond(x))) or 0)
+        if n:
+            plan["set_null"].append({"table": x["qt"], "column": x["col"], "rows": n})
+    plan["total_rows"] = sum(x["rows"] for x in plan["tables"])
+    plan["can_delete"] = not plan["blockers"] and bool(rb.writable)
+    return plan, {"where": where, "order": order, "fks": fks, "pids": pids, "setnull": setnull, "linked": linked}
+
+
+@M.get(r"lifecycle/(\d+)/full-delete-plan")
+def character_full_delete_plan(ctx, cid):
+    """GET /api/m/character/lifecycle/<cid>/full-delete-plan - NODELETE: what Delete permanently would remove for this
+    deleted character (every table and row count), which links are only cleared, what stays and why, what blocks it."""
+    return _char_full_plan(ctx, cid)[0]
+
+
+@M.post(r"lifecycle/(\d+)/full-delete")
+def character_full_delete(ctx, cid):
+    """POST /api/m/character/lifecycle/<cid>/full-delete {confirm: character name} - NODELETE: remove ONE deleted
+    character and everything that belongs to it for good, after writing every row to one backup file. The account and
+    its other characters stay. Restore: POST full-deletes/restore {file} (the character comes back still deleted)."""
+    rb = ctx.need_rb()
+    if not rb.writable:
+        raise Refused("this editor is read-only")
+    cid = int(cid)
+    ch = _char_account(ctx, cid)
+    if str((ctx.body or {}).get("confirm") or "") != ch["name"]:
+        raise Bad("type the character's name to confirm")
+    plan, inner = _char_full_plan(ctx, cid)
+    if not plan["can_delete"]:
+        raise Refused("character %s cannot be deleted permanently: %s Nothing was changed." % (ch["name"], " ".join(plan["blockers"])))
+    aid, user = plan["account"]["id"], plan["account"]["username"]
+    where, order, setnull = inner["where"], inner["order"], inner["setnull"]
+    nwhere = {"%s#%s" % (x["qt"], x["col"]): _null_cond(x) for x in setnull}
+    stamp = datetime.datetime.now()
+    with rb.lock:
+        snap = AP.raw_rows(rb, where, order)
+        nsnap = {k: AP.raw_rows(rb, {x["qt"]: nwhere[k]}, [x["qt"]])[x["qt"]] for x in setnull
+                 for k in ["%s#%s" % (x["qt"], x["col"])]}
+        cols = AP.insert_columns(rb, order + sorted({x["qt"] for x in setnull}))
+        meta = _table_meta(ctx, sorted({x["qt"].split(".", 1)[1] for x in setnull}))
+        doc = {"kind": AP.KIND_CHAR, "version": AP.VERSION, "database": rb.db, "created": stamp.isoformat(), "account_id": aid,
+               "username": user, "character_id": cid, "character_name": ch["name"],
+               "characters": [{"id": cid, "name": ch["name"], "state": ch["state"]}], "pet_ids": inner["pids"],
+               "tables": [{"table": t, "rows": snap[t][0], "columns": cols.get(t) or [], "json": snap[t][1]} for t in order],
+               "set_null": [{"table": x["qt"], "column": x["col"], "ids": x["ids"], "pk": (meta.get(x["qt"].split(".", 1)[1]) or {}).get("pk"),
+                             "rows": nsnap[k][0], "columns": cols.get(x["qt"]) or [], "json": nsnap[k][1]}
+                            for x in setnull for k in ["%s#%s" % (x["qt"], x["col"])]],
+               "total_rows": sum(snap[t][0] for t in order), "hold_key": None, "holds_json": "[]", "holds_columns": []}
+        path = AP.write_backup(rb.backup_dir, doc)
+        guard_rows = dict({t: (snap[t][0], snap[t][2]) for t in order})
+        guard_where = dict(where)
+        for x in setnull:
+            k = "%s#%s" % (x["qt"], x["col"])
+            guard_rows[k], guard_where[k] = (nsnap[k][0], nsnap[k][2]), nwhere[k]
+        lines = ["BEGIN;", "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '%ds';" % AP.TIMEOUT, rb.db_guard_sql(),
+                 "SELECT 1 FROM public.accounts WHERE id = %d FOR UPDATE;" % aid,
+                 "SELECT 1 FROM public.character_base WHERE id = %d FOR UPDATE;" % cid,
+                 "DO $gwd$ BEGIN IF NOT EXISTS (SELECT 1 FROM public.character_base WHERE id = %d AND account_id = %d AND "
+                 "lifecycle_state = 'deleted') THEN RAISE EXCEPTION 'gwadmin: character #%d is not a deleted character of account "
+                 "#%d any more; nothing written'; END IF; END $gwd$;" % (cid, aid, cid, aid),
+                 _stream_sql(aid, cid), AP.offline_sql(aid),
+                 _same_rows_keyed_sql(guard_where, guard_rows)]
+        # SET NULL links first (literal ids; the same statement the database runs on DELETE ... ON DELETE SET NULL)
+        lines += ["UPDATE %s SET %s = NULL WHERE %s;" % (AP.qsql(x["qt"]), ident(x["col"]), _null_cond(x)) for x in setnull]
+        lines += AP.delete_statements(where, order, aid, user, "")
+        lines += [AP.count_guard_sql(where, {t: 0 for t in order}, "rows of the character are still there"),
+                  _count_keyed_sql(nwhere, {k: 0 for k in nwhere}, "a link to the character is still there"),
+                  AP.fk_guard_sql(AP.fk_pairs(rb, order)), "COMMIT;"]
+        try:
+            rb.pg.run("\n".join(x for x in lines if x) + "\n", timeout=AP.TIMEOUT)
+        except Exception:
+            # remove the backup only when the delete certainly did not happen (the row is still there); after a lost
+            # connection or a timeout past COMMIT the file is the only copy
+            try:
+                still = rb.pg.json("(SELECT to_jsonb(EXISTS (SELECT 1 FROM character_base WHERE id = %d)))" % cid)
+            except Exception:  # noqa: BLE001 - cannot tell: keep the file
+                still = False
+            if still:
+                try:
+                    os.remove(path)
+                except OSError:
+                    pass
+            raise
+    n_tables = len([t for t in order if snap[t][0]])
+    nulls = sum(x["rows"] for x in doc["set_null"])
+    c = {"engine": "rows", "id": "rw-" + stamp.strftime("%Y%m%d-%H%M%S-%f"), "time": stamp.isoformat(timespec="seconds"),
+         "database": rb.db, "character": "character %s (account %s)" % (ch["name"], user), "cid": cid,
+         "action": "DELETE PERMANENTLY deleted character %s #%d of account %s (%d rows in %d tables%s)" % (
+             ch["name"], cid, user, doc["total_rows"], n_tables, "; %d links cleared" % nulls if nulls else ""),
+         "sql": [{"db": rb.db, "sql": "permanent delete of character #%d (backup %s)" % (cid, os.path.basename(path))}], "backup": path,
+         "diff": {}, "output": "%d rows deleted" % doc["total_rows"], "undone": False, "module": "character", "applies": "now",
+         "applies_text": common.APPLIES_TEXT.get("now", "now"), "tables": [t for t in order if snap[t][0]],
+         "no_undo": "use Restore under Account > Deleted completely (backup %s)" % os.path.basename(path)}
+    ctx.app.record_reborn_change(c)
+    return {"change": common.public_change(c), "backup": os.path.basename(path), "rows": doc["total_rows"], "links_cleared": nulls,
+            "tables": [{"table": t, "rows": snap[t][0]} for t in order if snap[t][0]], "account": _account(ctx, aid),
+            "note": "Character %s of account %s and %d rows that belonged to it are gone. The account and its other characters "
+                    "are unchanged. Restore it any time from Deleted completely in the account list (it comes back deleted, "
+                    "then Restore or Swap in brings it into play)." % (ch["name"], user, doc["total_rows"])}
+
+
+def _same_rows_keyed_sql(where, expect):
+    """AP.same_rows_guard_sql for keys that may be 'schema.table#column' (a set-null entry of that table)."""
+    parts = ["SELECT %s AS t, (SELECT count(*) || '|' || %s FROM %s x WHERE %s) AS got, %s AS want" % (
+        lit(k), AP.ROWS_MD5, AP.qsql(k.split("#", 1)[0]), where[k], lit("%d|%s" % (n, md5))) for k, (n, md5) in expect.items()]
+    if not parts:
+        return ""
+    return ("DO $gws2$ DECLARE bad text; BEGIN SELECT string_agg(t, ', ') INTO bad FROM (%s) x WHERE got <> want; IF bad IS NOT NULL "
+            "THEN RAISE EXCEPTION 'gwadmin: rows changed since the backup was read (%%); nothing written', bad; END IF; END $gws2$;"
+            % " UNION ALL ".join(parts))
+
+
+def _count_keyed_sql(where, expect, what):
+    """AP.count_guard_sql for keys that may be 'schema.table#column'."""
+    parts = ["SELECT %s AS t, (SELECT count(*) FROM %s x WHERE %s) AS n, %d AS want" % (
+        lit(k), AP.qsql(k.split("#", 1)[0]), where[k], int(n)) for k, n in expect.items()]
+    if not parts:
+        return ""
+    return ("DO $gwn2$ DECLARE bad text; BEGIN SELECT string_agg(t || ' ' || n || '/' || want, ', ') INTO bad FROM (%s) x "
+            "WHERE n <> want; IF bad IS NOT NULL THEN RAISE EXCEPTION 'gwadmin: %s (%%); nothing written', bad; END IF; END $gwn2$;"
+            % (" UNION ALL ".join(parts), what.replace("'", "")))
+
+
+def _outside_parent_fks(rb, fks, tables):
+    """Foreign keys whose CHILD is one of these (restored) tables and whose parent is not: [{child, parent, cols, pcols}]
+    (schema-qualified). A restore inserts with the key checks off, so these are checked after. Only parents this login
+    may read: the others are server records the editor cannot delete either (battlefield rounds, instance runs ...)."""
+    names = set(tables)
+    out = [{"child": AP.qualify(f["child"]), "parent": AP.qualify(f["parent"]), "cols": f["cols"], "pcols": f["pcols"]}
+           for f in fks if AP.qualify(f["child"]) in names and AP.qualify(f["parent"]) not in names]
+    parents = sorted({f["parent"] for f in out})
+    if not parents:
+        return []
+    ok = set(rb.pg.json("(SELECT coalesce(jsonb_agg(t), '[]') FROM unnest(ARRAY[%s]) t WHERE has_table_privilege(t, 'SELECT'))"
+                        % ", ".join(lit(p) for p in parents)) or [])
+    return [f for f in out if f["parent"] in ok]
+
+
+def _orphan_guard_sql(outside, where):
+    """DO-block: RAISE when a restored row (where[child]) points at a parent row that does not exist."""
+    checks = []
+    for f in outside:
+        if f["child"] not in where:
+            continue
+        on = " AND ".join("p.%s = c.%s" % (ident(pc), ident(cc)) for cc, pc in zip(f["cols"], f["pcols"]))
+        nn = " AND ".join("c.%s IS NOT NULL" % ident(cc) for cc in f["cols"])
+        checks.append("SELECT %s AS what FROM %s c WHERE (%s) AND %s AND NOT EXISTS (SELECT 1 FROM %s p WHERE %s)" % (
+            lit("%s(%s) -> %s" % (f["child"], ", ".join(f["cols"]), f["parent"])), AP.qsql(f["child"]), where[f["child"]], nn,
+            AP.qsql(f["parent"]), on))
+    if not checks:
+        return ""
+    return ("DO $gwo$ DECLARE bad text; BEGIN SELECT string_agg(DISTINCT what, '; ') INTO bad FROM (%s) x; IF bad IS NOT NULL THEN "
+            "RAISE EXCEPTION 'gwadmin: a restored row points at a row that is gone (%%); nothing written', bad; END IF; END $gwo$;"
+            % " UNION ALL ".join(checks))
+
+
+GUILD_RESET = {"consortia": 0, "consortia_job": 0, "guild_duty": 0, "consortia_contribute": 0}   # RemoveMember's reset
+
+
+def _orphan_filter(t, fk):
+    """SQL pieces over the backup rows of table t (jsonb array elements e, typed as r): the condition 'r points at a
+    parent row of fk that is gone'."""
+    on = " AND ".join("p.%s = r.%s" % (ident(pc), ident(cc)) for cc, pc in zip(fk["cols"], fk["pcols"]))
+    nn = " AND ".join("r.%s IS NOT NULL" % ident(cc) for cc in fk["cols"])
+    src = ("jsonb_array_elements(%s::jsonb) WITH ORDINALITY x(e, o) CROSS JOIN LATERAL jsonb_populate_record(NULL::%s, x.e) r"
+           % (lit(t["json"]), AP.qsql(t["table"])))
+    return "(%s AND NOT EXISTS (SELECT 1 FROM %s p WHERE %s))" % (nn, AP.qsql(fk["parent"]), on), src
+
+
+def _prepare_restore(rb, fks, tables):
+    """Before a restore (W23 account or NODELETE character): backup rows that point at a parent OUTSIDE the backup that
+    is gone now. Rows of a guild disbanded since are left out (the character comes back guildless: its guild columns
+    are reset like the server's RemoveMember); anything else is refused with its name. Works on the backup's JSON text
+    in SQL, so numbers keep their exact form. Returns (tables, left-out notes, rows left out)."""
+    out = [dict(t) for t in tables]
+    outside = _outside_parent_fks(rb, fks, [t["table"] for t in out if t["rows"]])
+    dropped, missing, n_out, reset = [], [], 0, set()   # noqa: F841 (reset is set below)
+    for i, t in enumerate(out):
+        for fk in [f for f in outside if f["child"] == t["table"]]:
+            if not t["rows"]:
+                break
+            orphan, src = _orphan_filter(t, fk)
+            n = int(rb.pg.json("(SELECT to_jsonb(count(*)) FROM %s WHERE %s)" % (src, orphan)) or 0)
+            if not n:
+                continue
+            if fk["parent"] != "public.guilds":
+                missing.append("%s(%s) -> %s: %d row%s" % (t["table"], ", ".join(fk["cols"]), fk["parent"], n, "" if n == 1 else "s"))
+                continue
+            keep = rb.pg.json("to_jsonb((SELECT coalesce(jsonb_agg(x.e ORDER BY x.o) FILTER (WHERE NOT %s), '[]')::text FROM %s))"
+                              % (orphan, src))
+            t = dict(t, json=keep, rows=t["rows"] - n)
+            out[i] = t
+            n_out += n
+            dropped.append("%s: %d row%s (guild gone)" % (t["table"], n, "" if n == 1 else "s"))
+    if missing:
+        raise Refused("rows of the backup point at rows that are gone now (%s); restore those first. Nothing was changed."
+                      % "; ".join(missing))
+    # a character whose OWN guild (consortia) is gone comes back guildless (the server's RemoveMember reset). Decided by
+    # consortia, not by left-out rows: altar offerings to a guild it left long ago say nothing about its guild now.
+    for i, t in enumerate(out):
+        if t["table"] != "public.character_base" or not t["rows"] or not AP.exists(rb, "SELECT 1 FROM guilds"):
+            continue
+        gone = ("COALESCE((x.e->>'consortia')::bigint, 0) <> 0 AND NOT EXISTS (SELECT 1 FROM public.guilds g "
+                "WHERE g.id = (x.e->>'consortia')::bigint)")
+        reset = set(rb.pg.json("(SELECT coalesce(jsonb_agg((x.e->>'id')::int), '[]') FROM jsonb_array_elements(%s::jsonb) "
+                               "WITH ORDINALITY x(e, o) WHERE %s)" % (lit(t["json"]), gone)) or [])
+        if reset:
+            out[i] = dict(t, json=rb.pg.json(
+                "to_jsonb((SELECT coalesce(jsonb_agg(CASE WHEN %s THEN x.e || %s::jsonb ELSE x.e END ORDER BY x.o), '[]')::text "
+                "FROM jsonb_array_elements(%s::jsonb) WITH ORDINALITY x(e, o)))" % (gone, lit(json.dumps(GUILD_RESET)), lit(t["json"]))))
+    if reset:
+        dropped.append("guild columns cleared on character%s %s" % ("" if len(reset) == 1 else "s", ", ".join("#%d" % int(x) for x in sorted(reset))))
+    return out, dropped, n_out
+
+
+def _char_full_restore(ctx, rb, doc, path):
+    """NODELETE: put a permanently deleted character back from its backup (kind character-full-delete), still deleted."""
+    aid, cid, name = int(doc["account_id"]), int(doc["character_id"]), doc["character_name"]
+    taken = rb.pg.json("""(SELECT jsonb_build_object('account', EXISTS (SELECT 1 FROM accounts WHERE id = %d),
+        'character', EXISTS (SELECT 1 FROM character_base WHERE id = %d)))""" % (aid, cid))
+    if taken.get("character"):
+        raise Refused("character #%d exists again (restored already). Nothing was changed." % cid)
+    if not taken.get("account"):
+        raise Refused("account #%d (%s) is gone (deleted completely since). Restore the account from Deleted completely first, "
+                      "then this character. Nothing was changed." % (aid, doc.get("username")))
+    nulls = doc.get("set_null") or []
+    tables = [t["table"] for t in doc["tables"]]
+    rights = AP.missing_rights(rb, tables + sorted({x["table"] for x in nulls})) + _null_rights(
+        rb, [{"qt": x["table"], "col": x["column"]} for x in nulls if x["rows"]])
+    if rights:
+        raise Refused("this editor's database login may not %s. The lead runs editor/sql/w23-account-delete-grants.sql and "
+                      "editor/sql/nodelete-grants.sql once." % "; ".join(rights))
+    cur = AP.insert_columns(rb, tables + sorted({x["table"] for x in nulls}))
+    for t in doc["tables"] + nulls:
+        if t["rows"] and t["table"] not in cur:
+            raise Refused("table %s is not in this database any more; the backup cannot go back as it was" % t["table"])
+    # players who share rows with the character (marriage, mentor, friend list): an online one would overwrite them
+    linked = set()
+    for t in doc["tables"] + [dict(x, table=x["table"]) for x in nulls]:
+        if t["rows"] and t["table"] in ("public.character_marriages", "public.mentor_relations", "public.character_relations"):
+            for r in json.loads(t["json"]):
+                for col in ("groom_id", "bride_id", "master_id", "apprentice_id", "owner_character_id", "target_character_id"):
+                    if r.get(col) and int(r[col]) != cid:
+                        linked.add(int(r[col]))
+    partners = _online_partners(rb, aid, linked)
+    if partners:
+        raise Refused("linked players are online (%s): wait until they log out, then restore. Nothing was changed." % ", ".join(partners))
+    fks = _fk_graph(ctx)
+    where, _order, _setnull, _cw, _ew, _k, _u, _odd = _char_scope(ctx, rb, aid, cid, doc.get("pet_ids") or [], fks)
+    present = [t for t in doc["tables"] if t["table"] in cur]
+    present, dropped, n_out = _prepare_restore(rb, fks, present)   # a guild disbanded since: left out, reported
+    outside = _outside_parent_fks(rb, fks, [t["table"] for t in present if t["rows"]])
+    expect = {t["table"]: t["rows"] for t in present}
+    where = {t: where.get(t) or "false" for t in expect}
+    # a kept row may have gone since (e.g. the partner's account was deleted completely): re-link the rows that still
+    # exist (by primary key) and say which could not come back, instead of refusing the restore for ever
+    nwhere, nexpect, gone = {}, {}, []
+    for x in nulls:
+        if x["table"] not in cur or not x["rows"]:
+            continue
+        pk = x.get("pk") or []
+        if not pk:
+            raise Refused("%s has no primary key in the backup: its link cannot be put back. Nothing was changed." % x["table"])
+        rows = json.loads(x["json"])
+        keys = " OR ".join("(%s)" % " AND ".join("%s = %s" % (ident(c), lit(str(r[c]))) for c in pk) for r in rows) or "false"
+        alive = int(rb.pg.json("(SELECT to_jsonb(count(*)) FROM %s WHERE (%s) AND %s IS NULL)" % (
+            AP.qsql(x["table"]), keys, ident(x["column"]))) or 0)
+        if alive < len(rows):
+            gone.append("%s: %d of %d (removed or linked elsewhere since)" % (x["table"], len(rows) - alive, len(rows)))
+        k = "%s#%s" % (x["table"], x["column"])
+        nwhere[k] = "(%s) AND (%s)" % (_null_cond({"col": x["column"], "ids": x["ids"]}), keys)   # after the UPDATE
+        nexpect[k] = alive
+    stamp = datetime.datetime.now()
+    with rb.lock:
+        lines = ["BEGIN;", "SET LOCAL lock_timeout = '5s';", "SET LOCAL statement_timeout = '%ds';" % AP.TIMEOUT, rb.db_guard_sql(),
+                 "SELECT 1 FROM public.accounts WHERE id = %d FOR UPDATE;" % aid, AP.offline_sql(aid)]
+        lines += AP.restore_statements(dict(doc, tables=present))
+        lines.append(_stream_sql(aid, cid))
+        for x in nulls:            # put the cleared links back on the same rows (by primary key), only where still empty
+            if not x["rows"] or x["table"] not in cur:
+                continue
+            pk = x["pk"]
+            on = " AND ".join("t.%s = r.%s" % (ident(c), ident(c)) for c in pk)
+            lines.append("UPDATE %s t SET %s = r.%s FROM jsonb_populate_recordset(NULL::%s, %s::jsonb) r WHERE %s AND t.%s IS NULL;" % (
+                AP.qsql(x["table"]), ident(x["column"]), ident(x["column"]), AP.qsql(x["table"]), lit(x["json"]), on, ident(x["column"])))
+        lines += [AP.count_guard_sql(where, expect, "the restored rows do not match the backup"),
+                  _count_keyed_sql(nwhere, nexpect, "the restored links do not match the backup"),
+                  AP.fk_guard_sql(AP.fk_pairs(rb, list(expect))), _orphan_guard_sql(outside, where), "COMMIT;"]
+        rb.pg.run("\n".join(x for x in lines if x) + "\n", timeout=AP.TIMEOUT)
+    c = {"engine": "rows", "id": "rw-" + stamp.strftime("%Y%m%d-%H%M%S-%f"), "time": stamp.isoformat(timespec="seconds"),
+         "database": rb.db, "character": "character %s (account %s)" % (name, doc.get("username")), "cid": cid,
+         "action": "RESTORE permanently deleted character %s #%d of account %s (%d rows from %s; it is back as a deleted "
+                   "character%s)" % (name, cid, doc.get("username"), doc["total_rows"] - n_out, os.path.basename(path),
+                                     "; left out: " + "; ".join(dropped) if dropped else ""),
+         "sql": [{"db": rb.db, "sql": "restore of character #%d from %s" % (cid, os.path.basename(path))}], "backup": path,
+         "diff": {}, "output": "%d rows restored" % (doc["total_rows"] - n_out), "undone": False, "module": "character",
+         "applies": "now", "applies_text": common.APPLIES_TEXT.get("now", "now"), "tables": [t for t in expect if expect[t]],
+         "no_undo": "to remove it again use Delete permanently on the character"}
+    ctx.app.record_reborn_change(c)
+    return {"change": common.public_change(c), "account": _account(ctx, aid), "rows": doc["total_rows"] - n_out, "renamed": [],
+            "links_not_restored": gone, "rows_left_out": dropped,
+            "note": "Character %s is back in account %s with the rows it had (%d). It is still deleted: use Restore (or Swap "
+                    "in) on the account page to bring it into play.%s" % (name, doc.get("username"), doc["total_rows"] - n_out,
+                    ((" Some kept rows that pointed at it were removed since, so their link could not come back (%s)."
+                      % "; ".join(gone)) if gone else "") +
+                    ((" Left out because what they belonged to is gone: %s." % "; ".join(dropped)) if dropped else ""))}
 
 # ------------------------------------------------------------------ W4A: faction / gender / class change
 def _identity_state(ctx, cid):
@@ -1529,22 +2319,94 @@ def identity(ctx, cid):
     return r
 
 
+def _names_scope(a):
+    """SOFTDEL-NAMES: the account's character rows (literal ids, like _lifecycle_scope) for the snapshot and Undo of
+    name_released_at and a restore rename."""
+    ids = ", ".join(str(int(c["id"])) for c in a["characters"]) or "NULL"
+    return common.scope("character_base", "id IN (%s)" % ids, pk=["id"], counters=["lifecycle_version"], ignore=[])
+
+
+def _account_restore_names(pg, a, chosen):
+    """SOFTDEL-NAMES: {cid: (old, new)} for the soft-deleted account's characters whose names an active character took
+    while the account was deleted, from `chosen` ({cid: new name}); NameTaken (409, with name2, name3... suggestions)
+    when one is missing, Bad when one breaks the create-screen rules or repeats a name. Same rules as _full_restore_names."""
+    chosen = {int(k): str(v or "").strip() for k, v in (chosen or {}).items() if str(v or "").strip()}
+    back = [c for c in a["characters"] if c["state"] == "active" and c.get("name_released")]
+    ids = [int(c["id"]) for c in a["characters"]]
+    renaming = {int(c["id"]) for c in back if chosen.get(int(c["id"])) and chosen[int(c["id"])] != c["name"]}
+    picked = [c["name"].lower() for c in a["characters"] if c["state"] == "active" and int(c["id"]) not in renaming]
+    out, need = {}, []
+    for c in back:
+        cid = int(c["id"])
+        if cid in renaming:
+            clean, why = _new_name_problem(pg, chosen[cid], ids)
+            if why:
+                raise Bad("%s: %s" % (c["name"], why))
+            if clean.lower() in picked:
+                raise Bad("two characters cannot both have the name %s" % clean)
+            picked.append(clean.lower())
+            out[cid] = (c["name"], clean)
+            continue
+        hold = _active_holder(pg, c["name"], ids)
+        if hold:
+            need.append({"id": cid, "name": c["name"], "taken_by": hold})
+    if need:
+        for x in need:
+            x["suggestion"] = _suggest_name(pg, x["name"], ids, also=picked + [x["name"].lower()])
+            picked.append((x["suggestion"] or "").lower())
+        raise NameTaken("while account %s was deleted, active characters took the name%s %s: give %s a new name to restore "
+                        "the account. Nothing was changed." % (a["username"], "" if len(need) == 1 else "s",
+                                                               ", ".join(x["name"] for x in need), "it" if len(need) == 1 else "them"),
+                        dict(_name_rules(), characters=need))
+    return out
+
+
+@M.get(r"account/(\d+)/restore/name-check")
+def account_restore_name_check(ctx, aid):
+    """GET /api/m/character/account/<id>/restore/name-check - SOFTDEL-NAMES: which characters of a soft-deleted account
+    cannot come back under their names. {characters: [{id, name, taken_by, suggestion}], rule, min, max}."""
+    a = _account(ctx, int(aid))
+    if not a.get("deleted"):
+        return dict(_name_rules(), characters=[])
+    try:
+        _account_restore_names(_rb(ctx).pg, a, {})
+    except NameTaken as e:
+        return e.info
+    return dict(_name_rules(), characters=[])
+
+
 @M.post(r"account/(\d+)/restore")
 def account_restore(ctx, aid):
-    """POST /api/m/character/account/<id>/restore - W4A: undo a soft delete (status back to what it was, the deletion
-    row and the 'deleted' name hold removed). Only while the purge timer has not removed the account."""
+    """POST /api/m/character/account/<id>/restore {names?: {cid: new name}} - W4A: undo a soft delete (status back to
+    what it was, the deletion row and the 'deleted' name hold removed). Any time (NODELETE: nothing purges a soft-deleted
+    account; only Delete permanently removes it). SOFTDEL-NAMES: the characters reserve their names again; a name an active character took meanwhile needs a
+    new one (409 name_taken with suggestions, nothing written, when it is missing). Rename and restore are one change."""
     aid = int(aid)
     a = _account(ctx, aid)
     if not a.get("deleted"):
         return {"account": a, "note": "account %s is not deleted" % a["username"]}
     d = a.get("deletion") or {}
     prev = d.get("previous_status", 0)
+    pg = _rb(ctx).pg
+    names = (ctx.body or {}).get("names") or {}
+    reclaim = any(c.get("name_released") for c in a["characters"])
+    renames = _account_restore_names(pg, a, names) if reclaim else {}
     scope = [_acc_scope(aid), common.scope(AH.DELETIONS, "account_id = %d" % aid, pk=["account_id"], counters=[], ignore=[]),
-             _hold_scope(a["username"])]
-    r = ctx.rows_write(scope, "restore deleted account %s" % a["username"], lambda before: AH.restore_sql(aid, a["username"], prev),
-                       fields=["accounts.status"], applies="now", target="account " + a["username"])
+             _hold_scope(a["username"])] + ([_names_scope(a)] if reclaim else [])
+    stmts = AH.restore_sql(aid, a["username"], prev, reclaim_names=reclaim, renames={k: v[1] for k, v in renames.items()})
+    ren = ", ".join("%s -> %s" % v for _c, v in sorted(renames.items()))
+    try:
+        r = ctx.rows_write(scope, "restore deleted account %s%s" % (a["username"], "; renamed (old names taken): " + ren if ren else ""),
+                           lambda before: stmts, fields=["accounts.status"] + (["character_base.*"] if reclaim else []),
+                           applies="now", target="account " + a["username"])
+    except common.RebornError as e:     # a name taken between the check and the write -> ask again (409)
+        if _name_race(e):
+            _account_restore_names(pg, _account(ctx, aid), names)
+        raise
     r["account"] = _account(ctx, aid)
-    r["note"] = "Account %s is back%s." % (a["username"], " (still banned, as before the delete)" if prev == 1 else "")
+    r["renamed"] = [{"id": k, "from": v[0], "to": v[1]} for k, v in sorted(renames.items())]
+    r["note"] = "Account %s is back%s.%s" % (a["username"], " (still banned, as before the delete)" if prev == 1 else "",
+                                            " Renamed because their old names are taken: " + ren + "." if ren else "")
     return r
 
 
@@ -1630,5 +2492,29 @@ def diagnostics(ctx, cid):
         if len(recent_edits) >= 12:
             break
     return {"cid": cid, "findings": findings[:120], "sessions": sessions, "recent_edits": recent_edits,
-            "note": "Session records appear after the diagnostics game build is activated. An early exit identifies where login ended; it does not prove which edit caused it.",
+            "note": "Recent logins appear here once the game server records them. Where a login stopped is shown; it does not prove which edit caused it.",
             "recovery": "Use History to Undo the specific recent edit. Undo preserves a backup, checks for later changes and requires the character offline. Avoid restoring an entire character unless necessary."}
+
+
+# ---- editor overhaul P2: every stat as the game server works it out (POST /admin/character/stats, W26), read-only.
+@M.get(r"stats/(\d+)")
+def stats(ctx, cid):
+    """GET /api/m/character/stats/<cid> - the game server's own numbers: online = the live session (without buffs),
+    offline = the server's calculation from level, gear, talents and pets. Never a copy of the formula."""
+    cid = int(cid)
+    name = _rb(ctx).pg.json("(SELECT to_jsonb(name) FROM character_base WHERE id = %d)" % cid)
+    if not name:
+        raise NotFound("no character %d" % cid)
+    port = common.mgmt_port(ctx.app)
+    if not port:
+        return {"available": False, "why": "No game server is connected to this editor, so its numbers cannot be read."}
+    try:
+        st, doc = common._http("POST", port, "/admin/character/stats", {"actor": "web:character", "character": name}, timeout=8.0)
+    except Exception as e:  # noqa: BLE001
+        return {"available": False, "why": "The game server did not answer (%s)." % str(e)[:120]}
+    if st == 404 and not (isinstance(doc, dict) and doc.get("error") == "not_found"):
+        return {"available": False, "why": "This game server is older than the stats read-out (W26)."}
+    if st != 200 or not isinstance(doc, dict) or not doc.get("ok"):
+        return {"available": False, "why": (doc.get("message") if isinstance(doc, dict) else str(doc))[:200] or "HTTP %s" % st}
+    return {"available": True, "online": doc.get("online"), "source": doc.get("source"), "stats": doc.get("stats") or {},
+            "computed": doc.get("computed") or {}}

@@ -30,7 +30,7 @@ internal static partial class PlayerTradeStore
 
     internal sealed record InventoryEntry(long ItemInstanceId, string Kind, string? BeforeState, string? AfterState);
 
-    private static Task<bool> EnsureBaselineAsync(
+    internal static Task<bool> EnsureBaselineAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, int accountId, int characterId,
         CancellationToken cancellationToken) =>
         PostgresCharacterEconomyBaseline.EnsureAsync(
@@ -65,7 +65,7 @@ internal static partial class PlayerTradeStore
         return entries;
     }
 
-    private static async Task WriteCharacterEvidenceAsync(
+    internal static async Task WriteCharacterEvidenceAsync(
         NpgsqlConnection connection, NpgsqlTransaction transaction, string family, Guid operationId,
         int accountId, int characterId, int partnerCharacterId, LockedWallet before, int silverAfter, int goldAfter,
         IReadOnlyList<InventoryEntry> entries, CancellationToken cancellationToken)

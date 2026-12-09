@@ -192,7 +192,7 @@ internal sealed partial class PostgresLegacyInstanceOpalPaymentStore
             """
             WITH empty_slots AS (
                 SELECT slot::smallint
-                FROM generate_series(0, 95) AS slot
+                FROM generate_series(0, @lastOpenSlot) AS slot
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM public.character_items item
@@ -210,6 +210,8 @@ internal sealed partial class PostgresLegacyInstanceOpalPaymentStore
             transaction);
         command.Parameters.AddWithValue("characterId", characterId);
         command.Parameters.AddWithValue("originalSlot", originalSlot);
+        command.Parameters.AddWithValue("lastOpenSlot", // BAGS-RETAIL: refunds land on open bag pages only
+            await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken) - 1);
         return await command.ExecuteScalarAsync(cancellationToken)
             is short slot
                 ? slot

@@ -112,6 +112,14 @@ internal sealed partial class GameSessionRegistry
         {
             return false;
         }
+        // RECONNECT (W51): the leader registration outlives a leader who left, so
+        // a leader back in the run on the same session already gets the panel
+        // from it; a member registration as well would send it twice.
+        if (leaderUi.CharacterId == context.CharacterId &&
+            ReferenceEquals(leaderUi.Session, session))
+        {
+            return false;
+        }
 
         var ownership = InvokeWorldOwner(
             runtime,
@@ -299,6 +307,22 @@ internal sealed partial class GameSessionRegistry
             requestedAt);
     }
 
+    /// <summary>
+    /// RECONNECT (W51): the leader registration outlives a dropped leader, so a
+    /// run whose runtime has retired (nobody came back) is forgotten here.
+    /// </summary>
+    private void PruneRetiredMedusaLeaderUi()
+    {
+        foreach (var entry in _medusaLeaderUi)
+        {
+            if (!WorldInstances.TryFind(entry.Key, out var runtime) ||
+                runtime.Descriptor.LifecycleState != WorldInstanceLifecycleState.Active)
+            {
+                _medusaLeaderUi.TryRemove(entry);
+            }
+        }
+    }
+
     private MedusaLeaderUiDelivery? CaptureMedusaLeaderUiDelivery(
         WorldInstanceRuntime runtime,
         DateTimeOffset now)
@@ -325,9 +349,21 @@ internal sealed partial class GameSessionRegistry
                     context.CharacterId == registration.CharacterId);
                 return (ownership, leader);
             });
-        if (state.ownership is null ||
-            state.leader is null ||
-            registration.Session.IsDisconnected)
+        // RECONNECT (W51): a leader who dropped (or left) no longer removes the
+        // run's registration. It is the record instance reconnect, the member
+        // panels and the roster publication read, so removing it locked everyone
+        // out of reconnecting into the run and froze the members' roster. It is
+        // kept, publishes nothing while its session is gone, and the leader takes
+        // it back on reconnect (RestoreMedusaInstancePanelAfterReconnect). The
+        // end control follows the shared run leader, which the handover moves.
+        // Only a run that is no longer a Medusa run drops it here.
+        if (state.ownership is not null &&
+            (state.leader is null ||
+             registration.Session.IsDisconnected))
+        {
+            return null;
+        }
+        if (state.ownership is null)
         {
             _medusaLeaderUi.TryRemove(
                 new KeyValuePair<
@@ -573,7 +609,7 @@ internal sealed partial class GameSessionRegistry
                         MedusaRepetitionIndex,
                         MedusaRepetitionGroupIndex,
                         MedusaRepetitionActiveState,
-                        DailyEntryLimit),
+                        PacketBuilder.RepetitionRosterCapacity), // PARTY-FIXES
                     fight
                 ];
             }

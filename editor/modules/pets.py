@@ -38,6 +38,7 @@ from decimal import Decimal as D
 
 from . import common
 from . import _pet_sim as PS
+from . import _pet_max as PM
 from .common import Bad, Refused, NotFound, Conflict, OnlineRefused, lit
 
 try:
@@ -69,7 +70,10 @@ SOUL_BONUS = [0, 3, 4, 5, 6, 7, 8]                       # pet-soul-contract.md:
 MOUNT_KINDS = {"mount": 20, "mounthead": 15, "mountarmor": 16, "mountsoul": 17, "mountornament": 18, "mountamulet": 19}
 GEAR_NAMES = {15: "Coronet", 16: "Armor", 17: "Soul", 18: "Saddle", 19: "Tassels", 20: "Mount (riding)"}
 ROMAN = re.compile(r"\s+[IVX]+$|(?<=[a-z])[IVX]+$")   # "Sharp Claw III", also "BlockI" (no space in the client)
-ONLY_RX = (re.compile(r"Available to (.+?) only"), re.compile(r"Only available to ([^.]+?)\s*\."))
+ONLY_RX = (re.compile(r"Available to (.+?) only"), re.compile(r"Only available to (?:the )?([^.]+?)\s*\."),
+           # PET-MAX: the newer families word it differently (shown as the skill's source only, never a refusal)
+           re.compile(r"Exclusive skill for (?:the )?(.+?)(?: Pet)?\s*[.。]", re.I),
+           re.compile(r"(?:<[^>]*>\s*[:：]\s*)?([A-Z][\w' -]+?)'s (?:exclusive|unique) skill"))
 
 MERGE_REFUSED = ("'Merged into owner' cannot be switched on here: the game server ends every owner Merge when the character "
                  "logs in (GameClientHandler.PetOwnerMergeLifecycle.cs RecoverStalePetOwnerMergeOnLoginAsync, log line "
@@ -116,13 +120,19 @@ def skill_library(rb):
             starter_type.setdefault(int(st.get("type", -1)), []).append(int(sp_id))
     for t, f in fam.items():
         info = " ".join((ps.get(str(h)) or {}).get("info") or "" for h in f["tiers"].values())
-        m = ONLY_RX[0].search(info) or ONLY_RX[1].search(info)
+        m = next((x for x in (rx.search(info) for rx in ONLY_RX) if x), None)
         if m:
             f["only"] = m.group(1).strip()
             f["species"] = sorted(starter_type.get(t, [])) or None
-            if not f["species"]:
-                f["only"] += " (no species has this family's starter skill: refused for every pet unless forced)"
-                f["species"] = [0]
+    # PET-ANY-SKILL (the admin 26 Nov): every family is legal on every pet (magic jades change the species), so "species" is
+    # only where the family comes from (shown under the skill name), never a refusal
+    sp_names = {int(k): ((rb.client().get("pets") or {}).get(str(k)) or {}).get("name") or v.get("display_name")
+                for k, v in cat["species"].items()}
+    for t, f in fam.items():
+        f["species_names"] = [sp_names.get(x) for x in (f["species"] or []) if sp_names.get(x)]
+        names = ", ".join(f["species_names"])
+        f["source"] = ((f["only"] + (" (%s)" % names if names and names != f["only"] else "")) if f["only"] else
+                       ("any pet" + (" (starter of %s)" % names if names else "")))
     published = cat.get("pet_skill_ids") or set()
     out = {}
     for k, s in ps.items():
@@ -134,12 +144,43 @@ def skill_library(rb):
                        "species": fam[t]["species"], "sprite": s.get("sprite"),
                        "trait": [round(x / 100.0, 2) for x in trait] if len(trait) == 6 else None,
                        "add": s.get("add"), "published": (not published) or int(k) in published,
+                       "effect": int(s["effect"]) if str(s.get("effect", "")).lstrip("-").isdigit() else None,
+                       "effect_text": effect_text(s.get("info"), s.get("name")),
+                       "pct": _is_pct(s, t), "source": fam[t]["source"], "species_names": fam[t]["species_names"],
                        # the effect curve: the highest Restrict (pet rank) not above the pet's rank picks Values (absolute)
                        "restrict": _nums(s.get("restrict")), "values": _nums(s.get("values"))}
     v = {"skills": out, "families": {t: {"type": t, "name": f["name"], "only": f["only"], "species": f["species"],
+                                         "source": f["source"], "species_names": f["species_names"],
                                          "tiers": {str(p): h for p, h in sorted(f["tiers"].items())}} for t, f in fam.items()}}
     _SK.update(cat=cat, v=v)
     return v
+
+
+EFFECT_SENTENCE = re.compile(r"[^.。]*%Values%[^.。]*[.。]?")
+ONLY_SENTENCE = re.compile(r"(Available to [^.]+? only|Only available to [^.]+?|Exclusive skill for [^.]+?|[^.:>]+'s (unique|exclusive) skill)\s*[.,。]", re.I)
+
+
+def effect_text(info, name):
+    """Pet_Skill.xml Info -> the effect line with %Values% left in it ("Increases owner's defense by %Values%."): the
+    first sentence that carries %Values%, without the name, the 'Available to ... only' part and 'Pet Rank%Restrict%'."""
+    t = re.sub(r"<[^>]*>\s*[:：]?", "", str(info or ""))
+    t = ONLY_SENTENCE.sub("", t)
+    t = re.sub(r"Pet Rank\s*%Restrict%\.?|Rank\s*%Restrict%\.?", "", t)
+    if name:
+        t = t.replace(str(name) + ".", "").replace(str(name), "")
+    m = EFFECT_SENTENCE.search(t)
+    out = m.group(0) if m else next((x for x in re.split(r"[.。]", t) if x.strip()), "")
+    out = re.sub(r"\s+", " ", out).strip(" .")
+    out = re.sub(r"^(Deep|Mind|Mean)\s+(?=Increases)", "", out)     # "Deep Meditate", "Mind Imp Trick", "Mean Primal Spirit"
+    if out.lower().startswith("owner's"):
+        out = "Increases " + out
+    return out or None
+
+
+def _is_pct(s, t):
+    """Values are fractions (0.041 = 4.1 %) for these effects (the server's projection scales them by 10,000)."""
+    e = str(s.get("effect", ""))
+    return e in ("19", "20", "21", "22", "25", "37") or (e == "34" and int(t) == 428)
 
 
 def _nums(v):
@@ -239,7 +280,8 @@ def _pet_rows(rb, d, lib, species, apts, steps):
             e = lib["skills"].get(int(s["skill_id"])) or {}
             sk.append(dict(s, name=e.get("name") or "pet skill %s" % s["skill_id"], sprite=e.get("sprite"), type=e.get("type"),
                            tier=e.get("tier"), family=e.get("family"), head=e.get("head"), only=e.get("only"),
-                           species_ok=(not e.get("species")) or int(p["species_id"]) in e["species"], known=bool(e),
+                           species_ok=True, source=e.get("source"), effect_text=e.get("effect_text"), pct=e.get("pct"),
+                           restrict=e.get("restrict"), values=e.get("values"), known=bool(e),   # PET-ANY-SKILL: any skill on any pet
                            published=e.get("published", False), trait=e.get("trait")))
         problems = skill_problems(p, sk)
         req = (steps.get("exp") or {}).get(str(p["level"]))
@@ -327,7 +369,7 @@ def sheet(ctx, cid):
     return {
         "character": {"id": cid, "name": b["name"], "level": b["fighter_job_lv"], "class": common.CLASS_NAMES.get(b["profession"]),
                       "pet_shed_capacity": b["pet_shed_capacity"], "pet_shed_revision": b.get("pet_shed_revision"),
-                      "owned_pets": len(owned), "bag_free": common.BAG_SLOTS - len(used_bag)},
+                      "owned_pets": len(owned), "bag_free": common.open_bag_slots(d) - len([s for s in used_bag if 0 <= s < common.open_bag_slots(d)])},
         "database": rb.db, "writable": rb.writable, "allow_force": bool(rb.allow_force),
         "online": info, "live": {"available": bool(caps.get("available")), "bag_add": "character.give_item" in ops,
                                  "bag_remove": "character.item_delete" in ops, "kick": "character.kick" in ops,
@@ -841,6 +883,9 @@ def pet_edit(ctx, cid):
         if rv < 0 or rv > mx or rv * 100 != (rv * 100).to_integral_value():
             raise Bad("rank must be 0..%s in hundredths (the client field is rank x 100 in 16 bits)" % mx)
     holder = {}
+    # PET-MAX item 1 (the admin 26 Nov): raising merges or rebirths here runs them through the Pet Manager calculator with a
+    # generated partner (Basic, rank, growth acceleration, Added follow), unless "simulate": false (counters only)
+    simulate = ctx.body.get("simulate", True) is not False
 
     def b(d):
         pet = _pet_of(d, pid)
@@ -853,6 +898,8 @@ def pet_edit(ctx, cid):
             raise Bad("rebirths done + rebirths left must be at most 255 together (the client keeps the total in one byte); "
                       "now %d + %d" % (cr, rr))
         stm = R.op_pet_edit(rb, cid, {"pet": pid, "fields": fields})(d)
+        if simulate:
+            stm += _edit_sim_statements(rb, d, pet, fields, holder)
         if stm and not any(re.search(r"UPDATE character_pets SET .*WHERE id = %d\b" % pid, s) for s in stm):
             stm.append(_bump_pet(pid))       # a savvy / growth change still moves the pet's revision (server CAS)
         return stm
@@ -870,20 +917,99 @@ def pet_edit(ctx, cid):
             parts.append("aptitude %s" % ((aptitude_info(rb).get(int(v)) or {}).get("name") or v))
         else:
             parts.append("%s %s" % (common.GLOSSARY.field("character_pets", k).get("label") or k, v))
-    r = _write_pet(ctx, cid, lambda d: "pet %s: %s" % (_pname(_pet_of(d, pid)), "; ".join(parts)), b, ctx.body.get("revision"), pid)
+    def lab(d):
+        b(copy.deepcopy(d))
+        extra = holder.get("sim")
+        return "pet %s: %s%s" % (_pname(_pet_of(d, pid)), "; ".join(parts), ("; " + extra) if extra else "")
+    r = _write_pet(ctx, cid, lab, b, ctx.body.get("revision"), pid)
     return r
+
+
+def edit_partner(rb, pet):
+    """The generated merge partner of an edit: a pet of the same species and nature, hatched at the middle of the
+    nature's brackets (_pet_plan.fictitious_pet quality "mid"), at the top level, no rebirths."""
+    from . import _pet_plan as PP
+    c = sim_content(rb)
+    apt = aptitude_info(rb).get(int(pet["aptitude"]))
+    if not apt:
+        raise Bad("aptitude %s is not published" % pet["aptitude"])
+    return PP.fictitious_pet(apt, _hatch_ranks(rb, pet["aptitude"]), int(pet["species_id"]), c["max_level"], "mid", 0)
+
+
+def _edit_sim_statements(rb, d, pet, fields, holder):
+    """Merges / rebirths added in the edit fields -> the calculator's results (rebirths first, then merges, like real
+    play): growth acceleration += a rebirth roll per stat (no spirit, middle roll), Basic and rank += a merge's gain with
+    the generated partner (no spirit, middle rolls). The user's own rank / level / attempts-left win when given."""
+    pid = int(pet["id"])
+    dm = int(fields["completed_pet_merges"]) - int(pet["completed_pet_merges"]) if "completed_pet_merges" in fields else 0
+    dr = int(fields["completed_rebirths"]) - int(pet["completed_rebirths"]) if "completed_rebirths" in fields else 0
+    if dm <= 0 and dr <= 0:
+        return []
+    if dm > 0 and "savvy" in fields:
+        raise Bad("merges drive Basic savvy (the calculator adds each merge's gain): save the Basic savvy edit and the new "
+                  "merge count separately, or send \"simulate\": false to change only the counter")
+    if dm > 1000 or dr > 100:
+        raise Bad("at most 1,000 merges and 100 rebirths per save")
+    c = sim_content(rb)
+    stats = sorted([s for s in d["character_pet_stat_values"] if s["pet_id"] == pid], key=lambda s: s["stat_code"])
+    if len(stats) != 6:
+        raise Refused("pet #%s does not have its six savvy rows" % pid)
+    growth = {s["stat_code"]: D(str((fields.get("growth") or {}).get(str(s["stat_code"]), s["base_growth_rate"]))) for s in stats}
+    basic = [str(s["initial_savvy"]) for s in stats]
+    accel = [D(str(s["growth_acceleration"])) for s in stats]
+    rank = str(pet["rank"])
+    level = int(fields.get("level", pet["level"]))
+    parts = []
+    if dr > 0:
+        stage = int(fields.get("soul_contract_stage", pet["soul_contract_stage"]) or 0)
+        if stage < 1:
+            raise Refused("rebirth needs a Soul Contract: set the contract stage (1-6) too")
+        r = _sim(PS.simulate_rebirths, c, {"completed": int(pet["completed_rebirths"]), "growth": [str(growth[i + 1]) for i in range(6)],
+                                           "accel": [str(x) for x in accel], "soul_contract_stage": stage,
+                                           "rebirths_remaining": pet["rebirths_remaining"]}, dr, 0, "avg", level)
+        accel = [(D(x) / 100).quantize(D("0.01")) for x in r["accel"]]
+        parts.append("%d rebirth(s) by the calculator (no spirit, middle roll): growth acceleration +%s in all" % (
+            dr, PS.un(sum(PS.h(a) for a in accel) - sum(PS.h(s["growth_acceleration"]) for s in stats))))
+    if dm > 0:
+        par = edit_partner(rb, pet)
+        if level < PS.MERGE_MIN_LEVEL:
+            parts.append("note: in game both pets must be level %d+ to merge" % PS.MERGE_MIN_LEVEL)
+        r = _sim(PS.simulate_merges, c, {"basic": basic, "rank": rank, "level": max(level, PS.MERGE_MIN_LEVEL)}, par, dm, 0, "avg", "avg")
+        basic = [PS.un(x) for x in r["basic"]]
+        rank = PS.un(r["rank"])
+        parts.append("%d merge(s) by the calculator with a generated partner (%s, Basic %s, rank %s): Basic +%s, rank +%s" % (
+            dm, (species_info(rb).get(int(pet["species_id"])) or {}).get("name"), par["basic_total"], par["rank"],
+            PS.un(sum(r["basic"]) - sum(r["start_basic"])), PS.un(r["rank"] - r["start_rank"])))
+    holder["sim"] = "; ".join(parts)
+    stm = []
+    for s, bv, av in zip(stats, basic, accel):
+        added = (growth[s["stat_code"]] + av) * level
+        stm.append("UPDATE character_pet_stat_values SET initial_savvy = %s, growth_acceleration = %s, added_savvy = %s, "
+                   "revision = revision + 1 WHERE pet_id = %d AND stat_code = %d" % (lit(D(bv)), lit(av), lit(added), pid, int(s["stat_code"])))
+    sets = []
+    if dm > 0 and "rank" not in fields:
+        sets.append("rank = %s" % lit(D(rank)))
+    if dr > 0 and "rebirths_remaining" not in fields:
+        sets.append("rebirths_remaining = %d" % max(0, int(pet["rebirths_remaining"]) - dr))
+    if sets:
+        stm.append("UPDATE character_pets SET %s, revision = revision + 1, updated_at = now() WHERE id = %d" % (", ".join(sets), pid))
+    return stm
 
 
 @M.post(r"pet/(\d+)/skill")
 def pet_skill(ctx, cid):
-    """{pet, revision, action: "set" | "remove" | "repair", skill, cell, experience, force}
+    """{pet, revision, action: "set" | "remove" | "repair" | "auto", skill | skills: [ids], cell, experience, force}
     set    - learn a skill (any id of a tier stores the tier's canonical id + rank); a skill of a family the pet already
              has replaces that one in its cell; otherwise it goes into cell <cell> (replacing what is there) or the
-             next free cell.
+             next free cell. skills: [ids] learns several in one go (multi-select), each into the next free cell in
+             order (a family already on the pet is upgraded in its own cell). Any skill on any pet (PET-ANY-SKILL: pet
+             jades change the species, so every family is legal on every pet; the source species is only a note).
     remove - forget the skill in <cell>; the later skills move down one cell (like the game's unlearn).
     (There is no "swap two cells": two rows trading cells cannot be undone - the generic Undo restores one row at a
     time and the unique (pet_id, slot_index) index is not deferrable - and the order of the cells has no effect.)
-    repair - rewrite the pet's skills in canonical form (cells 1..n, active, tier ids and ranks, one per family)."""
+    repair - rewrite the pet's skills in canonical form (cells 1..n, active, tier ids and ranks, one per family).
+    auto   - Auto-skill: replace the skills with the strongest set for the owner's class (modules/_pet_max.py
+             auto_skills: one family per cell, each at its top booked tier); needs as many opened cells as picks."""
     rb = ctx.need_rb()
     cid = int(cid)
     body = ctx.body or {}
@@ -897,54 +1023,76 @@ def pet_skill(ctx, cid):
         return ("INSERT INTO character_pet_skills (pet_id, skill_id, slot_index, skill_rank, skill_experience, is_active, revision) "
                 "VALUES (%d, %d, %d, %d, %d, true, %d)" % (pid, sid, slot, rank, exp, rev))
 
+    def learn_one(raw, cell, exp, cur, opened, stm, notes):
+        """One learn on the working list cur (rows are updated in place so the next learn sees them)."""
+        e = lib["skills"].get(raw)
+        if not e:
+            if not force:
+                raise Bad("pet skill %d is not in the client's Pet_Skill.xml" % raw)
+            e = {"id": raw, "head": raw, "tier": 1, "type": None, "name": "pet skill %d" % raw, "species": None, "published": False}
+        sid, tier = int(e["head"]), int(e["tier"] or 1)
+        if not e.get("published") and not force:
+            raise Bad("%s (#%d) is not a published runtime pet skill of this server (no effect in game); tick force to add it anyway"
+                      % (e["name"], sid))
+        if e.get("only"):
+            notes.append("%s comes from %s" % (e["name"], e.get("source") or e["only"]))
+        same = next((s for s in cur if e.get("type") is not None and (lib["skills"].get(int(s["skill_id"])) or {}).get("type") == e["type"]), None)
+        if same and int(same["skill_id"]) == sid:
+            if int(same["skill_rank"]) == tier and int(same["skill_experience"]) == exp:
+                raise Bad("the pet already has %s in cell %d" % (e["name"], same["slot_index"] + 1))
+            stm.append("UPDATE character_pet_skills SET skill_rank = %d, skill_experience = %d, is_active = true, revision = revision + 1 "
+                       "WHERE pet_id = %d AND skill_id = %d" % (tier, exp, pid, sid))
+            same.update(skill_rank=tier, skill_experience=exp)
+            return "set %s (#%d) EXP %d in cell %d" % (e["name"], sid, exp, same["slot_index"] + 1)
+        if same:            # another tier of the same family: replace it in its cell (the game's upgrade)
+            stm.append("DELETE FROM character_pet_skills WHERE pet_id = %d AND skill_id = %d" % (pid, same["skill_id"]))
+            stm.append(ins(sid, same["slot_index"], tier, exp, int(same["revision"]) + 1))
+            old = (lib["skills"].get(int(same["skill_id"])) or {}).get("name")
+            t = "%s (#%s) -> %s (#%d) in cell %d (same family: one of each type)" % (old, same["skill_id"], e["name"], sid, same["slot_index"] + 1)
+            same.update(skill_id=sid, skill_rank=tier, skill_experience=exp, revision=int(same["revision"]) + 1)
+            return t
+        if cell is not None and any(s["slot_index"] == cell for s in cur):
+            old = next(s for s in cur if s["slot_index"] == cell)
+            stm.append("DELETE FROM character_pet_skills WHERE pet_id = %d AND skill_id = %d" % (pid, old["skill_id"]))
+            stm.append(ins(sid, cell, tier, exp, int(old["revision"]) + 1))
+            t = "replace %s (#%s) with %s (#%d) in cell %d" % (
+                (lib["skills"].get(int(old["skill_id"])) or {}).get("name"), old["skill_id"], e["name"], sid, cell + 1)
+            old.update(skill_id=sid, skill_rank=tier, skill_experience=exp, revision=int(old["revision"]) + 1)
+            return t
+        slot = len(cur)
+        if slot >= opened:
+            raise Bad("all %d opened skill cells are used; open another cell first (Golden Apple Juice in game, or raise "
+                      "'Opened cells' here; at most 'Available cells')" % opened)
+        stm.append(ins(sid, slot, tier, exp))
+        cur.append({"pet_id": pid, "skill_id": sid, "slot_index": slot, "skill_rank": tier, "skill_experience": exp,
+                    "is_active": True, "revision": 0})
+        return "learn %s (#%d) in cell %d" % (e["name"], sid, slot + 1)
+
     def b(d):
         pet = _pet_of(d, pid)
-        cur = sorted([s for s in d["character_pet_skills"] if s["pet_id"] == pid], key=lambda s: (s["slot_index"], s["skill_id"]))
+        cur = [dict(s) for s in sorted([s for s in d["character_pet_skills"] if s["pet_id"] == pid], key=lambda s: (s["slot_index"], s["skill_id"]))]
         opened = int(pet["opened_skill_slots"])
-        stm = []
+        stm, notes = [], []
         if action == "set":
-            raw = common.to_int(body.get("skill"), 1, 65535, "skill id")
-            e = lib["skills"].get(raw)
-            if not e:
-                if not force:
-                    raise Bad("pet skill %d is not in the client's Pet_Skill.xml" % raw)
-                e = {"id": raw, "head": raw, "tier": 1, "type": None, "name": "pet skill %d" % raw, "species": None, "published": False}
-            sid, tier = int(e["head"]), int(e["tier"] or 1)
-            if not e.get("published") and not force:
-                raise Bad("%s (#%d) is not a published runtime pet skill of this server (no effect in game); tick force to add it anyway"
-                          % (e["name"], sid))
-            if e.get("species") and int(pet["species_id"]) not in e["species"] and not force:
-                names = ", ".join(x["name"] for k, x in species_info(rb).items() if k in e["species"])
-                raise Bad("%s is for %s only (%s); this pet is a %s. Tick force (needs --allow-force) to add it anyway" % (
-                    e["name"], e["only"], names, (species_info(rb).get(int(pet["species_id"])) or {}).get("name")))
             exp = common.to_int(body.get("experience", 0), 0, I32, "skill EXP")
-            same = next((s for s in cur if e.get("type") is not None and (lib["skills"].get(int(s["skill_id"])) or {}).get("type") == e["type"]), None)
-            cell = body.get("cell")
-            cell = None if cell in (None, "") else common.to_int(cell, 0, 11, "cell")
-            if same and int(same["skill_id"]) == sid:
-                if int(same["skill_rank"]) == tier and int(same["skill_experience"]) == exp:
-                    raise Bad("the pet already has %s in cell %d" % (e["name"], same["slot_index"] + 1))
-                stm.append("UPDATE character_pet_skills SET skill_rank = %d, skill_experience = %d, is_active = true, revision = revision + 1 "
-                           "WHERE pet_id = %d AND skill_id = %d" % (tier, exp, pid, sid))
-                label["t"] = "set %s (#%d) EXP %d in cell %d" % (e["name"], sid, exp, same["slot_index"] + 1)
-            elif same:          # another tier of the same family: replace it in its cell (the game's upgrade)
-                stm.append("DELETE FROM character_pet_skills WHERE pet_id = %d AND skill_id = %d" % (pid, same["skill_id"]))
-                stm.append(ins(sid, same["slot_index"], tier, exp, int(same["revision"]) + 1))
-                label["t"] = "%s (#%s) -> %s (#%d) in cell %d (same family: one of each type)" % (
-                    (lib["skills"].get(int(same["skill_id"])) or {}).get("name"), same["skill_id"], e["name"], sid, same["slot_index"] + 1)
-            elif cell is not None and any(s["slot_index"] == cell for s in cur):
-                old = next(s for s in cur if s["slot_index"] == cell)
-                stm.append("DELETE FROM character_pet_skills WHERE pet_id = %d AND skill_id = %d" % (pid, old["skill_id"]))
-                stm.append(ins(sid, cell, tier, exp, int(old["revision"]) + 1))
-                label["t"] = "replace %s (#%s) with %s (#%d) in cell %d" % (
-                    (lib["skills"].get(int(old["skill_id"])) or {}).get("name"), old["skill_id"], e["name"], sid, cell + 1)
+            many = body.get("skills")
+            if many is not None:
+                if not isinstance(many, list) or not many:
+                    raise Bad("skills must be a list of pet skill ids")
+                if len(many) > 12:
+                    raise Bad("at most 12 skills at once (a pet has 12 cells)")
+                ids = [common.to_int(x, 1, 65535, "skill id") for x in many]
+                fams = [(lib["skills"].get(x) or {}).get("type") for x in ids]
+                dup = {f for f in fams if f is not None and fams.count(f) > 1}
+                if dup:
+                    raise Bad("two of the picked skills are of the same family (%s): a pet has one of each type" % ", ".join(
+                        sorted({(lib["families"].get(f) or {}).get("name") or str(f) for f in dup})))
+                done = [learn_one(x, None, exp, cur, opened, stm, notes) for x in ids]
+                label["t"] = "; ".join(done)
             else:
-                slot = len(cur)
-                if slot >= opened:
-                    raise Bad("all %d opened skill cells are used; open another cell first (Golden Apple Juice in game, or raise "
-                              "'Opened cells' here; at most 'Available cells')" % opened)
-                stm.append(ins(sid, slot, tier, exp))
-                label["t"] = "learn %s (#%d) in cell %d" % (e["name"], sid, slot + 1)
+                cell = body.get("cell")
+                cell = None if cell in (None, "") else common.to_int(cell, 0, 11, "cell")
+                label["t"] = learn_one(common.to_int(body.get("skill"), 1, 65535, "skill id"), cell, exp, cur, opened, stm, notes)
         elif action == "remove":
             cell = common.to_int(body.get("cell"), 0, 11, "cell")
             old = next((s for s in cur if s["slot_index"] == cell), None)
@@ -973,8 +1121,14 @@ def pet_skill(ctx, cid):
             for i, (sid, tier, s) in enumerate(keep):
                 stm.append(ins(sid, i, tier, int(s["skill_experience"] or 0), int(s["revision"]) + 1))
             label["t"] = "repair skill cells: %d skill(s) in cells 1..%d, canonical ids and ranks" % (len(keep), len(keep))
+        elif action == "auto":
+            picks = auto_picks(rb, d, pet, opened)
+            stm += auto_statements(pid, cur, picks)
+            label["t"] = "auto-skill: " + ", ".join("%s (cell %d)" % (x["name"], i + 1) for i, x in enumerate(picks))
         else:
-            raise Bad("action must be set, remove or repair")
+            raise Bad("action must be set, remove, repair or auto")
+        if notes:
+            label["t"] += " (note: " + "; ".join(notes) + "; any pet may have any skill)"
         stm.append(_bump_pet(pid))
         stm.append(_canonical_guard(pid))
         return stm
@@ -983,6 +1137,264 @@ def pet_skill(ctx, cid):
         b(copy.deepcopy(d))              # fills label["t"] (and raises the same errors as the write)
         return "pet %s: %s" % (_pname(_pet_of(d, pid)), label.get("t", action))
     return _write_pet(ctx, cid, lab, b, body.get("revision"), pid)
+
+
+def auto_picks(rb, d, pet, cells, rank=None):
+    """The Auto-skill picks for this pet (modules/_pet_max.py auto_skills) at its rank (or the given one)."""
+    b = d["character_base"][0]
+    books = sim_content(rb).get("books") or {}
+    picks, _ = PM.auto_skills(skill_library(rb), books, PS.h(rank if rank is not None else pet["rank"]), b.get("profession"), int(cells))
+    if not picks:
+        raise Bad("no pet skill qualifies for Auto-skill in this server's content")
+    return picks
+
+
+def auto_statements(pid, cur, picks):
+    """Replace every skill row of the pet with the picks in cells 1..n (rank = tier, EXP 0)."""
+    rev = max([int(s.get("revision") or 0) for s in cur] or [0]) + 1
+    stm = ["DELETE FROM character_pet_skills WHERE pet_id = %d" % pid]
+    for i, x in enumerate(picks):
+        stm.append("INSERT INTO character_pet_skills (pet_id, skill_id, slot_index, skill_rank, skill_experience, is_active, revision) "
+                   "VALUES (%d, %d, %d, %d, 0, true, %d)" % (pid, int(x["id"]), i, int(x["tier"]), rev))
+    return stm
+
+
+@M.post(r"pet/(\d+)/autoskill-plan")
+def autoskill_plan(ctx, cid):
+    """{pet, rank?} -> the Auto-skill picks and the candidates of each channel, with the rule (read-only)."""
+    rb = ctx.need_rb()
+    cid = int(cid)
+    body = ctx.body or {}
+    pid = common.to_int(body.get("pet"), 1, 2 ** 62, "pet")
+    d = _need_char(rb, cid)
+    pet = next((p for p in d["character_pets"] if int(p["id"]) == pid), None)
+    if not pet:
+        raise NotFound("pet #%s does not belong to this character" % pid)
+    rank = body.get("rank")
+    books = sim_content(rb).get("books") or {}
+    picks, chans = PM.auto_skills(skill_library(rb), books, PS.h(rank if rank not in (None, "") else pet["rank"]),
+                                  d["character_base"][0].get("profession"), 12)
+    j = lambda x: dict(x, value=str(x["value"]))   # noqa: E731
+    return {"picks": [j(x) for x in picks], "channels": {k: [j(x) for x in v] for k, v in chans.items()},
+            "class": common.CLASS_NAMES.get(d["character_base"][0].get("profession")), "rule": PM.__doc__.split("Auto-skill:", 1)[1].strip()}
+
+
+# ------------------------------------------------------------------------------------------------ Max this pet (the admin 26 Nov)
+def _max_inputs(rb, body):
+    """The content the Max plan needs: sim tables, the top published aptitude, its hatch ranks, the partner species."""
+    c = dict(sim_content(rb))
+    st = rb.cat().get("pet_settings") or {}
+    c["max_cells"] = int(st.get("maximum_skill_count") or 12)
+    apts = aptitude_info(rb)
+    if not apts:
+        raise Bad("no aptitude is published")
+    top = apts[max(apts)]
+    species = species_info(rb)
+    psp = PM.best_partner_species(c, species.keys())
+    merges = body.get("merges")
+    merges = None if merges in (None, "", "rank") else common.to_int(merges, 0, 65535, "merges")
+    partner = body.get("partner") or "twin"
+    if partner not in ("twin", "fresh"):
+        raise Bad("partner must be twin or fresh")
+    return c, top, psp, merges, partner
+
+
+def max_target(rb, pet, body):
+    from . import _pet_plan as PP
+    c, top, psp, merges, partner = _max_inputs(rb, body)
+    hr = _hatch_ranks(rb, top["id"])
+    sp = species_info(rb).get(int(pet["species_id"])) or {}
+    fresh = None
+    if partner == "fresh":
+        fresh = PP.fictitious_pet(top, hr, psp, c["max_level"], "max", c["max_rebirths"], 5, 1000)
+    try:
+        return PM.max_plan(c, top, hr, sp, psp, merges, partner, 5, fresh), c, top
+    except PS.SimError as e:
+        raise Bad(str(e))
+
+
+def max_statements(rb, d, pet, t, cid, autoskill=None):
+    """SQL for the Max target t (one transaction). Rewrites the hatch evidence to the top nature's best hatch (the same
+    trigger bypass as an aptitude change, reborn.pet_aptitude_statements), then the server's start-up validators and
+    the canonical-skill guard check the result before COMMIT."""
+    cat = rb.cat()
+    pid = int(pet["id"])
+    apt = cat["aptitudes"][str(t["aptitude"])]
+    steps = sorted([x for x in (cat.get("hatch_steps") or []) if int(x["aptitude"]) == int(t["aptitude"])], key=lambda x: PS.h(x["rank"]))
+    if not steps:
+        raise Bad("no published hatch-rank step for aptitude %s" % t["aptitude"])
+    best = steps[-1]
+    # the hatch roll that lands on the best outcome: the last percent of the weights (order 0 .. 2 share 0..99)
+    roll = 99
+    total_h = PS.h(apt["maximum_initial_savvy"])
+    birth = [D(x) / 100 for x in PM._even(total_h)]
+    settings = cat.get("pet_settings") or {}
+    mask = 31 if t["aptitude"] >= 14 else 26 if t["aptitude"] >= 10 else 26 if t["aptitude"] == 8 else 31 if t["aptitude"] == 7 else 0
+    sp = species_info(rb).get(int(pet["species_id"])) or {}
+    lifetime = max(sp.get("lifetime_values") or [int(pet["remaining_lifetime"])])
+    # inside the trigger bypass only what the aptitude change itself must rewrite (the nature, its talents, the savvy
+    # baseline and the hatch evidence the guard trigger makes immutable; the same split as reborn.pet_aptitude_statements)
+    evid = {"aptitude": t["aptitude"], "talent_mask": mask, "has_owner_merge_talent": bool(mask & 16),
+            "initial_savvy_baseline_total": int(apt["maximum_initial_savvy"]),
+            "initial_savvy_policy_version": settings.get("initial_savvy_policy_version"),
+            "rarity_added_savvy_baseline_total": int(apt["maximum_initial_savvy"]),
+            "rarity_added_savvy_policy_version": settings.get("initial_savvy_policy_version"),
+            "initial_savvy_source_version": R.SAVVY_SOURCE,
+            "birth_rank": D(str(best["rank"])), "hatch_rank_roll": roll, "hatch_rank_outcome_order": int(best["outcome_order"]),
+            "hatch_rank_content_revision": best["revision"]}
+    if not evid["has_owner_merge_talent"]:
+        evid["contributes_to_character"] = False
+    # everything else as a normal UPDATE after the bypass, so every trigger (Soul Contract sync, the savvy aggregate
+    # constraint triggers, the sealed-pet check) fires and any refusal shows
+    rest = {"growth_revealed": True, "level": t["level"], "experience": 0, "rank": D(t["rank"]), "completed_pet_merges": t["merges"],
+            "completed_rebirths": t["rebirths"], "rebirths_remaining": t["rebirths_remaining"],
+            "soul_contract_stage": t["soul_contract_stage"], "current_energy": t["energy"], "maximum_energy": t["energy"],
+            "amity": t["amity"], "satiety": t["satiety"], "remaining_lifetime": lifetime,
+            "opened_skill_slots": t["cells"], "available_skill_slots": t["cells"]}
+    stm = ["SET LOCAL session_replication_role = replica",
+           "UPDATE character_pets SET %s, revision = revision + 1, updated_at = now() WHERE id = %d AND user_id = %d" % (
+               ", ".join("%s = %s" % (k, lit(v)) for k, v in evid.items()), pid, int(cid))]
+    for i in range(6):
+        stm.append("UPDATE character_pet_stat_values SET birth_initial_savvy = %s, rarity_added_savvy = %s, initial_savvy = %s "
+                   "WHERE pet_id = %d AND stat_code = %d" % (lit(birth[i]), lit(birth[i]), lit(birth[i]), pid, i + 1))
+    stm.append("SET LOCAL session_replication_role = origin")
+    stm.append("UPDATE character_pets SET %s, updated_at = now() WHERE id = %d AND user_id = %d" % (
+        ", ".join("%s = %s" % (k, lit(v)) for k, v in rest.items()), pid, int(cid)))
+    for i in range(6):
+        stm.append("UPDATE character_pet_stat_values SET initial_savvy = %s, base_growth_rate = %s, growth_acceleration = %s, "
+                   "added_savvy = %s, revision = revision + 1 WHERE pet_id = %d AND stat_code = %d" % (
+                       lit(D(t["basic"][i])), lit(D(t["growth"][i])), lit(D(t["accel"][i])), lit(D(t["added"][i])), pid, i + 1))
+    stm.append("SELECT public.assert_character_pet_basic_savvy_aggregate(%d)" % pid)
+    if autoskill:
+        cur = [s for s in d["character_pet_skills"] if s["pet_id"] == pid]
+        stm += auto_statements(pid, cur, autoskill)
+    return stm
+
+
+@M.post(r"pet/(\d+)/max")
+def pet_max(ctx, cid):
+    """{pet, revision, merges: "rank" | n, partner: "twin" | "fresh", autoskill: bool, dry: bool} -> Max this pet: the best
+    state real play reaches (modules/_pet_max.py max_plan: top nature and hatch, every rebirth and the merges run
+    through the Pet Manager calculator, level 120, contract 6, full bars, 12 cells), optionally with Auto-skill.
+    dry = the plan and its legal-pet checks only. One transaction with the start-up checks; Undo restores it."""
+    rb = ctx.need_rb()
+    cid = int(cid)
+    body = ctx.body or {}
+    pid = common.to_int(body.get("pet"), 1, 2 ** 62, "pet")
+    d0 = _need_char(rb, cid)
+    pet0 = _pet_of(d0, pid)
+    if pet0.get("contributes_to_character"):
+        raise Refused("%s is merged into the character (Pet Unite): the server refuses to change a merged pet; switch "
+                      "'Merged into owner' off first" % _pname(pet0))
+    t, c, top = max_target(rb, pet0, body)
+    picks = auto_picks(rb, d0, pet0, t["cells"], t["rank"]) if body.get("autoskill") else None
+    j = lambda x: dict(x, value=str(x["value"]))   # noqa: E731
+    if body.get("dry"):
+        q = dict(pet0)
+        q.update(aptitude=t["aptitude"], level=t["level"], rank=t["rank"], completed_pet_merges=t["merges"],
+                 completed_rebirths=t["rebirths"], rebirths_remaining=0, soul_contract_stage=6, current_energy=100,
+                 maximum_energy=100, amity=100, satiety=100, opened_skill_slots=t["cells"], available_skill_slots=t["cells"],
+                 growth_revealed=True, initial_savvy_baseline_total=(rb.cat()["aptitudes"][str(t["aptitude"])])["maximum_initial_savvy"])
+        lp = next((x for x in _pet_rows(rb, d0, skill_library(rb), species_info(rb), aptitude_info(rb), content_steps(rb)) if int(x["id"]) == pid), None)
+        stats = [dict(s, initial_savvy=t["basic"][i], base_growth_rate=t["growth"][i], growth_acceleration=t["accel"][i],
+                      total=str(D(t["basic"][i]) + D(t["added"][i]) + SOUL_BONUS[6])) for i, s in enumerate(lp["stats"])]
+        q["stats"] = stats
+        q["skills"] = [] if picks else lp["skills"]
+        rep = legal_report(rb, q)
+        return {"plan": t, "autoskill": [j(x) for x in picks] if picks else None, "legal": rep, "aptitude_name": top["name"]}
+
+    def b(d):
+        pet = _pet_of(d, pid)
+        stm = max_statements(rb, d, pet, t, cid, picks)
+        stm.append(_canonical_guard(pid))
+        return stm
+
+    def lab(d):
+        p = _pet_of(d, pid)
+        return ("pet %s: Max this pet - %s, level %d, rank %s, %d merges (%s partner, calculator), %d rebirths, contract 6, "
+                "12 cells%s" % (_pname(p), top["name"], t["level"], t["rank"], t["merges"], t["partner"], t["rebirths"],
+                                ", auto-skill" if picks else ""))
+    r = _write_pet(ctx, cid, lab, b, body.get("revision"), pid)
+    try:
+        d = rb.dump(cid)
+        p = next((x for x in _pet_rows(rb, d, skill_library(rb), species_info(rb), aptitude_info(rb), content_steps(rb)) if int(x["id"]) == pid), None)
+        warn = [x["msg"] for x in legal_report(rb, p)["checks"] if x["level"] != "ok"] if p else []
+        if isinstance(r, dict):
+            r["plan"] = t
+            r["note"] = ("Saved. Legal pet checks on the result:\n- " + "\n- ".join(warn)) if warn else \
+                "Saved. Legal pet checks: nothing here is out of reach of real merges, rebirths and items."
+    except Exception:          # noqa: BLE001 - the write is done; the check is advice only
+        pass
+    return r
+
+
+# PET-LOOK (the admin 2026-11-26): "Allow changing pet appearance." The in-game Magic Jade (11050-11094, one per species;
+# PostgresPetDurableCommandExecutor.AppearanceChange.cs UpdatePetAppearanceAsync) changes ONLY species_id (+ revision);
+# level, EXP, nature, savvy, growth, rank, skills, talents, bars and name stay. The species is what the client draws:
+# the owned-pet list and the summon packets carry it and the client picks the model from it. The starter skill is used
+# only at hatch, and since PET-ANY-SKILL every skill family is legal on every species, so the skills stay valid.
+# Differences to the jade, on purpose: no jade is used, the pet need not be bound or summoned (it is offline).
+def appearance_plan(pet, old_sp, new_sp, rename=False):
+    """Pure: {sets, notes, name} for turning `pet` into species `new_sp` (species_info rows). Raises Bad."""
+    if not new_sp:
+        raise Bad("that species is not published in the server's pet content")
+    if not new_sp.get("in_client"):
+        raise Bad("%s is not in the client's pet data: the game could not draw it" % new_sp["name"])
+    if int(new_sp["id"]) == int(pet["species_id"]):
+        raise Bad("%s already looks like a %s" % (pet["name"], new_sp["name"]))
+    sets = {"species_id": int(new_sp["id"])}
+    notes = []
+    old_name = (old_sp or {}).get("name")
+    if rename:
+        if pet["name"] in (old_name, (old_sp or {}).get("server_name")):
+            try:
+                sets["name"] = R.ascii_name(new_sp["name"], "pet name")
+            except Exception:      # noqa: BLE001 - a species name the game's name rule refuses: keep the old name
+                notes.append("The name %s is kept (%s is not a valid pet name)." % (pet["name"], new_sp["name"]))
+        else:
+            notes.append("The name %s is kept (it is not the species name)." % pet["name"])
+    if old_sp and old_sp.get("food") != new_sp.get("food"):
+        notes.append("It now eats %s food (was %s)." % (new_sp["food"], old_sp["food"]))
+    if new_sp.get("max_lifetime") and int(pet.get("remaining_lifetime") or 0) > int(new_sp["max_lifetime"]):
+        notes.append("Its lifetime (%s) is above a %s's full bar (%s); it is kept." % (
+            format(int(pet["remaining_lifetime"]), ","), new_sp["name"], format(int(new_sp["max_lifetime"]), ",")))
+    notes.append("Level, EXP, nature, savvy, growth, rank, merges, rebirths, contract, skills and bars stay as they are "
+                 "(like a Magic Jade in game).")
+    return {"sets": sets, "notes": notes, "from": old_name, "to": new_sp["name"]}
+
+
+@M.post(r"pet/(\d+)/appearance")
+def pet_appearance(ctx, cid):
+    """{pet, revision, species, rename: bool, dry: bool} -> change the pet's look (species) and keep everything else,
+    as the in-game Magic Jade does. Offline only; one guarded write with the start-up checks; Undo restores it."""
+    rb = ctx.need_rb()
+    cid = int(cid)
+    body = ctx.body or {}
+    pid = common.to_int(body.get("pet"), 1, 2 ** 62, "pet")
+    sid = common.to_int(body.get("species"), 1, 255, "species")
+    if body.get("revision") in (None, "") and not body.get("dry"):
+        raise Bad("revision is missing: send the pet revision the page showed")
+    sp = species_info(rb)
+    d0 = _need_char(rb, cid)
+    pet0 = _pet_of(d0, pid)
+    plan = appearance_plan(pet0, sp.get(int(pet0["species_id"])), sp.get(sid), bool(body.get("rename")))
+    if body.get("dry"):
+        return {"plan": plan}
+
+    def b(d):
+        pet = _pet_of(d, pid)
+        p = appearance_plan(pet, sp.get(int(pet["species_id"])), sp.get(sid), bool(body.get("rename")))
+        sets = ", ".join("%s = %s" % (R.ident(k), lit(v)) for k, v in p["sets"].items())
+        return ["UPDATE character_pets SET %s, revision = revision + 1, updated_at = now() WHERE id = %d AND user_id = %d "
+                "AND species_id = %d" % (sets, pid, cid, int(pet["species_id"]))]
+
+    def lab(d):
+        p = _pet_of(d, pid)
+        return "pet %s: appearance %s -> %s (everything else kept)" % (_pname(p), plan["from"], plan["to"])
+    r = _write_pet(ctx, cid, lab, b, body.get("revision"), pid)
+    if isinstance(r, dict):
+        r["plan"] = plan
+    return r
 
 
 @M.post(r"shed/(\d+)")
@@ -1022,9 +1434,9 @@ def _item_expect(row, exp):
 
 def _free_bag(d, n=1):
     used = {r["slot_index"] for r in d["character_items"] if r["item_location"] == R.LOC_BAG}
-    free = [s for s in range(common.BAG_SLOTS) if s not in used]
+    free = [s for s in range(common.open_bag_slots(d)) if s not in used]     # BAGS-RETAIL: open pages only
     if len(free) < n:
-        raise Bad("the bag has no free cell (%d of %d used); free one first" % (len(used), common.BAG_SLOTS))
+        raise Bad("%s; free one first" % common.bag_full_text(d, len(free), n))
     return free[:n]
 
 

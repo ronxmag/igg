@@ -339,7 +339,9 @@ internal sealed partial class GameClientHandler
         // proclaimed to the whole map: the screen-centre note whose text the
         // client builds from its own table, naming the donor, their camp and the
         // points.
-        if (LelantineFarmProtocol.IsAnnouncedDonation(result.PointsAwarded))
+        if (LelantineFarmProtocol.IsAnnouncedDonation(result.PointsAwarded) &&
+            !Godswar.Server.Application.SystemAlerts.SystemAlerts.IsOff(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.LelantineDonation)) // IG2: the admin's on/off row
         {
             var recipients = await _registry.BroadcastToMapAsync(
                 _character.CurrentMap,

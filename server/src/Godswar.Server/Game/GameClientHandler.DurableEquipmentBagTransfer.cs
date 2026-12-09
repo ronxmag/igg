@@ -348,6 +348,11 @@ internal sealed partial class GameClientHandler
             },
             receipt.InventoryRevision,
             cancellationToken);
+        if (committed && receipt.EquipmentSlot == EquipmentSlots.Create)
+        {
+            // WARDROBE-JADES: committed only (a duplicate replay never cycles the pet).
+            await RefreshWardrobeLookAsync("durable-transfer", cancellationToken);
+        }
     }
 
     private async Task SendDurableEquipmentBagTransferProjectionAsync(

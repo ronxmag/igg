@@ -1,178 +1,95 @@
-"""Monster stat curve: every map with monsters (the admin 2026-11-19: "doesnt have medusa, atlantis, wonderland, bay under attack").
+"""Monster stats & curve (monster workbench step 2): the curve maths is the game server's, every map has a curve, and the
+server's rules hold (explicit values, pets and passive attack never scale; code-built maps only take HP and attack).
 
-Medusa's Island HP is written to medusa_monster_rules as stock x curve; Atlantis and Wonderland open HP % / damage % sliders
-(server_rates rows, the admin 2026-11-23) and the curve itself refuses them; Bay under Attack 1/2 get names that tell them apart."""
-import copy
+The full editor-vs-server comparison on real data is tests/test_monster_workbench_parity_rig.py (rig only)."""
 import sys
 import unittest
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from modules import curves as C
+from modules import curves as C, _monster_curve_math as CM
 from modules.common import Bad
 
-MAP_ROWS = [{'map_id': 2, 'scene': 'Athens_Newbie', 'published': 900, 'gm': 0, 'medusa': 0, 'templates': 28, 'levels': [10, 30, 20]},
-            {'map_id': 200, 'scene': 'Medusa_Island', 'published': 0, 'gm': 0, 'medusa': 80, 'templates': 41, 'levels': [95, 200, 95]},
-            {'map_id': 204, 'scene': 'Medusa_Island2', 'published': 0, 'gm': 0, 'medusa': 40, 'templates': 40, 'levels': [95, 200, 95]},
-            {'map_id': 205, 'scene': 'Atlantis_Entrance', 'published': 0, 'gm': 0, 'medusa': 0, 'templates': 58, 'levels': None},
-            {'map_id': 207, 'scene': 'Fane', 'published': 0, 'gm': 0, 'medusa': 0, 'templates': 38, 'levels': None},
-            {'map_id': 208, 'scene': 'Salame', 'published': 0, 'gm': 56, 'medusa': 0, 'templates': 12, 'levels': [55, 60, 55]},
-            {'map_id': 209, 'scene': 'Salame2', 'published': 0, 'gm': 56, 'medusa': 0, 'templates': 12, 'levels': [75, 80, 75]}]
-CATALOG = {'2': {'name': "Athens' Suburb"}, '200': {'name': "Medusa's Island"}, '204': {'name': "Medusa's Island 2"},
-           '205': {'name': 'Atlantis Portal'}, '207': {'name': 'Wonderland'}, '208': {'name': 'Bay under Attack'},
-           '209': {'name': 'Bay under Attack'}}
-LOAD = {'published': [], 'gm': [], 'edits': [], 'attributes': [], 'ranks': [],
-        'medusa': [{'difficulty': 1, 'alias': 'boss-stheno', 'level': 200, 'hp': 3000000},
-                   {'difficulty': 2, 'alias': 'boss-stheno', 'level': 200, 'hp': 6000000},
-                   {'difficulty': 3, 'alias': 'boss-stheno', 'level': 200, 'hp': 99},          # hand-edited away from stock
-                   {'difficulty': 2, 'alias': 'normal-jungle-deer', 'level': 95, 'hp': 1600000}]}
 
+class Maths(unittest.TestCase):
+    def test_at_is_linear_flat_outside_and_rounds_like_csharp(self):
+        pts = [[140, 100], [200, 300]]
+        self.assertEqual(Decimal(100), CM.at(pts, 1))
+        self.assertEqual(Decimal(200), CM.at(pts, 170))
+        self.assertEqual(Decimal(300), CM.at(pts, 255))
+        self.assertEqual(Decimal("100.3333"), CM.at([[1, 100], [4, 101]], 2))        # 4 decimals
+        self.assertEqual(Decimal("100.6667"), CM.at([[1, 100], [4, 101]], 3))
+        self.assertEqual(Decimal(150), CM.at([[60, 150]], 200), "one point = flat")
 
-class Ctx:
-    def __init__(self, reply):
-        self.sql, self.reply = [], reply
-        self.rb = SimpleNamespace(pg=SimpleNamespace(json=self.q))
-        self.catalog = SimpleNamespace(file=lambda n: CATALOG, name=lambda kind, key: None)
-        self.body = {}
+    def test_scale_rounds_away_from_zero_and_never_below_one(self):
+        self.assertEqual(3, CM.scale(2, Decimal(125)))         # 2.5 -> 3
+        self.assertEqual(1, CM.scale(1, Decimal(10)))          # 0.1 -> at least 1
+        self.assertEqual(0, CM.scale(0, Decimal(300)))         # a miss stays a miss
+        self.assertEqual(7, CM.scale(7, Decimal(100)))
+        self.assertEqual(CM.UINT_MAX, CM.scale(CM.UINT_MAX - 3, Decimal(500), CM.UINT_MAX))
 
-    def need_rb(self):
-        return self.rb
+    def test_a_group_curve_replaces_all_for_that_group(self):
+        curves = {("all", "hp"): [[1, 200]], ("boss", "hp"): [[1, 300]]}
+        self.assertEqual(Decimal(300), CM.percent(curves, "boss", "hp", 150))
+        self.assertEqual(Decimal(200), CM.percent(curves, "elite", "hp", 150))
+        self.assertEqual(Decimal(100), CM.percent(curves, "boss", "attack", 150))
 
-    def q(self, sql):
-        self.sql.append(sql)
-        return copy.deepcopy(self.reply)
+    def test_explicit_values_pets_passive_and_code_built_maps_never_scale(self):
+        prof = dict(CM.formula(150), level=150)
+        curves = {("all", "attack"): [[1, 200]], ("all", "defence"): [[1, 50]]}
+        out = CM.curved_profile(31, "A_normal_testmob_001", prof, {"physical_defense"}, curves, False, False, False)
+        self.assertEqual(prof["physical_attack"] * 2, out["physical_attack"])
+        self.assertEqual(prof["physical_defense"], out["physical_defense"], "explicit defence untouched")
+        self.assertEqual(CM.scale(prof["magic_defense"], 50), out["magic_defense"])
+        self.assertEqual(prof, CM.curved_profile(31, "x", prof, set(), curves, False, False, True), "pets")
+        self.assertEqual(prof, CM.curved_profile(205, "x", prof, set(), curves, False, False, False), "Atlantis: at the hit")
+        passive = CM.curved_profile(31, "A_normals_greecewarrior_001", dict(prof, physical_attack=1, magic_attack=1), set(), curves, False, False, False)
+        self.assertEqual(1, passive["physical_attack"], "passive monsters hit for 1")
+        sug = CM.curved_profile(31, "x", prof, set(), curves, False, False, False, suggested=True)
+        self.assertEqual(prof["physical_attack"], sug["physical_attack"], "the suggested attack is not scaled")
+
+    def test_spawn_hp(self):
+        curves = {("all", "hp"): [[1, 150]]}
+        self.assertEqual(15000, CM.spawn_health(31, 10000, 120, False, False, False, False, curves))
+        self.assertEqual(10000, CM.spawn_health(31, 10000, 120, False, False, False, True, curves), "explicit HP edit")
+        self.assertEqual(10000, CM.spawn_health(204, 10000, 120, False, False, False, False, curves), "Medusa HP is the rule's")
+        self.assertEqual(10000, CM.spawn_health(31, 10000, 120, False, False, True, False, curves), "pets")
+
+    def test_points_are_checked_like_the_table(self):
+        for bad in ([], [[0, 100]], [[1, 600]], [[1, 5]], [[10, 100], [10, 120]], [[1, 100]] * 17, [["a", 1]]):
+            with self.assertRaises(CM.CurveError):
+                CM.clean_points(bad)
+        self.assertEqual([[1, Decimal("100.00")], [200, Decimal("150.00")]], CM.clean_points([[200, 150], [1, 100]]))
 
 
 class EveryMap(unittest.TestCase):
-    def setUp(self):
-        self._rb = C.W._rb
-        C.W._rb = lambda c: c.rb
+    def test_kinds_and_what_each_map_takes(self):
+        self.assertEqual("atlantis", C.kind_of(205))
+        self.assertEqual("wonderland", C.kind_of(207))
+        self.assertEqual("medusa", C.kind_of(200))
+        self.assertEqual("medusa", C.kind_of(204))
+        self.assertEqual("spawns", C.kind_of(208))
+        with self.assertRaises(Bad):
+            C._clean_curves(205, {"all": {"defence": [[1, 120]]}})      # fixed in the server code there
+        with self.assertRaises(Bad):
+            C._clean_curves(31, {"island3": {"hp": [[1, 120]]}})        # islands only on Wonderland
+        with self.assertRaises(Bad):
+            C._clean_curves(31, {"all": {"hp": [[1, 900]]}})            # the server's bounds
+        ok = C._clean_curves(207, {"island3": {"hp": [[1, 120]], "attack": None}})
+        self.assertEqual([("island3", "hp")], list(ok))
 
-    def tearDown(self):
-        C.W._rb = self._rb
+    def test_retired_routes_refuse(self):
+        ctx = SimpleNamespace(body={})
+        with self.assertRaises(Bad):
+            C.apply_retired(ctx)
+        with self.assertRaises(Bad):
+            C.sliders_retired(ctx)
 
-    def test_picker_lists_instances_with_clear_names_and_what_can_be_edited(self):
-        ctx = Ctx(MAP_ROWS)
-        d = C.maps(ctx)
-        sql = ctx.sql[0]
-        self.assertIn('medusa_monster_rules', sql)
-        self.assertIn('OR r.map_id IN (205,207)', sql)
-        self.assertIn('WHEN 200 THEN ARRAY[2,3]::smallint[]', sql)
-        by = {m['map_id']: m for m in d['maps']}
-        self.assertEqual(by[208]['name'], 'Bay under Attack 1')
-        self.assertEqual(by[209]['name'], 'Bay under Attack 2')
-        self.assertEqual(by[204]['name'], "Medusa's Island (Normal)")
-        self.assertEqual(by[200]['name'], "Medusa's Island (Enhanced / Mythic)")
-        self.assertEqual(by[2]['name'], "Athens' Suburb")                       # regular maps keep the client name
-        self.assertTrue(by[205]['sliders'] and by[207]['sliders'])
-        self.assertFalse(by[205]['view_only'] or by[207]['view_only'])
-        self.assertEqual(by[205]['edits'], ['hp', 'damage'])
-        self.assertIn('party', by[205]['why'])
-        self.assertIn('island', by[207]['why'])
-        self.assertEqual(by[200]['edits'], ['hp'])
-        self.assertEqual(by[208]['edits'], C.GROUPS)
-        self.assertEqual(by[200]['spawns'], 80)
-        inst = next(g for g in d['sections'] if g['section'] == 'instance')
-        self.assertEqual([m['map_id'] for m in inst['maps']], [208, 209, 200, 204, 205, 207])   # by level; code maps at typical level
-
-    def test_slider_maps_are_refused_by_the_curve(self):
-        for mid in (205, 207):
-            with self.assertRaises(Bad):
-                C.load(Ctx(LOAD), [mid])
-
-    def test_medusa_hp_is_stock_times_curve_and_never_combat_rows(self):
-        ctx = Ctx(LOAD)
-        curves = C._curves({'hp': [[1, 2.0], [200, 2.0]], 'attack': [[1, 3.0], [200, 3.0]]})
-        spawns, temps, hp_rows, attr_rows, keep = C.plan(ctx, [200, 204], curves, 'middle')
-        self.assertIn('ARRAY[1,2,3]::smallint[]', ctx.sql[0])
-        got = {(r['difficulty'], r['template']): (r['base_hp'], r['new_hp']) for r in hp_rows}
-        self.assertEqual(got[(1, 'boss-stheno')], (3000000, 6000000))
-        self.assertEqual(got[(3, 'boss-stheno')], (15000000, 30000000))           # stock x5, not the hand-edited 99
-        self.assertEqual(got[(2, 'normal-jungle-deer')], (1600000, 3200000))
-        self.assertEqual(attr_rows, [])                                            # attack is server code on Medusa
-        self.assertEqual({s['map'] for s in spawns}, {200, 204})
-        flat = C._curves({})
-        _, _, hp0, _, _ = C.plan(Ctx(LOAD), [200, 204], flat, 'middle')
-        self.assertEqual([(r['difficulty'], r['new_hp']) for r in hp0], [(3, 15000000)])   # "No change" restores stock
-
-    def test_apply_writes_medusa_rules_with_their_own_scope_and_guard(self):
-        ctx = Ctx(LOAD)
-        ctx.body = {'maps': [204], 'curves': {'hp': [[1, 1.5], [200, 1.5]]}, 'version': 'new'}
-        seen = {}
-        orig = C.W._write
-        C.W._write = lambda c, scopes, act, stmts, fields, **kw: seen.update(scopes=scopes, stmts=stmts, fields=fields, **kw) or {}
-        try:
-            C.apply(ctx)
-        finally:
-            C.W._write = orig
-        upd = [s for s in seen['stmts'] if s.startswith('UPDATE medusa_monster_rules')]
-        self.assertEqual(upd, ["UPDATE medusa_monster_rules SET maximum_health = 4500000, updated_at = now() WHERE difficulty = 1 "
-                               "AND template_alias = 'boss-stheno'"])
-        self.assertIn('medusa_monster_rules', [s['table'] for s in seen['scopes']])
-        self.assertIn('medusa', seen['guard'])
-        self.assertIn('medusa_monster_rules.maximum_health', seen['fields'])
-        self.assertIn('medusa_monster_rules', seen['stmts'][0])                    # the version guard covers the rules too
+    def test_atlantis_hp_is_the_server_balance(self):
+        self.assertEqual(4166666, CM.atlantis_hp(500000, 150, 5, 1))
+        self.assertEqual(15000, CM.atlantis_hp(15000, 90, 1, 1))
 
 
-class Sliders(unittest.TestCase):
-    RATE = lambda k, v=100: {'rate_key': k, 'label': 'x', 'description': 'd', 'value': v, 'default_value': 100,
-                             'min_value': 10, 'max_value': 500, 'step': 5}
-
-    def setUp(self):
-        self._rb = C.W._rb
-        C.W._rb = lambda c: c.rb
-
-    def tearDown(self):
-        C.W._rb = self._rb
-
-    def test_atlantis_rows_per_rank_with_party_scaled_stock(self):
-        keys = C._slider_keys(205)
-        self.assertEqual(keys, ['instance.atlantis_normal_hp_percent', 'instance.atlantis_normal_damage_percent',
-                                'instance.atlantis_elite_hp_percent', 'instance.atlantis_elite_damage_percent',
-                                'instance.atlantis_boss_hp_percent', 'instance.atlantis_boss_damage_percent'])
-        ctx = Ctx([Sliders.RATE(k, 150 if 'boss_hp' in k else 100) for k in keys])
-        ctx.body = {'map': 205}
-        d = C.sliders(ctx)
-        self.assertEqual(d['missing'], [])
-        self.assertEqual([u['unit'] for u in d['units']], ['atlantis_normal', 'atlantis_elite', 'atlantis_boss'])
-        self.assertEqual(d['units'][2]['rows'][0]['value'], 150.0)
-        self.assertIn('15,000 for one level 90 player', d['units'][0]['stock'])
-        # AtlantisSpawnBalancePolicy at 5 players Lv200 stage 5: 15000 x 200^2 x 120 x 300 / (90^2 x 10^4)
-        self.assertEqual(C._atlantis_hp(15_000, 200, 5, 5), 15_000 * 200 * 200 * 120 * 300 // (90 * 90 * 100 * 100))
-
-    def test_wonderland_rows_per_island_and_missing_on_an_old_server(self):
-        ctx = Ctx([])
-        ctx.body = {'map': 207}
-        d = C.sliders(ctx)
-        self.assertEqual(len(d['units']), 8)
-        self.assertEqual(len(d['missing']), 16)
-        self.assertTrue(d['note'])
-        self.assertIn('Alpha Demon', d['units'][0]['title'])
-
-    def test_save_goes_through_the_rates_write_and_only_this_maps_keys(self):
-        seen = {}
-        o_save, o_ans = C.RATES._save, C.RATES._answer
-        C.RATES._save = lambda ctx, v, e, s, se, note: seen.update(v=v, e=e, s=s, note=note) or {'id': 'c'}
-        C.RATES._answer = lambda ctx, c: {'change': c}
-        try:
-            ctx = Ctx([])
-            ctx.body = {'map': 205, 'values': {'instance.atlantis_boss_hp_percent': 200}, 'expected': {'instance.atlantis_boss_hp_percent': 100}}
-            C.sliders_save(ctx)
-            self.assertEqual(seen['v'], {'instance.atlantis_boss_hp_percent': 200})
-            self.assertEqual(seen['e'], {'instance.atlantis_boss_hp_percent': 100})
-            self.assertEqual(seen['s'], {})
-            ctx.body = {'map': 205, 'values': {'exp.monster': 5}}
-            with self.assertRaises(Bad):
-                C.sliders_save(ctx)
-            ctx.body = {'map': 207, 'values': {'instance.atlantis_boss_hp_percent': 200}}
-            with self.assertRaises(Bad):
-                C.sliders_save(ctx)
-            ctx.body = {'map': 2, 'values': {}}
-            with self.assertRaises(Bad):
-                C.sliders_save(ctx)
-        finally:
-            C.RATES._save, C.RATES._answer = o_save, o_ans
-
-
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

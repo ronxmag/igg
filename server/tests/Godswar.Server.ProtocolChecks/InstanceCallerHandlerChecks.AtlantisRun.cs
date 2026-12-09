@@ -210,13 +210,16 @@ internal static partial class InstanceCallerHandlerChecks
         // every row is online, and the packet's single state byte is 1 for all of
         // them - 「在线」 and 「在线(队长)」 share the one byte the client draws.
         var expectedRoster = PacketBuilder.RepetitionInstanceMembers(
-            fixture.Characters.OrderBy(static character => character.Id)
+            // PARTY-FIXES: the leader's row first (Origin 0x4B5000 reads row 0 as the leader), flag at +41.
+            fixture.Characters.OrderBy(character => character.Id == fixture.Leader.Character.Id ? 0 : 1)
+                .ThenBy(static character => character.Id)
                 .Select(character => new RepetitionInstanceMember(
                     character.Id, character.Name, character.Level,
                     character.Id == fixture.Leader.Character.Id
                         ? RepetitionMemberState.OnlineLeader
                         : RepetitionMemberState.Online,
-                    character.Profession))
+                    character.Profession,
+                    IsLeader: character.Id == fixture.Leader.Character.Id))
                 .ToArray());
         for (var index = 0; index < allPackets.Count; index++)
         {
@@ -225,10 +228,10 @@ internal static partial class InstanceCallerHandlerChecks
             Check.True(sync.Length == 14 &&
                 BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(4)) == 224 &&
                 BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(10)) == 5 &&
-                BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(12)) == 4 &&
+                BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(12)) == PacketBuilder.RepetitionRosterCapacity && // PARTY-FIXES
                 emitted.Single(packet => ReadOpcode(packet) == Opcodes.RepetitionInstanceMembers)
                     .SequenceEqual(expectedRoster),
-                $"Atlantis member {index} receives scene224, unchanged daily limit, and exact party roster");
+                $"Atlantis member {index} receives scene224, the party roster cap, and exact party roster");
         }
         AssertAtlantisFightPanel(fixture, before, remainingSeconds: 2_400, points: 0);
     }

@@ -1,4 +1,5 @@
 using System.Collections.Frozen;
+using Godswar.Server.Application.WorldInstances;
 
 namespace Godswar.Server.Application.Rates;
 
@@ -48,6 +49,9 @@ internal static class ServerRateKeys
     // Lucky Day bonus (Application/Titles/TitleExpertPolicy.cs, Application/Zodiac/FortuneTellerPolicy.cs).
     public const string TitleExpertEnabled = "npc.title_expert";
     public const string FortuneTellerEnabled = "npc.fortune_teller";
+    public const string TitleRewardsEnabled = "npc.title_rewards"; // TITLE-REWARDS W65
+    // W69 (the admin console np2c o2): Hero of Lelantine (5112) pays its title reward every week it is won.
+    public const string LelantinePaysWeekly = "title.lelantine_pays_weekly";
     public const string FortuneTellerGold = "npc.fortune_teller_gold";
     public const string ZodiacLuckyDayBonus = "zodiac.lucky_day_bonus";
     public const string AtlantisHardPoints = "instance.atlantis_hardpoints";
@@ -62,6 +66,15 @@ internal static class ServerRateKeys
     public const string WarriorTrainingEntry = "instance.warrior_training_entry";
     // B21 (the admin 2026-11-21): Training Ground monsters appear once per run and the points target is one full clear.
     public const string TrainingGroundOneClear = "instance.training_one_clear"; // B21
+    // HERCULES-WAVES (the admin 2026-11-26): Trials of Hercules waves (seconds into the run, 0 = that wave off; rates are whole numbers) and the
+    // bottom Main City Transporter (1 = placed; it sends a member home once the run is over).
+    // W52 (the admin 26 Nov): waves now follow the clear: the first one a delay after the layout is cleared, the next the same
+    // delay after the previous wave is dead. This replaces instance.hercules_wave_{1,2,3}_seconds (retired in W52).
+    public const string HerculesWaveDelaySeconds = "instance.hercules_wave_delay_seconds"; // HERCULES-WAVES W52
+    public const string HerculesWaveCount = "instance.hercules_wave_count"; // HERCULES-WAVES W52
+    public const string HerculesReturnTransporter = "instance.hercules_return_transporter"; // HERCULES-WAVES
+    // ATLANTIS-TIMED (the admin 2026-11-26): seconds between Atlantis wave releases (0 = the old next-wave-after-clearing).
+    public const string AtlantisWaveIntervalSeconds = "instance.atlantis_wave_interval_seconds"; // ATLANTIS-TIMED
     public const string HarborAttackRestartRefund = "instance.harbor_attack_restart_refund";
     // BAY2: Bay Under Attack completion EXP, percent of one level at full clearance (GENERATED).
     public const string HarborAttackExperiencePercent = "instance.harbor_attack_exp_pct";
@@ -126,6 +139,8 @@ internal static class ServerRateKeys
     public const string BagGainLog = "log.bag_gains"; // FINALISE
     public const string KillGainLog = "log.kill_gains"; // FINALISE2 (F-63)
     public const string PetGainLog = "log.pet_gains"; // FINALISE2 (F-63)
+    public const string ShowExperienceGainMessage = "exp.show_gain_message"; // EXP-GAIN-MSG
+    public const string ShowMaxLevelMessage = "exp.show_max_level_message"; // MAXLVL-MSG
     // PARTY (r02): kill EXP and kill-quest sharing inside a party.
     public const string PartyKillShare = "party.kill_share";
     public const string PartyKillShareCells = "party.kill_share_cells";
@@ -182,7 +197,8 @@ internal static class ServerRateCatalog
             "Game/GameClientHandler.Progression.cs PrepareMonsterKillRewardAsync",
             "Multiplies the character EXP of every monster kill. One kill gives at most " +
             "100,000,000 EXP. Monsters far below the player's level still give nothing. Works on " +
-            "top of EXP potions and the Global monster EXP multiplier."),
+            "top of EXP potions and the Global monster EXP multiplier. Elites and bosses give 5 to 40 times more " +
+            "(the switch below)."),
         Multiplier(
             ServerRateKeys.MonsterTalentExperience, CharacterCategory, 20,
             "Monster kill Talent EXP (TP)", 0m, 1_000_000m, // ROUND2: max
@@ -238,6 +254,21 @@ internal static class ServerRateCatalog
             "Lets the Title Expert grant titles. On: he grants the levelling and attribute " +
             "titles, and quests that give a title grant it on hand-in. Off: he only shows his " +
             "menu."),
+        Absolute( // TITLE-REWARDS W65: seeded off; the lead turns it on after the release
+            ServerRateKeys.TitleRewardsEnabled, "NPC services", 35,
+            "Title Expert pays title rewards", "0/1", 0m, 0m, 1m, 1m,
+            "Game/ScriptedNpcDialogueCatalog.TitleRewards.cs",
+            "Opens the Title Expert's Title Rewards page. On: each levelling, quest, attribute, " +
+            "ranking or event title earned in play from the W65 release on pays its reward once " +
+            "(ranking titles once per week they were won). Off: every type answers 'This title " +
+            "type hasn't been released.', as before."),
+        Absolute( // W69 (the admin np2c o2): seeded on; 0 = the W65 behaviour (first win only)
+            ServerRateKeys.LelantinePaysWeekly, "NPC services", 36,
+            "Hero of Lelantine pays every week", "0/1", 1m, 0m, 1m, 1m,
+            "State/PostgresGameStore.LelantineFarmRounds.cs SettleFarmRoundAsync",
+            "On: the Lelantine Farm round winner gets a Hero of Lelantine title reward for every ISO " +
+            "week won, even when the title is already held. Off: only the first win (the grant that " +
+            "adds the title) pays. The Title Expert pays them while 'Title Expert pays title rewards' is on."),
         Absolute(
             ServerRateKeys.FortuneTellerEnabled, "NPC services", 40,
             "Fortune Teller works", "0/1", 1m, 0m, 1m, 1m, // B21 item 17: default on (live is on)
@@ -256,7 +287,17 @@ internal static class ServerRateCatalog
             "Atlantis honour", 0m, 10_000m, // ROUND2: max
             "Application/WorldInstances/AtlantisCompletionRewardContracts.cs",
             "Multiplies the Honour paid when an Atlantis run ends (normally 200 to 2,400 by team " +
-            "score, 2,800 for a full clear). Titles are not changed."),
+            "score, 2,800 for a full clear). Titles are not changed. Used only while 'Atlantis pays Points' " +
+            "is off: Points always follow the original table."),
+        // ATLANTIS-POINTS (W64, the admin hn1b o2 "Atlantis is points"): seeded 0 (Honor, as before); the lead turns it on.
+        Absolute(
+            AtlantisCompletionRewardPolicy.PaysPointsKey, InstanceCategory, 12,
+            "Atlantis pays Points", "0/1", 0m, 0m, 1m, 1m,
+            "Application/WorldInstances/AtlantisCompletionRewardContracts.cs, " +
+            "Game/GameSessionRegistry.AtlantisCompletionRewards.Publishing.cs",
+            "Makes Atlantis pay Points (the character window's Point row, spent at the Point Exchanger) instead " +
+            "of Honour. On: 200 to 2,400 Points by team score, 2,800 for a full clear, never multiplied. Off: " +
+            "Honour, multiplied by 'Atlantis honour'. Applies to runs that end after the change."),
         Multiplier(
             ServerRateKeys.MedusaHonor, InstanceCategory, 20,
             "Medusa Island honour", 0m, 10_000m, // ROUND2: max
@@ -314,6 +355,42 @@ internal static class ServerRateCatalog
             "142 on each Warriors' ground with today's layouts). Rewards scale to that target. " +
             "Off: normal monsters respawn after 10 s and the target is 300 / 200. Applies to " +
             "runs that start after the change."),
+        // ATLANTIS-TIMED (the admin 2026-11-26): "Monsters should come in timed intervals where all have spawned by 20 minutes in".
+        Absolute( // ATLANTIS-TIMED
+            ServerRateKeys.AtlantisWaveIntervalSeconds, InstanceCategory, 11,
+            "Atlantis: seconds between waves", "s", 50m, 0m, 96m, 1m,
+            "Game/MapInstance.AtlantisWaves.cs (read when a run starts)",
+            "Atlantis sends its 25 groups (four groups and a boss per stage) one after another at this interval, " +
+            "whether or not the earlier ones are dead: 50 = the first Mudskippers at the start and the last boss " +
+            "at 20 minutes. Each group has its own spot along the way from the arrival to the central room. " +
+            "0 = the old way: every group in the central room, the next only after the last one is killed. " +
+            "Points, the 850 target and the rewards are the same either way. Applies to runs that start after the change."),
+        // HERCULES-WAVES (the admin 2026-11-26): three waves of the trial's own monsters, released while a run is active.
+        Absolute( // HERCULES-WAVES W52
+            ServerRateKeys.HerculesWaveDelaySeconds, InstanceCategory, 58,
+            "Trials of Hercules: wave delay (seconds)", "s", 120m, 0m, 900m, 10m,
+            "Game/GameSessionRegistry.HerculesWaves.cs (run tick)",
+            "Seconds a bonus wave waits: the first arrives this long after the original monsters are all dead, " +
+            "the next this long after the previous wave is all dead (120 = 2 minutes). The trial stays open for the " +
+            "waves (the end panel and the trip home wait); a wave that would arrive at or after the 30-minute limit " +
+            "never comes. Waves are a bonus: the clear and its reward are decided at the clear. Applies to runs that " +
+            "start after the change."),
+        Absolute( // HERCULES-WAVES W52
+            ServerRateKeys.HerculesWaveCount, InstanceCategory, 58,
+            "Trials of Hercules: number of waves", "waves", 2m, 0m, 3m, 1m,
+            "Game/GameSessionRegistry.HerculesWaves.cs (run tick)",
+            "How many bonus waves follow the clear (2 = wave 1 of 6 monsters level 79-80, then wave 2 of 6 monsters " +
+            "level 83-84 and an elite; 3 adds wave 3 of 5 monsters level 87-88 and two elites). 0 = no waves, and the " +
+            "trial ends at the clear as before. Applies to runs that start after the change."),
+        Absolute( // HERCULES-WAVES
+            ServerRateKeys.HerculesReturnTransporter, InstanceCategory, 59,
+            "Trials of Hercules: Main City Transporter", "0/1", 1m, 0m, 1m, 1m,
+            "Game/GameClientHandler.HerculesTransporter.cs (map 210 roster and click)",
+            "On: a Main City Transporter stands by the portal at the bottom of the trial. Once the run is " +
+            "over (cleared, ended by the leader, or out of time) it sends that player to his faction capital at once, " +
+            "even while the bonus waves are still to come (he misses them; the reward is already written at the clear); " +
+            "before the clear it refuses with a note. Off: no transporter " +
+            "(players still go home 30 s after the run ends). Read when a player enters the map."),
         Absolute(
             ServerRateKeys.HarborAttackRestartRefund, InstanceCategory, 60,
             "Bay Under Attack restart refund", "0/1", 1m, 0m, 1m, 1m,
@@ -333,6 +410,11 @@ internal static class ServerRateCatalog
         // VILLAGERS: own category, so the ROUND2 event-category count is unchanged.
         .. Application.Villagers.VillagersRateDefinitions.All,
         .. Application.North.NorthRateDefinitions.All, // FINALISE-NORTH
+        .. Godswar.Server.Game.FactionPvpRules.Definitions, // FACTION-PVP
+        .. Godswar.Server.Game.HeraLabyrinthOwnCamp.Definitions, // LABYRINTH-OWN-CAMP
+        .. Godswar.Server.Game.ReputationFeatures.Definitions, // REPUTATION-FEATURES (W59)
+        .. Godswar.Server.Game.NpcIdleDescription.Definitions, // NPC-OPEN (W62)
+        .. Godswar.Server.Game.NpcQuestsRow.Definitions, // NPC-QUESTS-ROW (family B route a)
         Multiplier(
             ServerRateKeys.DropChance, DropCategory, 10,
             "Drop chance", 0m, 1_000_000m, // ROUND2: max
@@ -423,7 +505,7 @@ internal static class ServerRateCatalog
             "Daily EXP that can be stored", "EXP", 2_000_000_000m, 0m,
             1_000_000_000_000m, 1_000_000m,
             "Infrastructure/Inventory/PostgresHolySuitCommandExecutor.Store.cs, .Quota.cs",
-            "EXP one account may put into Holy Boxes each day (server time). An active Battle " +
+            "EXP one character may put into Holy Boxes each day (server time; each character has its own quota). An active Battle " +
             "Pass skips the limit. The game's counter stops showing at 214,748,364; the real " +
             "limit still applies."),
         .. Godswar.Server.Application.Seasons.EasterAnniversarySeason.Definitions, // W3 seasons easter/igg
@@ -435,9 +517,14 @@ internal static class ServerRateCatalog
         Godswar.Server.Application.Limits.GameLimitProfile.Definition, // W4F original/Origin limits toggle
         Godswar.Server.Application.Limits.EndgameSwitch.Definition, // W16 end-game master switch (d129)
         .. Godswar.Server.Application.Troy.TroyEvent.Definitions, // W2 F-27 TROY
+        .. Godswar.Server.Application.Characters.CharacterSlotLimits.Definitions, // MULTICHAR characters per account
+        .. Godswar.Server.Application.North.DelphiThebesPortals.Definitions, // DELPHI-THEBES portal rings
         .. Godswar.Server.Application.Troy.TroyBossChain.Definitions, // W2 F-27 TROY slice 2: heroes and chests
         .. Godswar.Server.Application.WorldInstances.WonderlandIslandScale.Definitions, // WL-SLIDERS: per-island HP/damage %
         .. Godswar.Server.Application.WorldInstances.AetherSanctumBossScale.Definitions, // B23-S: Sanctum boss HP/damage %
+        .. Godswar.Server.Application.WorldInstances.TitanIslesPolicy.Definitions, // ENDGAME: Isles of the Titans switch + sliders
+        .. Godswar.Server.Application.WorldInstances.HemlockIslePolicy.Definitions, // HEMLOCK: Hemlock Island switch + sliders
+        .. Godswar.Server.Application.WorldInstances.TitanFerryPolicy.Definitions, // TITAN-FERRY: ferryman switch + prices
         .. Godswar.Server.Application.WorldInstances.AtlantisRankScale.Definitions, // ATL-SLIDERS: Atlantis per-rank HP/damage %
         .. Godswar.Server.Application.Seasons.MidAutumnSeason.Definitions, // W3 seasons mid-autumn
         Absolute(
@@ -447,6 +534,16 @@ internal static class ServerRateCatalog
             "Infrastructure/Inventory/PostgresHolySuitCommandExecutor.Store.cs",
             "Largest amount of EXP one Store action may move into a Holy Box."),
         .. Godswar.Server.Application.Seasons.HalloweenMayDaySeason.Definitions, // W3 seasons halloween/may day
+        .. Godswar.Server.Application.Accounts.LoginAdmissionRates.Definitions, // NODELETE pre-login per-IP limit
+        .. Godswar.Server.Application.Accounts.MultiLoginRates.Definitions, // MULTILOGIN several characters of one account online
+        .. Godswar.Server.Application.Accounts.CosmeticEgressRates.Definitions, // O48 skip a busy viewer's cast-start, no disconnect
+        .. Godswar.Server.Application.Pets.PetWardrobeJadePolicy.Definitions, // WARDROBE-JADES Tool-cell pet looks
+        .. Godswar.Server.Application.Items.DeerHornFashion.Definitions, // DEER-HORN-FASHION Tool-cell reindeer head
+        .. Godswar.Server.Application.Npc.PostmanPrizeChest.Definitions, // MAIL-P0 capital Postmen open the Prize Chest
+        .. Godswar.Server.Application.Npc.ParcelClerk.Definitions, // MAIL-PARCEL the Parcel Clerks
+        .. Godswar.Server.Application.Npc.ParcelClerk.GateDefinitions, // MAIL-PARCEL clerk client-build gate
+        .. Godswar.Server.Application.Mail.MailRules.Definitions, // MAIL-PARCEL letters
+        .. Godswar.Server.Application.Titles.TitleExpiryPolicy.Definitions, // TITLE-EXPIRY shared expiry of timed titles
         Multiplier(
             ServerRateKeys.HolyBoxCapacity, HolyBoxCategory, 30,
             "Holy Box capacity", 0.1m, 1_000_000m, // ROUND2: max
@@ -506,6 +603,25 @@ internal static class ServerRateCatalog
             "State/PlayerExperienceItemPolicy.cs",
             "Multiplies the EXP one Exp Pill gives (normally 1,000,000). One pill gives at most " +
             "100,000,000 EXP. The old EXP scrolls do nothing on this server and have no setting."),
+        // EXP-GAIN-MSG (the admin 2026-11-26 "see character EXP gained"): the client's own "Obtain exp:N" line for the
+        // EXP paths that did not send it (quest hand-in, pet dispatch return). Kills, event NPCs, pills, Lucky Gods, the
+        // Holy Box, the Faction Crier and the harbour send it already; the mentor graduation has its own EXP tip.
+        Absolute(
+            ServerRateKeys.ShowExperienceGainMessage, CharacterCategory, 95,
+            "Show \"Obtain exp\" for quests and pet dispatch", "0/1", 1m, 0m, 1m, 1m,
+            "Game/GameClientHandler.ExperienceGainMessage.cs",
+            "Shows the game's own \"Obtain exp:N\" line (bottom right) when a quest hand-in or a returning " +
+            "pet dispatch pays EXP. On: the line shows the EXP really added. Off: no line " +
+            "for these (as before). Monster kills and event rewards show it already. At level 200 no EXP is " +
+            "added, so no line (see the max level switch)."),
+        // MAXLVL-MSG (the admin 2026-11-28, ex1b o1): a Lv200 kill pays nothing and showed nothing; say why, at most every 10 s.
+        Absolute(
+            ServerRateKeys.ShowMaxLevelMessage, CharacterCategory, 96,
+            "Show \"Max level\" note on kills", "0/1", 1m, 0m, 1m, 1m,
+            "Game/GameClientHandler.MaxLevelNotice.cs",
+            "At level 200 a monster kill gives no EXP and no Talent EXP. On: the info window (bottom right) " +
+            "says \"Max level: no EXP gained\" after a kill that would have paid EXP below 200 (also for a " +
+            "Lv200 party member near the kill), at most once every 10 seconds per player. Off: nothing (as before)."),
         Multiplier(
             ServerRateKeys.PetExperienceItems, PetCategory, 20,
             "Pet EXP items (Morning Dew)", 0.05m, 1_000_000m, // ROUND2: max
@@ -753,13 +869,15 @@ internal static class ServerRateCatalog
             "Battlefield title days", "days", 7m, 0m, 365m, 1m,
             "State/PostgresGameStore.BattlefieldRounds.cs",
             "Days a Pindus or Ni Mini Valley title lasts after it is claimed. 0 = permanent. The " +
-            "original game kept Ni Mini titles for one week."),
+            "original game kept Ni Mini titles for one week. With timed titles on, a change counts for titles " +
+            "won after it."),
         Multiplier(
             ServerRateKeys.BattlefieldReputation, BattlefieldCategory, 50,
             "Battlefield Reputation", 0m, 100m,
             "Game/GameClientHandler.BattlefieldAwarder.cs",
             "Multiplies the Reputation the Battlefield Awarder pays (normally Pindus 800 or 400, " +
             "Ni Mini Valley 600 or 200). The game's own text keeps showing the normal amounts. " +
+            "It is paid into Honor, or into the Reputation row while pvp.kill_pays_reputation is on. " +
             "EXP and Talent follow the 'Event NPC EXP & Talent' setting instead."),
         Absolute(
             ServerRateKeys.BattlefieldPindusKillPoints, BattlefieldCategory, 60,

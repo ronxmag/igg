@@ -4,7 +4,8 @@ medusa_monster_rules (State/DatabaseMigrations/PostgresSchemaMigrationCatalog.Me
 monster alias, x1 / x2 / x5 for difficulty 1 / 2 / 3).
 
 The Monster stat curve page multiplies these, so writing a curve twice never compounds and "No change" restores stock.
-Regenerate after the migration changes:
+MEDUSA-HP (2026-11-26): the json now holds the restored seed (see its "source"); do NOT regenerate it from
+migration 120 unless the admin goes back to the captured HP. Old regenerate command:
   python3 -I editor/tools/build_medusa_stock_hp.py server/src/Godswar.Server/State/DatabaseMigrations/PostgresSchemaMigrationCatalog.MedusaExternalHealth.cs
 """
 import json, os, re, sys

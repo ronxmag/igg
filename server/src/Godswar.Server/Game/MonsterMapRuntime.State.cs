@@ -60,6 +60,7 @@ internal sealed partial class MonsterMapRuntime
         public DateTimeOffset NextMovementStepAt { get; set; }
         public DateTimeOffset? DespawnAt { get; set; }
         public DateTimeOffset? RespawnAt { get; set; }
+        public bool RetireRequested { get; set; } // IG3: a GM respawn of a live boss, taken at the start of its next tick
         public uint RandomState { get; set; }
         public uint SpawnGeneration { get; }
         public Guid RuntimeInstanceId { get; }

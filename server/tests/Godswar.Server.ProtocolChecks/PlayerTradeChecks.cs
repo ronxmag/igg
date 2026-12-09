@@ -240,10 +240,10 @@ internal static class PlayerTradeChecks
     private static void CheckFreeSlots()
     {
         var occupied = Enumerable.Range(0, 96).ToHashSet();
-        Check.Equal(0, PlayerTradeStore.FreeSlots(occupied, []).Count, "a full bag has no free slot");
-        Check.Equal(2, PlayerTradeStore.FreeSlots(occupied, [4, 9]).Count, "slots given away count as free");
+        Check.Equal(0, PlayerTradeStore.FreeSlots(occupied, [], openSlots: KitBagCapacity.TotalSlots).Count, "a full bag has no free slot");
+        Check.Equal(2, PlayerTradeStore.FreeSlots(occupied, [4, 9], openSlots: KitBagCapacity.TotalSlots).Count, "slots given away count as free");
         occupied.Remove(30);
-        Check.Equal(30, PlayerTradeStore.FreeSlots(occupied, []).Single(), "lowest free slot");
+        Check.Equal(30, PlayerTradeStore.FreeSlots(occupied, [], openSlots: KitBagCapacity.TotalSlots).Single(), "lowest free slot");
     }
 
     private static void CheckGate()

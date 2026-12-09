@@ -12,6 +12,10 @@ namespace Godswar.Server.ProtocolChecks;
 internal static partial class MedusaInstanceOwnershipChecks
 {
 #if DEBUG
+    private static readonly FieldInfo RegistryGateField = // O52
+        RequiredPrivateField(
+            typeof(GameSessionRegistry),
+            "_gate");
     private static readonly FieldInfo MedusaTerminalScheduleHook =
         RequiredPrivateField(
             typeof(GameSessionRegistry),
@@ -301,6 +305,11 @@ internal static partial class MedusaInstanceOwnershipChecks
         await DrainMedusaPacketsAsync(fixture.Socket);
         await DrainMedusaPacketsAsync(observerSocket);
 
+        // O52: both members can be disconnected on different threads, and
+        // IsDisconnected turns true before the hook runs, so the results are
+        // updated under a lock and the check waits for both hook calls (the
+        // count is bumped last), not only for IsDisconnected.
+        var probeSync = new object();
         var disconnectCount = 0;
         var everyGateWasFree = true;
         var registryGateWasFree = true;
@@ -313,12 +322,22 @@ internal static partial class MedusaInstanceOwnershipChecks
                 {
                     return;
                 }
-                everyGateWasFree &= IsMedusaStatusGateFree(
+                var statusGateFree = IsMedusaStatusGateFree(
                     fixture.Registry,
                     session);
-                registryGateWasFree &= fixture.Registry
-                    .ProtocolCheckIsRegistryGateFree();
-                Interlocked.Increment(ref disconnectCount);
+                // O52: the invariant is that the disconnecting thread does
+                // not hold the registry lock. A TryEnter probe also failed
+                // when the first member's terminal cleanup (thread pool,
+                // RemoveEgressTerminalSession) held it at that moment, which
+                // is contention, not a fault (3 of 20 schedule-fault runs).
+                var registryGateFree = !Monitor.IsEntered(
+                    RegistryGateField.GetValue(fixture.Registry)!);
+                lock (probeSync)
+                {
+                    everyGateWasFree &= statusGateFree;
+                    registryGateWasFree &= registryGateFree;
+                    disconnectCount++;
+                }
             }));
         if (failSchedule)
         {
@@ -340,19 +359,31 @@ internal static partial class MedusaInstanceOwnershipChecks
             var finalCommit = DefeatEveryMedusaSpawn(
                 fixture,
                 now.AddSeconds(1));
+            var bothDisconnected = SpinWait.SpinUntil(
+                () => fixture.Socket.Session.IsDisconnected &&
+                    observerSocket.Session.IsDisconnected &&
+                    Volatile.Read(ref disconnectCount) >= 2,
+                TimeSpan.FromSeconds(5));
+            int count;
+            bool everyFree;
+            bool registryFree;
+            lock (probeSync)
+            {
+                count = disconnectCount;
+                everyFree = everyGateWasFree;
+                registryFree = registryGateWasFree;
+            }
             Check.True(
                 finalCommit.Defeat is
                 {
                     Claim.Outcome: MedusaDefeatClaimOutcome.Completed
                 } &&
-                SpinWait.SpinUntil(
-                    () => fixture.Socket.Session.IsDisconnected &&
-                        observerSocket.Session.IsDisconnected,
-                    TimeSpan.FromSeconds(5)) &&
-                disconnectCount == 2 &&
-                everyGateWasFree &&
-                registryGateWasFree,
-                $"a terminal {(failSchedule ? "schedule" : "worker")} fault exact-fails-closed every prepared current member after all registry/status gates are released");
+                bothDisconnected &&
+                count == 2 &&
+                everyFree &&
+                registryFree,
+                $"a terminal {(failSchedule ? "schedule" : "worker")} fault exact-fails-closed every prepared current member after all registry/status gates are released " +
+                $"(disconnected={bothDisconnected}, hook-calls={count}, status-gates-free={everyFree}, registry-gate-free={registryFree})");
         }
         finally
         {

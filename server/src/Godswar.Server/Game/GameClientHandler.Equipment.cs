@@ -89,6 +89,14 @@ internal sealed partial class GameClientHandler
             _character.Equipment,
             effectiveItemIdHint,
             resolvedEquipmentSlot);
+        if (equipEligibility.Allowed &&
+            resolvedEquipmentSlot == EquipmentSlots.Create &&
+            !Godswar.Server.Application.Items.DeerHornFashion.IsDeerHorn(effectiveItemIdHint) && // DEER-HORN-FASHION: switch in ValidateEquip, every client has it
+            !WardrobeJadesSupportedByClient) // WARDROBE-JADES: switch off or a client without the items
+        {
+            equipEligibility = EquipmentEligibilityResult.Reject(
+                "Wardrobe Jades are off or this client build cannot show them.");
+        }
         if (!equipEligibility.Allowed)
         {
             Console.WriteLine(
@@ -209,6 +217,14 @@ internal sealed partial class GameClientHandler
             cancellationToken,
             "EquipmentEffectVisibility");
         await BroadcastEquipmentRefreshAsync("equip", cancellationToken);
+        if ((equippedSlot == EquipmentSlots.Create ||
+             resolvedEquipmentSlot == EquipmentSlots.Create) &&
+            !(Godswar.Server.Application.Items.DeerHornFashion.IsDeerHorn(effectiveItemIdHint) && // DEER-HORN-FASHION:
+              !PetWardrobeJadeCatalog.IsWardrobeJade(EquipmentSlots.GetItemId(       // a horn into a cell without a jade
+                  previousEquipment, _character.Profession, EquipmentSlots.Create)))) // changes no pet look: no pet cycle
+        {
+            await RefreshWardrobeLookAsync("equip", cancellationToken); // WARDROBE-JADES
+        }
     }
 
     private async Task HandleMoveKitBagItemAsync(int sourceSlot, int destinationSlot, CancellationToken cancellationToken)
@@ -229,6 +245,17 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        // ITEM-STACKS: the client merges a stack dragged onto the same item (retail Bag::Move, applied when it reads
+        // our move echo); the store now merges by the same rule instead of swapping the rows.
+        var previousKitBag = _character.KitBag ?? string.Empty;
+        var previousSource = KitBagSlots.GetItem(previousKitBag, sourceSlot);
+        var previousDestination = KitBagSlots.GetItem(previousKitBag, destinationSlot);
+        var stackCase = sourceSlot != destinationSlot &&
+            !previousSource.IsEmpty &&
+            previousSource.Id == previousDestination.Id &&
+            RequireItemContent().Templates.TryGet(previousSource.Id, out var stackTemplate) &&
+            ItemStackRule.ReadCap(stackTemplate.StatsJson) > 1;
+
         LegacyPersistenceMetrics.Record(
             LegacyPersistenceOperation.MoveKitBagItem);
         var updatedCharacter = await _store.MoveKitBagItemAsync(
@@ -236,7 +263,8 @@ internal sealed partial class GameClientHandler
             _character.Id,
             sourceSlot,
             destinationSlot,
-            cancellationToken);
+            cancellationToken,
+            mergeStacks: true);
 
         if (updatedCharacter is null)
         {
@@ -254,6 +282,32 @@ internal sealed partial class GameClientHandler
             PacketBuilder.StorageItemKitBagMove(sourceSlot, destinationSlot),
             cancellationToken,
             "StorageItemKitBagMoveAck");
+
+        if (stackCase)
+        {
+            // ITEM-STACKS: the same item on both cells. Whatever the client did with the echo (merge, partial merge,
+            // or nothing for a bound/unbound pair), replace both cells with the server's rows: detail pages do not
+            // evict an icon the client already holds, so each changed cell first gets the native delete ack.
+            var after = _character.KitBag ?? string.Empty;
+            var sourceAfter = KitBagSlots.GetItem(after, sourceSlot);
+            var destinationAfter = KitBagSlots.GetItem(after, destinationSlot);
+            var outcome = sourceAfter == previousSource && destinationAfter == previousDestination
+                ? "unchanged"
+                : sourceAfter == previousDestination && destinationAfter == previousSource
+                    ? "swap"
+                    : "merge";
+            Console.WriteLine(
+                $"[stacks] kitbag {outcome} " +
+                $"character={_character.Name} item={previousSource.Id} source={sourceSlot} {previousSource.Stack}->{sourceAfter.Stack} " +
+                $"destination={destinationSlot} {previousDestination.Stack}->{destinationAfter.Stack} bound={previousSource.Bound}/{previousDestination.Bound}");
+            foreach (var acknowledgement in PacketBuilder.KitBagMutationDeletionAcknowledgements(previousKitBag, after))
+            {
+                await _session.SendAsync(acknowledgement, cancellationToken, "StackMergeKitBagDeleteAck");
+            }
+
+            await SendKitBagRefreshAsync(cancellationToken);
+            return;
+        }
 
         await _session.SendAsync(
             PacketBuilder.KitBagSlotIndex(_character, sourceSlot),

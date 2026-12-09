@@ -15,7 +15,8 @@ internal sealed partial class PostgresCharacterSnapshotReader
             int accountId,
             RealmId realmId,
             string itemContentRevision,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            int characterId = 0)
     {
         await using var command = new NpgsqlCommand(
             CoreCharacterQuery,
@@ -23,6 +24,8 @@ internal sealed partial class PostgresCharacterSnapshotReader
             transaction);
         command.Parameters.AddWithValue("accountId", accountId);
         command.Parameters.AddWithValue("realmId", realmId.Value);
+        // MULTICHAR: 0 = the account's only character (two-row ambiguity guard), else exactly this character.
+        command.Parameters.AddWithValue("characterId", characterId);
         command.Parameters.AddWithValue(
             "itemContentRevision",
             itemContentRevision);
@@ -102,7 +105,8 @@ internal sealed partial class PostgresCharacterSnapshotReader
                 reader.GetInt32(57),
                 reader.GetInt64(58),
                 reader.GetInt32(61),
-                reader.GetInt32(62)),
+                reader.GetInt32(62),
+                reader.GetInt32(67)), // KILL-REPUTATION: prestige
             new CharacterLoadoutSnapshot(
                 reader.GetString(18),
                 reader.GetString(19),
@@ -110,7 +114,8 @@ internal sealed partial class PostgresCharacterSnapshotReader
                 reader.GetInt32(24),
                 reader.GetInt16(25),
                 reader.GetInt32(26),
-                reader.GetInt64(49)),
+                reader.GetInt64(49),
+                reader.GetInt32(66)), // BAGS-RETAIL: bag_num
             new CharacterZodiacSnapshot(
                 ToByte(reader.GetInt16(29), "zodiac type"),
                 reader.GetInt32(30),
@@ -312,12 +317,15 @@ internal sealed partial class PostgresCharacterSnapshotReader
                 FROM character_quests quest
                 WHERE quest.character_id = cb.id AND quest.state = 1
                 ORDER BY quest.quest_id
-            )
+            ),
+            LEAST(GREATEST(cb.bag_num, 1), 4),
+            GREATEST(COALESCE(cb.prestige, 0), 0)
         FROM character_base cb
         {PostgresCharacterItemProjectionSql.FullJoinForCharacterAlias}
         WHERE cb.account_id = @accountId
           AND cb.server_id = @realmId
           AND cb.lifecycle_state = 'active'
+          AND (@characterId = 0 OR cb.id = @characterId)
         ORDER BY cb.id
         LIMIT 2;
         """;

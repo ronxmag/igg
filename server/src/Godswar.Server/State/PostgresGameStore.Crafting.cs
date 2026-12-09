@@ -228,7 +228,8 @@ internal sealed partial class PostgresGameStore
             ItemContent.Templates,
             kitBag,
             playerLevel,
-            request);
+            request,
+            openSlots: await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken)); // BAGS-RETAIL
         if (!result.Committed)
         {
             await transaction.RollbackAsync(cancellationToken);
@@ -332,7 +333,8 @@ internal sealed partial class PostgresGameStore
                 stoneKitBagSlot,
                 destinationKitBagSlot,
                 out var plan,
-                out var summary))
+                out var summary,
+                await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken))) // BAGS-RETAIL
         {
             await transaction.CommitAsync(cancellationToken);
             Console.WriteLine(

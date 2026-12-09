@@ -39,6 +39,18 @@ internal sealed partial class GameClientHandler
             Console.WriteLine($"[board] NPC form OK landed on the board window (W20) dialog={dialogIndex} subId={subId}");
         }
 
+        // NPC-QUESTS-ROW: row 124 "Quests" of a menu opened by TrySendNpcMenuWithQuestsRowAsync (gated per client build).
+        if (await TryHandleNpcQuestsRowClickAsync(npcId, dialogIndex, cancellationToken))
+        {
+            return;
+        }
+
+        // TITAN-FERRY: the Ferryman's three crossings (client functions 121 / 122 / 123, on map 41 only).
+        if (await TryHandleTitanFerryActionAsync(packet, npcId, dialogIndex, subId, cancellationToken))
+        {
+            return;
+        }
+
         // A Wonderland run's own actors own their actions too: the teleporter and
         // blackmarket dialogs and the treasure-chest claims. Both handlers refuse
         // anything that is not one of those actors, and only on map 207.
@@ -252,6 +264,7 @@ internal sealed partial class GameClientHandler
         }
 
         if (await TryHandleParnassusTransporterActionAsync(npc, dialogIndex, subId, args, cancellationToken)) return; // ARENA
+        if (await TryHandleHerculesTransporterActionAsync(npc, dialogIndex, subId, cancellationToken)) return; // HERCULES-WAVES
 
         // The Zeus gift endpoints have no dialogue route: the installed client owns
         // the whole function in NpcFunZeus.lua and only needs the server to answer

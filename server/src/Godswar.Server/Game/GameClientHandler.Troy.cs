@@ -249,6 +249,19 @@ internal sealed partial class GameClientHandler
         "DELETE FROM public.character_title_grants WHERE title_id = @t AND granted_by = 'troy' " +
         "AND granted_at < now() - make_interval(days => @days);";
 
+    // TITLE-EXPIRY: while title.shared_expiry is on the 30 s title sweep removes Troy titles (and tells online
+    // players); this page-open sweep is the old rule and only runs while the switch is off.
+    private static async Task TroyLazyTitleSweepAsync(EventsNpcTransaction tx)
+    {
+        if (!Godswar.Server.Application.Titles.TitleExpiryPolicy.IsEnabled)
+        {
+            await tx.ScalarAsync(TroyTitleSweepSql, ("t", TroyEvent.TopGuildTitle), ("days", TroyEvent.TitleDays));
+        }
+    }
+
+    private static int TroyGrantExpiryDays() =>
+        Godswar.Server.Application.Titles.TitleExpiryPolicy.IsEnabled ? TroyEvent.TitleDays : 0;
+
     private const string TroyTopGuildSql = """
         SELECT guild_id FROM public.troy_scores WHERE event_day = @d AND guild_id IS NOT NULL
         GROUP BY guild_id HAVING SUM(points) > 0 ORDER BY SUM(points) DESC, guild_id LIMIT 1;
@@ -257,12 +270,22 @@ internal sealed partial class GameClientHandler
     private const string TroyGuildScoreSql =
         "SELECT COALESCE(SUM(points), 0)::bigint FROM public.troy_scores WHERE event_day = @d AND guild_id = @g;";
 
-    private const string TroyGrantTitleSql = """
-        INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note)
-        SELECT character_id, @t, 'troy', 'Top Greek Guild, Trojan Expedition ' || @d::text
-        FROM public.troy_scores WHERE event_day = @d AND guild_id = @g AND points > 0 AND (@only = 0 OR character_id = @only)
-        ON CONFLICT (character_id, title_id) DO UPDATE SET granted_at = transaction_timestamp()
-            WHERE public.character_title_grants.granted_by = 'troy';
+    // TITLE-REWARDS W65: the rows this grant added or renewed (a win now) get the week's title-reward row.
+    private static readonly string TroyGrantTitleSql = $"""
+        WITH granted AS (
+            INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note, expires_at)
+            SELECT character_id, @t, 'troy', 'Top Greek Guild, Trojan Expedition ' || @d::text,
+                {Godswar.Server.Application.Titles.TitleExpiryPolicy.GrantExpiresAtSql}
+            FROM public.troy_scores WHERE event_day = @d AND guild_id = @g AND points > 0 AND (@only = 0 OR character_id = @only)
+            ON CONFLICT (character_id, title_id) DO UPDATE SET granted_at = transaction_timestamp(),
+                expires_at = EXCLUDED.expires_at
+                WHERE public.character_title_grants.granted_by = 'troy'
+            RETURNING character_id, title_id
+        ), eligible AS (
+            {Godswar.Server.Application.Titles.TitleRewardPolicy.EligibilityInsertSql(
+                "granted", Godswar.Server.Application.Titles.TitleRewardPolicy.SourceTroy)}
+        )
+        SELECT count(*) FROM granted;
         """;
 
     /// <summary>The day "Check on the score" shows: the running event, else the latest one.</summary>
@@ -290,7 +313,7 @@ internal sealed partial class GameClientHandler
         var day = TroyDisplayDay();
         return RunEventsNpcAsync<int[]>(async tx =>
         {
-            await tx.ScalarAsync(TroyTitleSweepSql, ("t", TroyEvent.TopGuildTitle), ("days", TroyEvent.TitleDays));
+            await TroyLazyTitleSweepAsync(tx);
             var top = await tx.ScalarAsync("""
                 SELECT string_agg(s::text, ',' ORDER BY s DESC, g) FROM (
                     SELECT guild_id AS g, SUM(points)::bigint AS s FROM public.troy_scores
@@ -315,7 +338,7 @@ internal sealed partial class GameClientHandler
 
         return await RunEventsNpcAsync<int[]>(async tx =>
         {
-            await tx.ScalarAsync(TroyTitleSweepSql, ("t", TroyEvent.TopGuildTitle), ("days", TroyEvent.TitleDays));
+            await TroyLazyTitleSweepAsync(tx);
             if (await TroyGuildOfAsync(tx) is not { } guild)
             {
                 return new[] { TroyEvent.NoGuild };
@@ -353,7 +376,7 @@ internal sealed partial class GameClientHandler
             var top = await tx.ScalarAsync(TroyTopGuildSql, ("d", day)) is long best && best == guild;
             if (top)
             {
-                await tx.ScalarAsync(TroyGrantTitleSql, ("t", TroyEvent.TopGuildTitle), ("d", day), ("g", guild), ("only", 0));
+                await tx.ScalarAsync(TroyGrantTitleSql, ("t", TroyEvent.TopGuildTitle), ("d", day), ("g", guild), ("only", 0), ("expiry_days", TroyGrantExpiryDays()));
             }
 
             Console.WriteLine($"[troy] guild reward guild={guild} score={score} silver={silver} gold={gold} top={top}");
@@ -371,7 +394,7 @@ internal sealed partial class GameClientHandler
         var pills = 0;
         var reply = await RunEventsNpcAsync<int[]>(async tx =>
         {
-            await tx.ScalarAsync(TroyTitleSweepSql, ("t", TroyEvent.TopGuildTitle), ("days", TroyEvent.TitleDays));
+            await TroyLazyTitleSweepAsync(tx);
             var row = await tx.ScalarAsync(
                 "SELECT personal_claimed FROM public.troy_scores WHERE event_day = @d AND character_id = @c AND points > 0;",
                 ("d", day));
@@ -410,7 +433,7 @@ internal sealed partial class GameClientHandler
                 await tx.ScalarAsync(TroyTopGuildSql, ("d", day)) is long best && best == guild)
             {
                 await tx.ScalarAsync(TroyGrantTitleSql, ("t", TroyEvent.TopGuildTitle), ("d", day), ("g", guild),
-                    ("only", tx.CharacterId));
+                    ("only", tx.CharacterId), ("expiry_days", TroyGrantExpiryDays()));
             }
 
             return [TroyEvent.PersonalRewardLine(pills)];

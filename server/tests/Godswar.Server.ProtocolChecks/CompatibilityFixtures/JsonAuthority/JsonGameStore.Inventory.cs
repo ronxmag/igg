@@ -122,7 +122,8 @@ internal sealed partial class JsonGameStore
         int characterId,
         int sourceSlot,
         int destinationSlot,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool mergeStacks = false)
     {
         await _lock.WaitAsync(cancellationToken);
         try
@@ -245,7 +246,7 @@ internal sealed partial class JsonGameStore
                     quantity,
                     material.StackCap,
                     material.GrantedBound,
-                    out var updatedKitBag))
+                    out var updatedKitBag, openSlots: KitBagCapacity.TotalSlots))
             {
                 return new KitBagItemGrantResult(
                     KitBagItemGrantStatus.InsufficientCapacity,
@@ -296,7 +297,7 @@ internal sealed partial class JsonGameStore
                     quantity: 1,
                     stackCap: 1,
                     bound: 1,
-                    out var updatedKitBag))
+                    out var updatedKitBag, openSlots: KitBagCapacity.TotalSlots))
             {
                 return new KitBagItemGrantResult(
                     KitBagItemGrantStatus.InsufficientCapacity,
@@ -359,7 +360,7 @@ internal sealed partial class JsonGameStore
                     quantity: 1,
                     stackCap: 1,
                     bound: (short)(goldCost > 0 ? 0 : 1), // B21: unbound when paid with Gold
-                    out var updatedKitBag))
+                    out var updatedKitBag, openSlots: KitBagCapacity.TotalSlots))
             {
                 return new KitBagItemGrantResult(
                     KitBagItemGrantStatus.InsufficientCapacity,
@@ -514,7 +515,7 @@ internal sealed partial class JsonGameStore
             var result = GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog,
                 character.KitBag,
                 character.Level,
-                request);
+                request, openSlots: KitBagCapacity.TotalSlots);
             if (!result.Committed)
             {
                 return new GearMentorTransactionResult(result, Clone(character));
@@ -579,7 +580,7 @@ internal sealed partial class JsonGameStore
                     destinationKitBagSlot,
                     out var equipment,
                     out var kitBag,
-                    out _))
+                    out _, openSlots: KitBagCapacity.TotalSlots))
             {
                 return null;
             }

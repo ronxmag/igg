@@ -972,9 +972,9 @@ def give(ctx, cid):
 
     def build(d):
         used = {r["slot_index"] for r in d["character_items"] if r["item_location"] == R.LOC_BAG}
-        free = [s for s in range(common.BAG_SLOTS) if s not in used]
+        free = [s for s in range(common.open_bag_slots(d)) if s not in used]     # BAGS-RETAIL: open pages only
         if len(stacks) > len(free):
-            raise common.RebornError("the bag has %d free slots; %d needed" % (len(free), len(stacks)))
+            raise common.RebornError(common.bag_full_text(d, len(free), len(stacks)))
         out = []
         for slot, n in zip(free, stacks):
             b = R.op_item(rb, cid, {"location": R.LOC_BAG, "slot": slot, "item": {

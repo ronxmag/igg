@@ -105,7 +105,7 @@
     const kills = (need, per) => per > 0 ? Math.ceil(need / per) : "never";
     const loot = S.st.loot || {};
     const P = {
-      "exp.monster": () => [["Tier-1 monster", 80, capK(T(80, v)), "EXP"], ["Tier-100 monster", 548, capK(T(548, v)), "EXP"], ["Tier-200 monster", 1116, capK(T(1116, v)), "EXP"],
+      "exp.monster": () => [["Tier-1 monster", 80, capK(T(80, v)), "EXP"], ["Tier-100 monster", 548, capK(T(548, v)), "EXP"], ["Tier-200 monster", 1116, capK(T(1116, v)), "EXP"], ["Tier-200 elite (x5)", 5580, capK(T(5580, v)), "EXP"], ["Tier-200 boss (x40)", 44640, capK(T(44640, v)), "EXP"],
         ["Same-level kills, level 1 → 200 (about)", kills(C.exp_to_200, 967), kills(C.exp_to_200, capK(967 * v)), "kills"]],
       "tp.monster": () => [["Talent EXP per kill", 10, T(10, v)], ["Kills per Talent Point", 10, kills(100, T(10, v))], ["Talent Points per 1,000 kills", 100, Math.floor(T(10, v) * 1000 / 100)]],
       "exp.quest": () => [["Starter quest", 200, capK(T(200, v)), "EXP"], ["A 50,000 EXP quest", 50000, capK(T(50000, v)), "EXP"]],
@@ -261,7 +261,7 @@
           h("span", { class: "gw-rt-label gw-label", "data-help": helpText, tabindex: "0" }, r.label),
           big,
           GW.appliesChip("hot_reload", info.applies),
-          h("span", { class: "gw-rt-key gw-dim" }, r.rate_key)),
+          null),                  // the setting's code name lives in the hover (editor overhaul review: no code names on the page)
         toggle ? h("div", { class: "gw-rt-ctl" }, toggle, h("span", { class: "gw-rt-switchtext" }), stockBtn)
           : h("div", { class: "gw-rt-ctl" },
             h("div", { class: "gw-rt-track" }, slider, marks, ticks),
@@ -462,11 +462,11 @@
     const same = srv.reachable && srv.revision === st.revision;
     const head = h("section", { class: "gw-frame-normalwindow gw-win gw-rt-headwin" }, h("div", { class: "gw-wtitle" }, "Server rates"));
     head.append(h("div", { class: "gw-rt-status" },
-      h("span", { class: "gw-badge", "data-help": "The database this page edits.\n• 'godswar' is the live game; any other name is a copy.\n• The change number goes up by one with every save." }, "DB " + st.database + " · change " + (st.revision ?? "-")),
+      h("span", { class: "gw-badge", "data-help": "The database this page edits.\n• 'godswar' is the live game; any other name is a copy.\n• The change number goes up by one with every save." }, "Saved changes: " + (st.revision ?? "-")),
       srv.reachable ? h("span", { class: "gw-badge " + (same ? "ok" : "warn"), "data-help": "The latest save the running game server has picked up.\n• It checks every " + (srv.pollSeconds || 5) + " seconds, and at once after a save from this page." },
         "game server has change " + srv.revision + (same ? " ✓" : " (catching up)")) : h("span", { class: "gw-badge warn", "data-help": "This page cannot ask the game server directly, so it cannot show the values in use. Saves still reach it." }, "game server not reachable: it still picks changes up within 5 s"),
       h("span", { class: "gw-badge " + (b.round2 ? "ok" : "dim"), "data-help": b.note || "" }, b.round2 ? b.keys + " settings" : "older server version · " + b.keys + " settings"),
-      st.writable ? h("span", { class: "gw-badge " + (st.live ? "bad" : "ok") }, st.live ? "LIVE · saving changes the real game" : "copy · writable") : h("span", { class: "gw-badge dim" }, "read-only")));
+      st.writable ? h("span", { class: "gw-badge " + (st.live ? "bad" : "ok") }, st.live ? "LIVE · saving changes the real game" : "test copy") : h("span", { class: "gw-badge dim" }, "read-only")));
     head.append(h("div", { class: "gw-online off gw-rt-online", role: "status" },
       h("span", { class: "gw-dot " + (w.count ? "on" : "off") }),
       h("b", null, "Changes apply while the game runs. "),

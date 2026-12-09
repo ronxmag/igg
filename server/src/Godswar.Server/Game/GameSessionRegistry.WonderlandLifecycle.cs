@@ -144,7 +144,8 @@ internal sealed partial class GameSessionRegistry
                 run.TerminalAt ?? DateTimeOffset.UtcNow,
                 window: run.State == WonderlandRunState.Completed
                     ? WonderlandCompletionPolicy.TreasureWindow
-                    : WonderlandCompletionPolicy.EndWindow),
+                    : WonderlandCompletionPolicy.EndWindow,
+                succeeded: run.State != WonderlandRunState.TimedOut),
             [.. members.Select(ToInstanceRunEndMember)],
             TransitionPartyMemberToAuthoritativeInstanceAsync,
             cancellationToken);

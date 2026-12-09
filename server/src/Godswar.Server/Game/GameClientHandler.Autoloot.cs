@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using Godswar.Server.Application.Finalise2;
 using Godswar.Server.Protocol;
+using Godswar.Server.State;
 
 namespace Godswar.Server.Game;
 
@@ -11,8 +12,8 @@ namespace Godswar.Server.Game;
 /// 0x4df570 -> 0x4743f0 keeps the minutes at +0x168, counts them down each minute and shows its own
 /// "Autoloot" line; at zero it sends C2S 10357 again). 0 would print the "autoloot closed" text, so the server
 /// only ever sends a positive time: on use, after world entry, and in answer to the client's 10357 if time is
-/// left. Stored in public.autoloot_state (runtime DDL). Parcel Stone 4103: every bag is already open (the
-/// server always sends 4 pages = 96 slots), so it is not used up and one info line says so.
+/// left. Stored in public.autoloot_state (runtime DDL). Parcel Stone 4103 (BAGS-RETAIL): opens the next bag page,
+/// up to 4; at 4 pages it is refused and kept.
 /// </summary>
 internal sealed partial class GameClientHandler
 {
@@ -74,12 +75,77 @@ internal sealed partial class GameClientHandler
         Console.WriteLine($"[autoloot] minutes character={_character?.Name} left={minutes}");
     }
 
+    /// <summary>
+    /// BAGS-RETAIL (the admin 2026-11-25): a Parcel Stone opens the next 24-cell bag page, up to 4 pages, as the 2008
+    /// server did (GameScript.cpp skill 4695: bag_num + 1, SubOverlap, SendKitBagMsg). The stone and the page move
+    /// together in one transaction; at 4 pages the stone is refused and kept. A successful use shows no message
+    /// (the new page is the feedback); a refusal says why.
+    /// </summary>
     private async Task<bool> UseParcelStoneAsync(CancellationToken cancellationToken)
     {
-        Console.WriteLine($"[parcel-stone] character={_character!.Name} all bags already open");
+        try
+        {
+            return await UseParcelStoneCoreAsync(cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            // The transaction rolled back, so the stone and the page count are unchanged: say so plainly.
+            Console.Error.WriteLine($"[parcel-stone] fault character={_character?.Name}: {error.GetType().Name}: {error.Message}");
+            await SendKitBagRefreshAsync(cancellationToken);
+            await SendInfoLineAsync("The Parcel Stone could not be used just now; it is still in your bag. Please try again.",
+                InfoTabOther, cancellationToken);
+            return true;
+        }
+    }
+
+    private async Task<bool> UseParcelStoneCoreAsync(CancellationToken cancellationToken)
+    {
+        var (outcome, pages) = await RunEventsNpcAsync(async tx =>
+        {
+            var current = Convert.ToInt32(await tx.ScalarAsync(
+                "SELECT bag_num FROM public.character_base WHERE id = @c;") ?? 0);
+            if (!KitBagCapacity.TryOpenNextPage(current, out var next))
+            {
+                tx.Rollback();
+                return (ParcelStoneOutcome.AllOpen, KitBagCapacity.ClampPages(current));
+            }
+
+            if (!await tx.ConsumeAsync(ParcelStone, 1))
+            {
+                tx.Rollback();
+                return (ParcelStoneOutcome.NoStone, KitBagCapacity.ClampPages(current));
+            }
+
+            var stored = await tx.ScalarAsync(
+                "UPDATE public.character_base SET bag_num = @next WHERE id = @c AND bag_num = @current RETURNING bag_num;",
+                ("next", (object)next), ("current", (object)current));
+            if (stored is null)
+            {
+                tx.Rollback();
+                return (ParcelStoneOutcome.NoStone, KitBagCapacity.ClampPages(current));
+            }
+
+            return (ParcelStoneOutcome.Opened, next);
+        }, (ParcelStoneOutcome.NoStone, _character!.BagPages), cancellationToken);
+        Console.WriteLine($"[parcel-stone] character={_character!.Name} outcome={outcome} pages={pages}");
+        if (outcome == ParcelStoneOutcome.Opened)
+        {
+            // Set before the reload: InstallUpdatedCharacter keeps the session's page count, and the bag packets
+            // that follow carry it at offset 8.
+            _character.BagPages = pages;
+            await RefreshAfterEventsNpcAsync([], cancellationToken);
+            return true;
+        }
+
+        _character.BagPages = pages;
         await SendKitBagRefreshAsync(cancellationToken);
-        await SendInfoLineAsync("All your bags are already open (96 slots); the Parcel Stone was not used.",
-            InfoTabOther, cancellationToken);
+        if (outcome == ParcelStoneOutcome.AllOpen)
+        {
+            await SendInfoLineAsync("All 4 bag pages are already open.", InfoTabOther, cancellationToken);
+        }
+
         return true;
     }
+
+    private enum ParcelStoneOutcome { Opened, AllOpen, NoStone }
 }

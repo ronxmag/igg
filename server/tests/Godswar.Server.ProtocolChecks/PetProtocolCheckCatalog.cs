@@ -263,7 +263,7 @@ internal static class PetProtocolCheckCatalog
             PetCaptureContractChecks.RunAsync),
         (
             PostgresPetDurableCommandIntegrationChecks.AtlantisCaptureCheckName,
-            PostgresPetDurableCommandIntegrationChecks.RunAtlantisCaptureAsync),
+            AtlantisClearGatedScope.Wrap(PostgresPetDurableCommandIntegrationChecks.RunAtlantisCaptureAsync)), // ATLANTIS-TIMED
         (
             PostgresPetDurableCommandIntegrationChecks
                 .CaptureRarityCheckName,

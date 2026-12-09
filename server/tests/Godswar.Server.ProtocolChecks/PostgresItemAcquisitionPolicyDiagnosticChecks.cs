@@ -119,10 +119,10 @@ internal static class PostgresItemAcquisitionPolicyDiagnosticChecks
         int characterId;
         await using (var character = dataSource.CreateCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession, fighter_job_lv,
                 "Map", "Pos_X", "Pos_Z", lifecycle_state, lifecycle_version)
-            SELECT @accountId, (SELECT id FROM public.server ORDER BY id LIMIT 1),
+            SELECT 4, @accountId, (SELECT id FROM public.server ORDER BY id LIMIT 1),
                    @name, 0, 3, 1, 0, 165, -97, 'active', 1
             RETURNING id;
             """))

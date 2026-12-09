@@ -299,7 +299,9 @@ internal sealed partial class PostgresMakeAttributeStoneCommandExecutor :
             _itemContent.Templates,
             lockedBag.CompactProjection,
             character.Value.PlayerLevel,
-            request);
+            request,
+            openSlots: await KitBagCapacity.ReadOpenSlotsAsync(
+                connection, transaction, envelope.Subject.CharacterId, cancellationToken)); // BAGS-RETAIL
         var durableStatus = MapStatus(plan.Status);
         if (!plan.Committed)
         {

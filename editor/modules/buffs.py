@@ -4,7 +4,7 @@ from . import common
 from .common import Bad, NotFound
 
 M=common.module('buffs','Buffs',icon={'sprite':17},order=45,status='ready',
-    description='Apply authored class buffs to an online character, using native effects and stacking.',
+    description='Give one online character any of the game\'s class buffs, with the game\'s own effects and stacking.',
     needs_character=True)
 
 def _library_rows(ctx):

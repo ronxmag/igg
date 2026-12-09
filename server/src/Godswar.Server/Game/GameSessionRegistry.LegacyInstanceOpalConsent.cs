@@ -190,7 +190,9 @@ internal sealed partial class GameSessionRegistry
                     member.CharacterId,
                     out currentParty) &&
                 currentParty.Id == party.PartyId &&
-                currentParty.MemberCharacterIds.SequenceEqual(
+                // MULTILOGIN D1: the snapshot left out later characters of an account already in it; compare the
+                // same view of the party (identical to the whole party when every member has its own account).
+                DropSecondCharactersOfAccountLocked([.. currentParty.MemberCharacterIds], "check", log: false).SequenceEqual(
                     party.Members.Select(static item => item.CharacterId));
         }
     }

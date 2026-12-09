@@ -801,6 +801,17 @@ static void uiset_apply(void) {
   for (int i = 0; i < nsite; i++) { memcpy(M + site[i].va, site[i].neu, site[i].n); gw_flush_code(site[i].va & ~15u, 64); }
   gw_log("uiset: %d exe sites patched in memory for %s", nsite, ov);
 }
+// ---- GW_ASPECT (2026-11-26, widescreen sets): the 3D projection's aspect, a float at FILE offset 0x539170 (stock 4/3,
+// abaaaa3f; the Wine app's set_view and the Windows launcher write the same site on disk). Written in guest memory when the
+// site holds the stock value, so a widescreen game picture keeps the world's shape.
+static void aspect_apply(void) {
+  const char *e = getenv("GW_ASPECT"); if (!e || !*e) return; float a = strtof(e, NULL); if (!(a >= 1.0f && a <= 3.0f)) return;
+  u32 b = 0x400000, pe = b + r32(b + 0x3c); int ns = r16(pe + 6); u32 sec = pe + 24 + r16(pe + 20), off = 0x539170, va = 0;
+  for (int i = 0; i < ns; i++) { u32 h = sec + 40 * i, rva = r32(h + 12), rsz = r32(h + 16), roff = r32(h + 20);
+    if (off >= roff && off < roff + rsz) { va = b + rva + (off - roff); break; } }
+  static const u8 stock[4] = {0xab, 0xaa, 0xaa, 0x3f};
+  if (!va || memcmp(M + va, stock, 4)) { gw_log("aspect: site not stock, left alone"); return; }
+  memcpy(M + va, &a, 4); gw_log("aspect: projection %.4f at %08x", a, va); }
 // ---- in-memory SSE culling, ON by default (GW_CULLFIX=0 = off): 0x7760d0 -> patches/cull_sse.bin, exact (GW_SELFTEST=cull)
 #include "cull_sse_bin.h"
 static void cullfix_apply(void) {
@@ -850,7 +861,7 @@ static void scalediff_start(void) { if (!getenv("GW_SCALEDIFF")) return;
     uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)sd_after_hook, NULL, sites[i] + 2, sites[i] + 2); }
   atexit(sd_report); gw_log("scalediff on"); }
 static uc_err run_guest(u32 start) {
-  u32 eip = start; uc_err e; static int prof_init; if (!prof_init) { prof_init = 1; prof_start(); uifix_apply(); cullfix_apply(); uiset_apply(); cc_start(); skipscale_start(); scalediff_start(); }
+  u32 eip = start; uc_err e; static int prof_init; if (!prof_init) { prof_init = 1; prof_start(); uifix_apply(); cullfix_apply(); uiset_apply(); aspect_apply(); cc_start(); skipscale_start(); scalediff_start(); }
   for (;;) {
     in_emu = 1; e = uc_emu_start(uc, eip, MAGIC_EXIT, 0, 0); in_emu = 0;
     eip = rd(UC_X86_REG_EIP);

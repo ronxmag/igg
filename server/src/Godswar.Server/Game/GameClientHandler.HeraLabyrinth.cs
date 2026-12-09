@@ -108,6 +108,14 @@ internal sealed partial class GameClientHandler
                 Console.Error.WriteLine($"[hera] oracle 1 fault character={_character.Name}: {error.GetType().Name}: {error.Message}");
             }
 
+            // O53: with npc.quests_row_min_build admitting this client (1.5.16+), a player with quest 275 / 1275 to hand
+            // in gets "Return to Capital" plus the W66 Quests row (124), which opens the quest page. Older clients keep
+            // 0x203 below: the stock talk window draws only the function rows when 0x200 is set, so no quest page.
+            if (questFlags != 0 && await TrySendNpcMenuWithQuestsRowAsync(npc, cancellationToken))
+            {
+                return true;
+            }
+
             await _session.SendAsync(
                 PacketBuilder.NpcFunctionDialogOpenAck(npc.InteractionId, 0x200 | questFlags,
                     PacketBuilder.PackNpcDialogIndices([H.HomeFunction]), npc.NpcKey),
@@ -142,6 +150,14 @@ internal sealed partial class GameClientHandler
         }
 
         var gmSkips = GateRules.GmMaySkip(GateKeys.HeraLabyrinth) && await HasOperatorPowerAsync(Godswar.Server.Application.Operators.GmPowerPolicy.GateBypass, cancellationToken);
+        // LABYRINTH-OWN-CAMP (event.labyrinth_own_camp): the other faction's map is refused; a GM still enters.
+        if (HeraLabyrinthOwnCamp.IsWrongCamp(_character, mapId) &&
+            !await HasOperatorPowerAsync(Godswar.Server.Application.Operators.GmPowerPolicy.GateBypass, cancellationToken))
+        {
+            await SendEventDestinationReplyAsync(npc, H.ClosedResult, "hera",
+                $"wrong camp camp={_character.Camp} map={mapId}", cancellationToken);
+            return;
+        }
         if (!gmSkips && !GateSchedules.IsOpen(GateKeys.HeraLabyrinth, _realmCalendar, DateTimeOffset.UtcNow))
         {
             await SendEventDestinationReplyAsync(npc, H.ClosedResult, "hera", $"closed window={H.WindowMode}", cancellationToken);
@@ -369,9 +385,25 @@ internal sealed partial class GameClientHandler
     /// <summary>A character saved on map 30 / 31 while the switch is off logs in at the capital.</summary>
     private bool TryRecoverHeraLabyrinthLogin()
     {
-        if (_character is null || !H.IsLabyrinthMap(_character.CurrentMap) || H.IsEnabled)
+        if (_character is null || !H.IsLabyrinthMap(_character.CurrentMap))
         {
             return false;
+        }
+        if (H.IsEnabled)
+        {
+            // LABYRINTH-OWN-CAMP: a character saved on the other faction's labyrinth logs in at his own capital.
+            if (!HeraLabyrinthOwnCamp.IsWrongCamp(_character, _character.CurrentMap))
+            {
+                return false;
+            }
+
+            var wrong = _character.CurrentMap;
+            GameDefaults.InitializeStartingLocation(_character);
+            _unavailableInstanceReconnectMap = wrong;
+            _positionDirty = true;
+            Console.WriteLine($"[hera] wrong camp: saved map {wrong} recovered to capital character={_character.Name} " +
+                $"camp={_character.Camp} map={_character.CurrentMap}");
+            return true;
         }
 
         var saved = _character.CurrentMap;

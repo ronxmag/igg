@@ -23,7 +23,7 @@
     const o = opts || {};
     const img = h("img", { class: "gw-mon-thumb", alt: "", width: 24, height: 24, loading: "lazy", hidden: true });
     const nm = h("span", { class: "gw-mon-name" }, o.name || key || "");
-    const id = h("span", { class: "gw-mon-key gw-dim" }, o.name && o.name !== key ? key : "");
+    const id = h("span", { class: "gw-mon-key gw-dim", hidden: o.noKey ? "" : null }, o.name && o.name !== key ? key : "");   // noKey: name only (key in the hover)
     const el = h("span", { class: "gw-mon-label" + (o.compact ? " compact" : ""), "data-tip-type": "monster", "data-tip-id": key }, img, nm, " ", id);
     if (!key) return el;
     GW.monsterIndex().then(ix => {

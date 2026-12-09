@@ -35,6 +35,9 @@ internal static partial class PacketBuilder
     private const int PlayerStatusSilverOffset = 120;
     private const int PlayerStatusGoldOffset = 124;
     private const int PlayerStatusMedusaHonorOffset = 128;
+    // KILL-REPUTATION: wire 64 -> GameData+0x294, the Reputation row. The local branch block-copies it, so a 0 here
+    // would reset the row on every status refresh.
+    private const int PlayerStatusReputationOffset = 64;
     private const int PlayerStatusExchangePointOffset = 132;
     private const int PlayerStatusBindingGoldOffset = 136;
     private const int PlayerStatusExchangeMedalOffset = 140;
@@ -238,6 +241,9 @@ internal static partial class PacketBuilder
             BinaryPrimitives.WriteInt32LittleEndian(
                 packet.AsSpan(PlayerStatusMedusaHonorOffset, 4),
                 Math.Max(0, character.MedusaHonorPoints));
+            BinaryPrimitives.WriteInt32LittleEndian(
+                packet.AsSpan(PlayerStatusReputationOffset, 4),
+                Math.Max(0, character.Reputation));
             // The Point Exchanger's sibling balances sit in the same GameData
             // block as honor, so the panel only repaints them when this packet
             // carries them too.
@@ -257,6 +263,15 @@ internal static partial class PacketBuilder
             BinaryPrimitives.WriteInt32LittleEndian(
                 packet.AsSpan(PlayerStatusTalentPointsOffset, 4),
                 character.TalentPoints);
+        }
+
+        // DUEL-ARENA: Team PK mode on the arena map (local and remote), so the client lets
+        // players target each other there. A remote training dummy's mode 1 is written after this.
+        // FACTION-PVP: the same projection gives Peace 1 / protected 5 on the open field maps (pvp.open_world).
+        if (Godswar.Server.Game.PlayerPkModeProjection.For(character) is { } projectedPkMode &&
+            packet.Length > PlayerStatusPkModeOffset)
+        {
+            packet[PlayerStatusPkModeOffset] = projectedPkMode;
         }
 
         return packet;

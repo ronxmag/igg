@@ -11,6 +11,7 @@ internal static class ZodiacDefensiveSkillProjectionChecks
 
     public static async Task RunAsync()
     {
+        CheckHighLevelPercentageNeverGrantsImmunity(); // ZODIAC-DEF-CAP
         CheckShippedCurves();
         CheckFlatDamageProjection();
         CheckPercentageDamageProjection();
@@ -47,14 +48,72 @@ internal static class ZodiacDefensiveSkillProjectionChecks
             6_000,
             ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(20),
             "Improve DEF level 20 percentage");
+        // ZODIAC-DEF-CAP: above level 20, +0.5 percent per level to 75.
         Check.Equal(
-            6_200,
+            6_050,
             ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(21),
             "Improve DEF level 21 percentage");
         Check.Equal(
-            12_000,
+            6_500,
+            ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(30),
+            "Improve DEF level 30 percentage");
+        Check.Equal(
+            7_000,
+            ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(40),
+            "Improve DEF level 40 percentage");
+        Check.Equal(
+            7_500,
             ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(50),
             "Improve DEF level 50 percentage");
+        Check.Equal(
+            7_500,
+            ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(99),
+            "out-of-range levels clamp to the level-50 percentage");
+    }
+
+    // ZODIAC-DEF-CAP (8 Dec 2026): the Type-4 percentage grid copied the
+    // offensive SkillEff table (to 120 percent), so a level-40 defender took
+    // no damage at all from the trained family. Every level must leave at
+    // least 25 percent of the resolved damage.
+    private static void CheckHighLevelPercentageNeverGrantsImmunity()
+    {
+        foreach (var level in new[] { 50, 40, 30 })
+        {
+            var defender = Defender(
+                grid: ZodiacDefensiveSkillProjection.PercentageTrainingFirstGrid,
+                level: level,
+                selectedKind: 20_028);
+            var skill = Skill(skillId: 284, flatPower: 1_000m);
+            var eventId = FindHittingEvent(skill, defender);
+            var baseline = PlayerCombatRules.ResolvePvpSkillDamage(
+                Attacker(),
+                Target(),
+                skill,
+                eventId);
+            var projected =
+                ZodiacDefensiveSkillProjection.ResolvePvpSkillDamage(
+                    defender,
+                    Attacker(),
+                    Target(),
+                    skill,
+                    eventId);
+            Check.True(
+                baseline.Damage > 0u &&
+                    projected.Damage > 0u &&
+                    (ulong)projected.Damage >=
+                        (ulong)baseline.Damage * 2_500ul / 10_000ul,
+                $"Improve DEF level {level} leaves at least 25 percent of a trained PvP skill ({projected.Damage}/{baseline.Damage})");
+        }
+
+        for (var level = 0;
+             level <= ZodiacSkillGridCatalog.MaximumGridLevel;
+             level++)
+        {
+            Check.True(
+                ZodiacDefensiveSkillProjection.ResolvePercentageBasisPoints(
+                    level) <= 7_500,
+                $"Improve DEF level {level} removes at most 75 percent");
+        }
     }
 
     private static void CheckFlatDamageProjection()
@@ -219,10 +278,24 @@ internal static class ZodiacDefensiveSkillProjectionChecks
             Target(),
             skill,
             eventId);
+        var baseline = PlayerCombatRules.ResolvePvpSkillDamage(
+            Attacker(),
+            Target(),
+            skill,
+            eventId);
         Check.Equal(
-            0u,
+            (uint)(((decimal)baseline.Damage * 2_500m) / 10_000m),
             projected.Damage,
-            "the shipped 120 percent cap saturates at zero damage");
+            "Improve DEF level 50 removes exactly 75 percent (ZODIAC-DEF-CAP; was 120 percent = zero damage)");
+        var oversized = ZodiacDefensiveSkillProjection.ProjectResolvedDamage(
+            baseline,
+            new ZodiacDefensiveSkillAdjustment(
+                FlatDamageReduction: 0,
+                DamageReductionBasisPoints: 12_000));
+        Check.Equal(
+            projected.Damage,
+            oversized.Damage,
+            "a percentage above the cap is clamped to 75 percent, never to immunity");
     }
 
     private static void CheckInvalidStateFailsClosed()

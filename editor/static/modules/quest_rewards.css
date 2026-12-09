@@ -1,0 +1,11 @@
+.gw-mod-quest_rewards .gw-qr-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 6px 0 10px; }
+.gw-mod-quest_rewards .gw-qr-f { font-size: 12px; white-space: nowrap; }
+.gw-mod-quest_rewards .gw-qr-lv { width: 56px; }
+.gw-mod-quest_rewards .gw-qr-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.gw-mod-quest_rewards .gw-qr-table th { text-align: left; color: #6bccfe; font-weight: 400; padding: 3px 10px 3px 0; border-bottom: 1px solid #16303d; white-space: nowrap; }
+.gw-mod-quest_rewards .gw-qr-sort { cursor: pointer; }
+.gw-mod-quest_rewards .gw-qr-table td { padding: 3px 10px 3px 0; border-bottom: 1px solid #0f2230; vertical-align: top; }
+.gw-mod-quest_rewards .gw-qr-table td.num { text-align: right; }
+.gw-mod-quest_rewards .gw-qr-table td.edited { color: #ffe066; }
+.gw-mod-quest_rewards .gw-qr-row { cursor: pointer; }
+.gw-mod-quest_rewards .gw-qr-row:hover, .gw-mod-quest_rewards .gw-qr-row:focus { background: #0f2a38; outline: none; }

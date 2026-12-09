@@ -43,7 +43,7 @@ class MapPicker(unittest.TestCase):
         self.assertIsNone(by[25]['levels'])                  # no level could be read
         self.assertEqual(by[29]['section_title'], 'Instances')
         self.assertIn('presets', d)
-        self.assertIn('groups', d)                           # the stat groups the page already used are unchanged
+        self.assertEqual(d['kinds']['spawns']['stats'], ['hp', 'attack', 'defence', 'ratings'])   # every map says what it takes
 
 
 if __name__ == '__main__':

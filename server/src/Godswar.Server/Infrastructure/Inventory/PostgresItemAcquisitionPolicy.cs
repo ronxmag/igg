@@ -30,6 +30,8 @@ internal static class PostgresItemAcquisitionPolicy
         {
             stackCap = 1;
         }
+
+        stackCap = Godswar.Server.State.ItemStackRule.ClampCap(stackCap); // ITEM-STACKS: never above 99
         var bound = root.TryGetProperty("BindType", out _)
             ? (short)1
             : (short)0;

@@ -152,7 +152,8 @@ internal enum PetDurableReceiptStatus : byte
     GiftPackOpened = 127,
     GiftPackBagFull = 128,
     ProgressItemNoGuild = 129,
-    PetStatSpellApplied = 130 // W0 F-93
+    PetStatSpellApplied = 130, // W0 F-93
+    PetWardrobeJadeTraded = 131 // WARDROBE-JADES
 }
 
 internal sealed partial record PetDurableReceipt(
@@ -209,6 +210,7 @@ internal sealed partial record PetDurableReceipt(
             PetDurableReceiptStatus.PetSkillCellOpened or
             PetDurableReceiptStatus.PetSkillUnlearned or
             PetDurableReceiptStatus.PetStatSpellApplied or
+            PetDurableReceiptStatus.PetWardrobeJadeTraded or // WARDROBE-JADES
             PetDurableReceiptStatus.PetGrowthReset or
             PetDurableReceiptStatus.PetGrowthPreviewed or
             PetDurableReceiptStatus.PetGrowthAccepted or

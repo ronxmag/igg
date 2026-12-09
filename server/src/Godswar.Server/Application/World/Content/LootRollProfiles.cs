@@ -155,6 +155,34 @@ internal sealed class LootRollContent
     /// <summary>The salt byte that separates this roll from the stock roll.</summary>
     internal const byte Salt = 0xA7;
 
+    /// <summary>
+    /// CHEST-GEAR: the same roll for an item outside the loot snapshot (a keyed box reward). The caller passes
+    /// the profile and the item's <c>item_allowed_attributes</c> rows; <paramref name="keepStatType"/> narrows
+    /// the pool (the opener's class) unless that would leave fewer than <paramref name="minimumStatTypes"/>
+    /// stat types, in which case the whole pool is used. <paramref name="seed"/> is at least 28 random bytes.
+    /// </summary>
+    internal static bool TryRollOptions(
+        LootRollProfile profile,
+        IReadOnlyList<LootAttributeOption> options,
+        Func<short, bool>? keepStatType,
+        int minimumStatTypes,
+        ReadOnlySpan<byte> seed,
+        ServerRatesSnapshot rates,
+        out ItemGrantAttributes attributes)
+    {
+        attributes = default;
+        if (!profile.IsValid || seed.Length < 28) return false;
+        var groups = Group(options);
+        if (keepStatType is not null)
+        {
+            var kept = groups.Where(group => keepStatType(group.StatType)).ToArray();
+            if (kept.Length >= minimumStatTypes) groups = kept;
+        }
+        if (groups.Length == 0) return false;
+        attributes = Roll(profile, groups, seed, rates);
+        return true;
+    }
+
     private static ItemGrantAttributes Roll(
         LootRollProfile profile,
         LootAttributeGroup[] groups,

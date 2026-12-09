@@ -1,0 +1,11 @@
+.gw-mod-staged .gw-st-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-bottom: 10px; }
+.gw-mod-staged .gw-st-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; padding: 8px; margin: 6px 0;
+  border: 1px solid #2e6a88; border-radius: 4px; background: #0f2a38; }
+.gw-mod-staged .gw-st-row.st-failed, .gw-mod-staged .gw-st-row.st-stale { border-color: #ff8a80; }
+.gw-mod-staged .gw-st-row.st-applied, .gw-mod-staged .gw-st-row.st-cancelled { opacity: .7; }
+.gw-mod-staged .gw-st-main { flex: 1 1 360px; min-width: 0; }
+.gw-mod-staged .gw-st-meta { margin-top: 4px; font-size: 12px; }
+.gw-mod-staged .gw-st-act { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.gw-mod-staged .gw-st-move { display: inline-flex; gap: 2px; }
+.gw-mod-staged .gw-st-hist { flex-basis: 100%; font-size: 12px; margin: 4px 0 0; }
+.gw-mod-staged .gw-st-foot { margin-top: 12px; }

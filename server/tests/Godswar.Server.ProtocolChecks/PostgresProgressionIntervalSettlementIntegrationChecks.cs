@@ -281,13 +281,13 @@ internal static class
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name,
                 zodiac_level
             )
-            VALUES (@accountId, 1, @name, 1)
+            VALUES (4, @accountId, 1, @name, 1)
             RETURNING id;
             """,
             connection,

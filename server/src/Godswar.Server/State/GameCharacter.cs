@@ -109,6 +109,10 @@ internal sealed class GameCharacter
 
     public int MedusaHonorPoints { get; set; }
 
+    // KILL-REPUTATION (W58, the admin pv2d o2): character_base.prestige, the client's "Reputation" (Prestige) row. Loaded at
+    // login like the Honor balance and, like it, only ever written by atomic store updates (never the snapshot save).
+    public int Reputation { get; set; }
+
     // Point Exchanger balances. These are in-memory only for now: the vendor
     // charges them, but no acquisition path exists yet, so they reset on
     // restart by design.
@@ -183,6 +187,13 @@ internal sealed class GameCharacter
 
     public uint[] OwnedTitleIds { get; set; } = [];
 
+    /// <summary>
+    /// TITLE-EXPIRY: end date of each timed title grant this character holds (Pindus, Ni Mini, Troy, Hero of
+    /// Lelantine), read from <c>character_title_grants.expires_at</c>. Display only: the title list shows the time
+    /// left; the database sweep is what removes a title.
+    /// </summary>
+    public IReadOnlyDictionary<uint, DateTimeOffset> TitleExpiresAt { get; set; } = new Dictionary<uint, DateTimeOffset>();
+
     public long FactionCrierRevision { get; set; }
 
     public long OnlineAwardRevision { get; set; }
@@ -249,6 +260,13 @@ internal sealed class GameCharacter
 
     public string KitBag { get; set; } = string.Empty;
 
+    /// <summary>
+    /// BAGS-RETAIL: open bag pages (character_base.bag_num, 1..4). Only cells
+    /// 0 .. 24 x BagPages - 1 are usable; see <see cref="KitBagCapacity"/>.
+    /// Defaults to 4 for characters built in memory (tests, JSON fixtures).
+    /// </summary>
+    public int BagPages { get; set; } = KitBagCapacity.MaxPages;
+
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
 
     [JsonIgnore]
@@ -293,6 +311,18 @@ internal sealed class GameCharacter
 
         OwnedTitleIds = [.. OwnedTitleIds, titleId];
         Array.Sort(OwnedTitleIds);
+    }
+
+    // TITLE-EXPIRY: a timed title that ended while the character is online.
+    internal bool RemoveOwnedTitle(uint titleId)
+    {
+        if (!OwnedTitleIds.Contains(titleId))
+        {
+            return false;
+        }
+
+        OwnedTitleIds = OwnedTitleIds.Where(id => id != titleId).ToArray();
+        return true;
     }
 
     internal long MarkPositionChanged()

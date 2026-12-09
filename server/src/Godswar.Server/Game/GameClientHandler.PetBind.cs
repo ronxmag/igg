@@ -77,42 +77,23 @@ internal sealed partial class GameClientHandler
             return true;
         }
 
-        var cyclesSummonedModel =
-            receipt.Succeeded &&
-            current.IsCarried && current.IsSummoned &&
-            !current.ContributesToCharacter;
-        if (cyclesSummonedModel)
+        if (!receipt.Succeeded)
         {
-            await _session.SendAsync(
-                PacketBuilder.PetOperationResult(
-                    checked((uint)current.PetId),
-                    PetOperationResultCode.RecallSucceeded),
-                cancellationToken,
-                "DurablePetBindModelRecall");
+            // PET-UNBOUND: a refused bind changed nothing; the client already
+            // holds this state, and a 10286 would print a false level-up line.
+            return true;
         }
 
-        await _session.SendAsync(
-            PacketBuilder.PetAppearanceRefresh(
+        // PET-UNBOUND: no 10286 while summoned (false level-up line).
+        await SendPetRecordRefreshAsync(
+            current,
+            pets,
+            pet => PacketBuilder.PetAppearanceRefresh(
                 RequirePetContent(),
-                current),
-            cancellationToken,
-            "DurablePetBindRefresh");
-
-        if (cyclesSummonedModel)
-        {
-            await _session.SendAsync(
-                PacketBuilder.PetOperationResult(
-                    checked((uint)current.PetId),
-                    PetOperationResultCode.CallOutSucceeded),
-                cancellationToken,
-                "DurablePetBindCallOutRefresh");
-            await _session.SendAsync(
-                PacketBuilder.PetWorldPresence(
-                    checked((uint)current.PetId),
-                    LocalPlayerObjectId),
-                cancellationToken,
-                "DurablePetBindWorldRefresh");
-        }
+                pet),
+            "DurablePetBind",
+            disposition == PetDurableExecutionDisposition.Committed,
+            cancellationToken);
         return true;
     }
 }

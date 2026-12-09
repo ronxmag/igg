@@ -30,8 +30,8 @@
     if(draft.size && !await GW.confirm({title:"Discard greeting draft?",message:"Your unpublished changes will be discarded.",ok:"Discard"}))return;
     draft.clear();preview=null;render();
    }},"Discard draft");
-  el.append(h("h2",null,"NPC greetings"),h("p",null,"Draft greeting names and text. Publishing keeps every NPC, route and menu, and preserves earlier versions."),
-   h("p",{class:"gw-chip"},"Takes effect after the next game restart"),status,
+  el.append(h("p",null,"Draft greeting names and text. Publishing keeps every NPC, route and menu, and preserves earlier versions."),
+   GW.appliesChip("after_restart"),status,
    h("div",{class:"npc-toolbar"},search,previewButton,publishButton,discard),
    h("div",{class:"npc-layout"},list,form),review);
   let historyBox=h("details",null,h("summary",null,"Publication history"));el.append(historyBox);
@@ -43,12 +43,12 @@
    discard.disabled=busy||!draft.size;
    for(const input of form.querySelectorAll("input,textarea"))input.disabled=busy||!data?.writable;
    for(const button of historyBox.querySelectorAll("button"))button.disabled=busy||!data?.writable;
-   status.textContent=data?((data.blocked?data.blocked+" ":"")+data.texts.length+" NPCs · "+draft.size+" drafted changes · published "+(data.publication?.revision?.slice(0,12)||"none")):"Loading greetings…";
+   status.textContent=data?((data.blocked?data.blocked+" ":"")+data.texts.length+" NPCs · "+draft.size+" drafted changes · "+(data.publication?.revision?"published":"nothing published yet")):"Loading greetings…";
   }
   function renderList(){
    GW.clear(list);let rows=data.texts.filter(r=>[r.npc_key,r.scene_key,edited(r).display_name,edited(r).description].join(" ").toLowerCase().includes(needle.toLowerCase()));
    for(const row of rows)list.append(h("button",{type:"button",class:"npc-row"+(selected===row.npc_key?" selected":""),onclick:()=>{selected=row.npc_key;renderList();renderForm();}},
-    h("b",null,edited(row).display_name+(draft.has(row.npc_key)?" *":"")),h("small",null,row.npc_key+" · "+row.scene_key)));
+    h("b",null,edited(row).display_name+(draft.has(row.npc_key)?" *":"")),h("small",{"data-help":"Internal name: "+row.npc_key},row.description?String(row.description).slice(0,60):"")));
    if(!rows.length)list.append(h("p",null,"No matching NPCs."));
   }
   function renderForm(){
@@ -62,7 +62,7 @@
     drawGame(gameBox,row,name.value,description.value);
     const next={npc_key:row.npc_key,display_name:name.value,description:description.value};
     if(next.display_name===row.display_name && next.description===row.description)draft.delete(row.npc_key);else draft.set(row.npc_key,next);
-    counter.textContent=new TextEncoder().encode(next.description).length+" / 16384 text bytes";
+    counter.textContent=new TextEncoder().encode(next.description).length+" / 16,384 characters";
     showPreview();invalidate();renderList();
    }
    name.addEventListener("input",change);description.addEventListener("input",change);
@@ -71,9 +71,9 @@
     GW.clear(usedBox);const used=CT.used(description.value);if(used.size)usedBox.append(h("span",{class:"gw-dim"},"Colours in this greeting: "));
     for(const [c,n] of used)usedBox.append(h("span",{class:"npc-swatch-sm",title:"|c"+c+" × "+n,style:"background:#"+c.slice(2)}),h("code",null,c.slice(2)+(n>1?" ×"+n:"")+" "));
    }
-   form.append(h("h3",null,row.npc_key),h("p",{class:"gw-dim"},row.scene_key),h("label",null,"Greeting name",name),
+   form.append(h("h3",{"data-help":"Internal name: "+row.npc_key+" ("+row.scene_key+")"},row.display_name||row.npc_key),h("label",null,"Greeting name",name),
     h("label",null,"Greeting text"),toolbar,description,h("div",{class:"npc-preview-h gw-dim"},"Preview (colours as the game draws them)"),preview,usedBox,counter,h("details",null,h("summary",null,"Currently published greeting"),h("pre",null,row.description)),gameBox);
-   counter.textContent=new TextEncoder().encode(description.value).length+" / 16384 text bytes";
+   counter.textContent=new TextEncoder().encode(description.value).length+" / 16,384 characters";
    showPreview();drawGame(gameBox,row,name.value,description.value);
   }
   // the colour toolbar: the game's own palette (counted in the client text), a custom colour, wrap / insert, remove
@@ -82,7 +82,7 @@
    const bar=h("div",{class:"npc-colours"}),chips=h("div",{class:"npc-chips"}),more=h("button",{type:"button",class:"gw-btnx small"},"All colours"),
     custom=h("input",{type:"color",value:"#39d8b8","aria-label":"Custom colour"}),
     close=h("select",{"aria-label":"How a wrapped colour ends","data-help":"The game's own text goes back to white with |cffffffff after a coloured word. |r also ends a colour."},
-     h("option",{value:CT.WHITE},"end: back to white"),h("option",{value:"|r"},"end: |r (rare in the game's text; not checked in game)"));
+     h("option",{value:CT.WHITE},"after it: white again"),h("option",{value:"|r"},"after it: the earlier colour (rare in the game)"));
    let all=false;
    function apply(rgb){
     if(area.disabled)return;
@@ -94,7 +94,7 @@
     if(!list.length){chips.append(h("span",{class:"gw-dim"},palette&&palette.error?palette.error:"Loading the game's colours…"));return;}
     for(const c of (all?list:list.slice(0,14)))chips.append(h("button",{type:"button",class:"npc-chip",
       "data-help":"|c"+c.code+(c.name?" · "+c.name:"")+" · used "+c.count.toLocaleString("en-US")+" times in the client text"+(c.sample?" (e.g. \u201c"+c.sample+"\u201d)":"")+". Select text and click to colour it; with nothing selected the tag is inserted at the cursor.",
-      onclick:()=>apply(c.rgb)},h("span",{class:"npc-swatch",style:"background:"+c.rgb}),h("small",null,c.count.toLocaleString("en-US"))));
+      onclick:()=>apply(c.rgb)},h("span",{class:"npc-swatch",style:"background:"+c.rgb}),h("small",{"data-help":"times this colour is used in the game's own text"},"×"+c.count.toLocaleString("en-US"))));
     more.textContent=all?"Fewer colours":"All "+list.length+" colours";
    }
    more.onclick=()=>{all=!all;draw();};
@@ -129,8 +129,8 @@
    }catch(e){preview=null;GW.writeError(e);}finally{busy=false;buttons();}}
   async function publish(){
    if(!preview)return;
-   if(!await GW.confirm({title:"Publish NPC greetings?",message:preview.changes.length+" greetings will change after the next game restart. Earlier revisions remain in history.",ok:"Publish"}))return;
-   busy=true;buttons();try{const r=await ctx.api("publish",{...body(),token:preview.token});GW.writeDone(r,"NPC greetings published; takes effect after the next game restart");draft.clear();preview=null;await load();}
+   if(!await GW.confirm({title:"Publish NPC greetings?",message:preview.changes.length+" greetings will change after the next server restart. Earlier revisions remain in history.",ok:"Publish"}))return;
+   busy=true;buttons();try{const r=await ctx.api("publish",{...body(),token:preview.token});GW.writeDone(r,"NPC greetings published; takes effect after the next server restart");draft.clear();preview=null;await load();}
    catch(e){invalidate();GW.writeError(e);}finally{busy=false;buttons();}
   }
   async function load(){

@@ -55,6 +55,7 @@ internal sealed partial class GameClientHandler
             GameDefaults.StartingPositionZ,
             cancellationToken);
         await LogOperatorAsync("leave-run", _character.Name, $"moved={moved}", cancellationToken);
+        await _registry.RetireEmptyGmRunsAsync(cancellationToken); // GM-TELEPORT: older empty GM runs go now
         return moved ? "back to your capital" : "refused: a transfer is already running";
     }
 

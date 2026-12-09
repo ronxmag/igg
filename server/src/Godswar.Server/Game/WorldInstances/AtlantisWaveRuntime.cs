@@ -25,9 +25,25 @@ internal sealed class AtlantisWaveRuntime
     private int _waveIndex;
     private int _completedWaves;
     private int _committedKills;
+    // ATLANTIS-TIMED: zero = the clear-gated waves (the next wave only after the last monster of the current one dies).
+    // Otherwise wave i is released at start + i x interval whether or not earlier waves are cleared; every released
+    // wave stays fightable until the run ends, and the run's wave ledger completes when all 25 are dead.
+    private readonly TimeSpan _releaseInterval;
+    private readonly Dictionary<(uint ObjectId, uint Generation), int> _waveOf = [];
+    private readonly Dictionary<int, int> _aliveInWave = [];
 
     public AtlantisWaveRuntime(WorldInstanceDescriptor descriptor, DateTimeOffset startedAt)
+        : this(descriptor, startedAt, TimeSpan.Zero)
     {
+    }
+
+    public AtlantisWaveRuntime(WorldInstanceDescriptor descriptor, DateTimeOffset startedAt, TimeSpan releaseInterval)
+    {
+        if (releaseInterval < TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(releaseInterval));
+        }
+        _releaseInterval = releaseInterval;
         ArgumentNullException.ThrowIfNull(descriptor);
         if (!AtlantisEncounterPolicy.IsAtlantisInstance(descriptor) ||
             descriptor.LifecycleState is not
@@ -65,6 +81,10 @@ internal sealed class AtlantisWaveRuntime
                 return null;
             }
             AdvanceCore(at);
+            if (IsTimed && (_waveIndex >= AtlantisWavePlan.WaveCount || at < ReleaseAt(_waveIndex)))
+            {
+                return null; // ATLANTIS-TIMED: not due yet (or every wave is out)
+            }
             return _state == AtlantisWaveState.PendingPublication
                 ? new(new(_instanceId, _waveIndex), AtlantisWavePlan.Waves[_waveIndex])
                 : null;
@@ -100,6 +120,10 @@ internal sealed class AtlantisWaveRuntime
             {
                 return BindResult(AtlantisWaveBindOutcome.WrongWave);
             }
+            if (IsTimed && at < ReleaseAt(_waveIndex))
+            {
+                return BindResult(AtlantisWaveBindOutcome.WrongWave); // ATLANTIS-TIMED: not due yet
+            }
             if (_state == AtlantisWaveState.Active)
             {
                 return BindResult(_bound.SequenceEqual(candidate)
@@ -126,6 +150,17 @@ internal sealed class AtlantisWaveRuntime
                 var key = (identity.ObjectId, identity.SpawnGeneration);
                 _used.Add(key);
                 _remaining.Add(key, identity);
+                _waveOf[key] = _waveIndex; // ATLANTIS-TIMED (unused when clear-gated)
+            }
+            _aliveInWave[_waveIndex] = _bound.Length;
+            if (IsTimed)
+            {
+                // ATLANTIS-TIMED: the next wave waits for its own time, not for this one to be cleared.
+                _waveIndex++;
+                _state = _waveIndex < AtlantisWavePlan.WaveCount
+                    ? AtlantisWaveState.PendingPublication
+                    : AtlantisWaveState.Active;
+                return BindResult(AtlantisWaveBindOutcome.Bound);
             }
             _state = AtlantisWaveState.Active;
             return BindResult(AtlantisWaveBindOutcome.Bound);
@@ -138,7 +173,9 @@ internal sealed class AtlantisWaveRuntime
         lock (_gate)
         {
             identity = default;
-            return expectedInstanceId == _instanceId && _state == AtlantisWaveState.Active &&
+            return expectedInstanceId == _instanceId &&
+                (_state == AtlantisWaveState.Active ||
+                    IsTimed && _state == AtlantisWaveState.PendingPublication) && // ATLANTIS-TIMED
                 _remaining.TryGetValue((objectId, spawnGeneration), out identity);
         }
     }
@@ -165,6 +202,10 @@ internal sealed class AtlantisWaveRuntime
             if (_state == AtlantisWaveState.TimedOut)
             {
                 return KillResult(AtlantisWaveKillOutcome.TimedOut);
+            }
+            if (IsTimed)
+            {
+                return RecordTimedKill(objectId, spawnGeneration, at); // ATLANTIS-TIMED
             }
             if (_state != AtlantisWaveState.Active)
             {
@@ -217,6 +258,45 @@ internal sealed class AtlantisWaveRuntime
                 _terminalAt = _lastObservedAt;
             }
             return SnapshotCore();
+        }
+    }
+
+    private bool IsTimed => _releaseInterval > TimeSpan.Zero;
+
+    private DateTimeOffset ReleaseAt(int waveIndex) => _startedAt + _releaseInterval * waveIndex;
+
+    /// <summary>ATLANTIS-TIMED: any released, still-alive monster of any wave; a wave is cleared when its last one dies.</summary>
+    private AtlantisWaveKillResult RecordTimedKill(uint objectId, uint spawnGeneration, DateTimeOffset at)
+    {
+        var key = (objectId, spawnGeneration);
+        if (!_remaining.Remove(key))
+        {
+            return KillResult(_waveOf.ContainsKey(key)
+                ? AtlantisWaveKillOutcome.DuplicateKill : AtlantisWaveKillOutcome.UnknownMonster);
+        }
+        _committedKills++;
+        var wave = _waveOf[key];
+        _aliveInWave[wave]--;
+        if (_aliveInWave[wave] != 0)
+        {
+            return KillResult(AtlantisWaveKillOutcome.Applied);
+        }
+        _completedWaves++;
+        if (_completedWaves == AtlantisWavePlan.WaveCount)
+        {
+            _state = AtlantisWaveState.Completed;
+            _terminalAt = at;
+            return KillResult(AtlantisWaveKillOutcome.RunCompleted);
+        }
+        return KillResult(AtlantisWaveKillOutcome.WaveCleared);
+    }
+
+    /// <summary>ATLANTIS-TIMED: when the next unreleased wave is due (null when clear-gated or all are out).</summary>
+    public DateTimeOffset? NextReleaseAt()
+    {
+        lock (_gate)
+        {
+            return IsTimed && _waveIndex < AtlantisWavePlan.WaveCount && !IsTerminal ? ReleaseAt(_waveIndex) : null;
         }
     }
 

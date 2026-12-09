@@ -34,7 +34,11 @@ SECTION_ORDER = {k: i for i, (k, _, _) in enumerate(SECTIONS)}
 REGULAR = [0, 1, 2, 4, 11, 13, 3, 5, 12, 14, 18, 19, 15, 16, 17, 8, 20, 21, 7, 9, 6, 10, 22, 69]
 TOWNS = {0, 1}
 INSTANCE = {24: "Cursed Zone 1", 28: "Cursed Zone 2", 29: "Cursed Zone 3", 30: "Hera's Labyrinth (Cyclades)",
-            31: "Hera's Labyrinth (Dodecanese)", 40: "Pan's Labyrinth", 41: "Hemlock Island", 200: "Medusa's Island (Enhanced / Mythic)",
+            31: "Hera's Labyrinth (Dodecanese)", 40: "Pan's Labyrinth",
+            # ENDGAME (26 Nov): the Isles of the Titans reuse the unused Hemlock Island slot 41 (a Cyclades copy)
+            41: "Isles of the Titans",
+            # HEMLOCK (28 Nov): Hemlock Island reuses the unused Ni Mini slot 43 (Guardwa2; Ni Mini Valley is map 34), a Cyclades copy
+            43: "Hemlock Island", 200: "Medusa's Island (Enhanced / Mythic)",
             204: "Medusa's Island (Normal)", 205: "Atlantis", 207: "Wonderland", 210: "The Trials of Hercules",
             26: "Epimetheus' Home", 201: "Warriors' Training Ground 1", 202: "Warriors' Training Ground 2",
             203: "Warriors' Training Ground 3", 206: "Warriors' Training Ground 4",
@@ -44,7 +48,7 @@ INSTANCE = {24: "Cursed Zone 1", 28: "Cursed Zone 2", 29: "Cursed Zone 3", 30: "
 EVENT = {25: "Treasure Land 1", 39: "Treasure Land 2", 32: "Sicily 1", 33: "Sicily 2", 42: "Lelantine Farm",
          44: "Troy", 45: "Romance Island"}
 BATTLEFIELD = {27: "Mantinea 1", 34: "Mantinea 2", 35: "Mantinea 3", 36: "Mantinea 4", 37: "Mantinea 5",
-               38: "Mt. Pindus", 43: "Ni Mini", 56: "Hall of Peace", 68: "Parnassus"}
+               38: "Mt. Pindus", 56: "Hall of Peace", 68: "Parnassus"}
 ARENA = set(range(46, 56)) | set(range(57, 68))
 OTHER = {23: "Sealed Spot (GM)"}   # 201-203/206 are the Warriors' Training Ground instance (WarriorTrainingGroundPolicy.cs)
 
@@ -52,7 +56,7 @@ OTHER = {23: "Sealed Spot (GM)"}   # 201-203/206 are the Warriors' Training Grou
 # Typical monster level of maps whose monsters the server spawns in code (no spawn rows to read a level from). Gate bands where
 # the server has them (Training Grounds WarriorTrainingGroundPolicy.cs 40-50/60-70/80-90/91-120, Atlantis 90+, Pan 70+,
 # Treasure Land 60+, Sicily 25+, Hera 50+), Development/drops/INSTANCE-BOSSES.csv (Wonderland 120), a GENERATED guess elsewhere.
-TYPICAL_LEVEL = {24: 30, 28: 60, 29: 100, 30: 60, 31: 60, 40: 100, 41: 90, 205: 100, 207: 120, 210: 150, 26: 80,
+TYPICAL_LEVEL = {24: 30, 28: 60, 29: 100, 30: 60, 31: 60, 40: 100, 41: 200, 43: 125, 205: 100, 207: 120, 210: 150, 26: 80,
                  25: 60, 39: 80, 32: 30, 33: 40, 42: 100, 44: 100, 45: 50, 208: 90, 209: 110,
                  201: 45, 202: 65, 203: 85, 206: 105}
 

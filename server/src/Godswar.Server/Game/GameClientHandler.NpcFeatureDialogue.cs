@@ -33,7 +33,8 @@ internal sealed partial class GameClientHandler
                 npcId,
                 dialogIndex,
                 subId,
-                cancellationToken);
+                cancellationToken,
+                arguments);
             return true;
         }
 

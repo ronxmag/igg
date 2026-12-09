@@ -30,7 +30,8 @@ internal sealed partial class PostgresGameStore :
     IWeekendExperienceClaimStore,
     IFighterLevelSealStore,
     ICapitalShopPurchaseStore,
-    IMonsterRewardExtrasStore
+    IMonsterRewardExtrasStore,
+    ICharacterStatsSource // CHAR-STATS
 {
     private const short ItemLocationEquipment = 0;
     private const short ItemLocationKitBag = 1;
@@ -94,7 +95,8 @@ internal sealed partial class PostgresGameStore :
             FROM character_quests quest
             WHERE quest.character_id = cb.id AND quest.state = 1
             ORDER BY quest.quest_id
-        )
+        ),
+        GREATEST(COALESCE(cb.prestige, 0), 0)
         """;
 
     private readonly NpgsqlDataSource _dataSource;

@@ -155,6 +155,29 @@ internal static partial class PostgresItemTemplateBaselinePublisher
             await command.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        // O49: 4422 GoldKey3 was "Pandoras Box Key" until client 1.5.15. The
+        // insert above never overwrites, so rename only that exact recognized
+        // predecessor row; any other mismatch still fails closed below.
+        // Undo (with the older build): UPDATE public.item_templates SET
+        //   display_name='Pandoras Box Key' WHERE id=4422;
+        await using (var rename = new NpgsqlCommand(
+            """
+            UPDATE public.item_templates
+            SET display_name = @name
+            WHERE id = 4422
+              AND name_key = 'GoldKey3'
+              AND display_name = 'Pandoras Box Key'
+              AND @name <> display_name;
+            """,
+            connection,
+            transaction))
+        {
+            rename.Parameters.AddWithValue(
+                "name",
+                reviewed.Single(static value => value.Id == 4422).DisplayName);
+            await rename.ExecuteNonQueryAsync(cancellationToken);
+        }
+
         var mutable = await ReadClientCatalogItemRowsAsync(
             connection,
             transaction,

@@ -83,7 +83,9 @@ internal sealed partial class PostgresGameStore
             }
         }
 
-        var emptySlots = Enumerable.Range(0, KitBagItemGrantPlanner.SlotCount)
+        // BAGS-RETAIL: only the character's open bag pages take the grant.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
+        var emptySlots = Enumerable.Range(0, openSlots)
             .Where(slot => !occupiedSlots.Contains(slot))
             .ToArray();
         var capacity = fillableStacks.Sum(stack =>
@@ -262,7 +264,9 @@ internal sealed partial class PostgresGameStore
         }
 
         var freeSlot = -1;
-        for (var slot = 0; slot < KitBagItemGrantPlanner.SlotCount; slot++)
+        // BAGS-RETAIL: only the character's open bag pages take the book.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
+        for (var slot = 0; slot < openSlots; slot++)
         {
             if (!occupiedSlots.Contains(slot))
             {
@@ -387,7 +391,7 @@ internal sealed partial class PostgresGameStore
         {
             command.Parameters.AddWithValue(
                 "lastKitBagSlot",
-                KitBagItemGrantPlanner.SlotCount - 1);
+                await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken) - 1); // BAGS-RETAIL
             command.Parameters.AddWithValue("characterId", characterId);
             command.Parameters.AddWithValue("kitBagLocation", ItemLocationKitBag);
             var scalar = await command.ExecuteScalarAsync(cancellationToken);

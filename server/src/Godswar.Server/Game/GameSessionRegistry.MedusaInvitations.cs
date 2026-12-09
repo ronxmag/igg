@@ -217,7 +217,8 @@ internal sealed partial class GameSessionRegistry
                 party.Id != partyId ||
                 party.MemberCharacterIds[0] !=
                     snapshot.LeaderCharacterId ||
-                !party.MemberCharacterIds.SequenceEqual(
+                // MULTILOGIN D1: compare with the party as the capture saw it (later characters of an account dropped).
+                !DropSecondCharactersOfAccountLocked([.. party.MemberCharacterIds], "check", log: false).SequenceEqual(
                     snapshot.Members.Select(
                         static member => member.CharacterId)))
             {

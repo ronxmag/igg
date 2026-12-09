@@ -1,0 +1,46 @@
+/* static/modules/system_alerts.css - IG2 System alerts page */
+.gw-mod-system_alerts .gw-sa-head p { margin: 0 0 8px; max-width: 900px; }
+.gw-mod-system_alerts .gw-sa-legend { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 6px 16px; margin: 8px 0; font-size: 12px; }
+.gw-mod-system_alerts .gw-sa-server { margin: 6px 0 10px; padding: 6px 10px; border-radius: 4px; font-size: 12px; }
+.gw-mod-system_alerts .gw-sa-server.ok { background: rgba(60, 160, 80, .15); }
+.gw-mod-system_alerts .gw-sa-server.warn { background: rgba(200, 150, 40, .15); }
+.gw-mod-system_alerts .gw-sa-filters { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center;
+  padding: 8px 0; background: var(--gw-bg, #1b1712); border-bottom: 1px solid rgba(255, 255, 255, .08); }
+.gw-mod-system_alerts .gw-sa-filters input[type=search] { min-width: 220px; }
+.gw-mod-system_alerts .gw-sa-chips .gw-btnx.on, .gw-mod-system_alerts .gw-sa-switch .gw-btnx.on { outline: 2px solid #d9b45a; }
+.gw-mod-system_alerts .gw-sa-sec h3 { margin: 18px 0 6px; }
+.gw-mod-system_alerts .gw-sa-card { border: 1px solid rgba(255, 255, 255, .12); border-radius: 6px; padding: 10px 12px; margin: 0 0 10px; max-width: 1100px; }
+.gw-mod-system_alerts .gw-sa-card.changed { border-color: #d9b45a; }
+.gw-mod-system_alerts .gw-sa-card.ro { opacity: .85; }
+.gw-mod-system_alerts .gw-sa-cardhead { font-size: 14px; margin-bottom: 4px; }
+.gw-mod-system_alerts .gw-sa-pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 11px; background: rgba(255, 255, 255, .12); margin-left: 6px; }
+.gw-mod-system_alerts .gw-sa-pill.on { background: rgba(60, 160, 80, .35); }
+.gw-mod-system_alerts .gw-sa-pill.off { background: rgba(190, 60, 60, .35); }
+.gw-mod-system_alerts .gw-sa-pill.today { background: rgba(90, 140, 200, .3); }
+.gw-mod-system_alerts .gw-sa-pill.fixed { background: rgba(255, 255, 255, .08); }
+.gw-mod-system_alerts .gw-sa-facts { display: grid; grid-template-columns: 110px 1fr; gap: 2px 10px; margin: 4px 0 8px; font-size: 12px; }
+.gw-mod-system_alerts .gw-sa-facts dt { color: rgba(255, 255, 255, .55); }
+.gw-mod-system_alerts .gw-sa-facts dd { margin: 0; }
+.gw-mod-system_alerts .gw-sa-example { font-style: italic; }
+.gw-mod-system_alerts .gw-sa-place { display: inline-block; padding: 0 6px; margin-right: 4px; border-radius: 3px; font-size: 11px; border: 1px solid rgba(255, 255, 255, .25); }
+.gw-mod-system_alerts .gw-sa-place.gw-sa-c-yellow, .gw-mod-system_alerts .gw-sa-m-centre.gw-sa-c-yellow { color: #f2d45c; }
+.gw-mod-system_alerts .gw-sa-place.gw-sa-c-red, .gw-mod-system_alerts .gw-sa-m-centre.gw-sa-c-red { color: #ff5b5b; }
+.gw-mod-system_alerts .gw-sa-place.gw-sa-c-green, .gw-mod-system_alerts .gw-sa-m-centre.gw-sa-c-green { color: #5bff6b; }
+.gw-mod-system_alerts .gw-sa-place.gw-sa-client { color: #c9a0ff; }
+.gw-mod-system_alerts .gw-sa-controls { border-top: 1px dashed rgba(255, 255, 255, .12); padding-top: 8px; }
+.gw-mod-system_alerts .gw-sa-row { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 4px 0; }
+.gw-mod-system_alerts .gw-sa-check { white-space: nowrap; }
+.gw-mod-system_alerts .gw-sa-kinds { max-height: 110px; overflow: auto; }
+.gw-mod-system_alerts .gw-sa-num { width: 64px; }
+.gw-mod-system_alerts .gw-sa-text { width: min(560px, 90vw); }
+.gw-mod-system_alerts .gw-sa-chip { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 8px; border-radius: 10px; background: rgba(255, 255, 255, .1); margin: 1px 2px; font-size: 12px; }
+.gw-mod-system_alerts .gw-sa-filtersbox { background: rgba(0, 0, 0, .18); border-radius: 4px; padding: 6px 8px; margin: 6px 0; }
+.gw-mod-system_alerts .gw-sa-mock { margin: 6px 0; font-size: 12px; }
+.gw-mod-system_alerts .gw-sa-mockline { padding: 3px 8px; margin: 2px 0; background: rgba(0, 0, 0, .35); border-radius: 3px; }
+.gw-mod-system_alerts .gw-sa-m-centre { text-align: center; font-weight: bold; }
+.gw-mod-system_alerts .gw-sa-m-board { color: #e8e2c8; }
+.gw-mod-system_alerts .gw-sa-m-chat { color: #ffb347; }
+.gw-mod-system_alerts .gw-sa-mocktag { float: left; font-size: 10px; opacity: .6; font-weight: normal; color: #fff; }
+.gw-mod-system_alerts .gw-sa-buttons { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 8px; }
+.gw-mod-system_alerts .gw-sa-switches { margin: 4px 0 6px; font-size: 12px; }
+.gw-mod-system_alerts .gw-sa-switch { margin: 2px 0; }

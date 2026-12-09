@@ -134,7 +134,9 @@ internal sealed partial class GameClientHandler
         var reputation = part == BattlefieldClaimPart.Faction
             ? ServerRates.Current.Multiply(ServerRateKeys.BattlefieldReputation, reward.Reputation)
             : 0;
-        if (!await PayBattlefieldClaimAsync(store, record, part, reputation, cancellationToken))
+        // KILL-REPUTATION (W58): read once, so the claim and any undo use the same balance.
+        var toPrestige = FactionPvpRules.KillPaysReputation;
+        if (!await PayBattlefieldClaimAsync(store, record, part, reputation, cancellationToken, toPrestige))
         {
             return [BattlefieldAwarderReplies.AlreadyClaimed];
         }
@@ -142,7 +144,7 @@ internal sealed partial class GameClientHandler
         if (part == BattlefieldClaimPart.Faction)
         {
             if (!await PayBattlefieldProgressionAsync(store, record, part, reputation, reward.Experience,
-                    reward.TalentPoints, "pindus-faction", cancellationToken))
+                    reward.TalentPoints, "pindus-faction", cancellationToken, toPrestige))
             {
                 return [BattlefieldAwarderReplies.ClaimOnBattleDay];
             }
@@ -155,7 +157,8 @@ internal sealed partial class GameClientHandler
         }
 
         if (!await PayBattlefieldProgressionAsync(store, record, part, reputation,
-                checked(reward.KillExperience + reward.HolyExperience), 0, "pindus-points", cancellationToken))
+                checked(reward.KillExperience + reward.HolyExperience), 0, "pindus-points", cancellationToken,
+                toPrestige))
         {
             return [BattlefieldAwarderReplies.ClaimOnBattleDay];
         }
@@ -269,7 +272,8 @@ internal sealed partial class GameClientHandler
         }
 
         var reputation = ServerRates.Current.Multiply(ServerRateKeys.BattlefieldReputation, record.Reward.Reputation);
-        if (!await PayBattlefieldClaimAsync(store, record, BattlefieldClaimPart.Faction, reputation, cancellationToken))
+        if (!await PayBattlefieldClaimAsync(store, record, BattlefieldClaimPart.Faction, reputation, cancellationToken,
+                FactionPvpRules.KillPaysReputation)) // KILL-REPUTATION (W58)
         {
             return [BattlefieldAwarderReplies.ReputationClaimed];
         }
@@ -361,23 +365,36 @@ internal sealed partial class GameClientHandler
             : [status.RankOverall == 1 ? BattlefieldAwarderReplies.FarmFirst : BattlefieldAwarderReplies.FarmNotFirst];
     }
 
-    /// <summary>Marks the part claimed, adds the reputation and refreshes the client's honour balance.</summary>
+    /// <summary>
+    /// Marks the part claimed, adds the reputation and refreshes the client's balance: the Honor balance, or with
+    /// <paramref name="toPrestige"/> (pvp.kill_pays_reputation, KILL-REPUTATION W58) the Reputation row (prestige).
+    /// </summary>
     private async Task<bool> PayBattlefieldClaimAsync(
         IBattlefieldRoundStore store, BattlefieldRewardRecord record, BattlefieldClaimPart part, int reputation,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken, bool toPrestige = false)
     {
         if (_character is not { } character)
         {
             return false;
         }
         var receipt = await store.ClaimBattlefieldRewardAsync(
-            record.Battlefield, record.RoundStart, character.Id, part, reputation, cancellationToken);
+            record.Battlefield, record.RoundStart, character.Id, part, reputation, cancellationToken, toPrestige);
         if (receipt is null)
         {
             return false;
         }
 
-        if (reputation > 0 && character.MedusaRewardRevision <= receipt.RewardRevisionAfter)
+        if (toPrestige && reputation > 0 && receipt.ReputationAfter >= 0)
+        {
+            character.Reputation = receipt.ReputationAfter;
+            _registry.UpdateCharacter(_session, character, advanceWorldRevision: false);
+            var detail = PacketBuilder.PlayerDetail(character);
+            if (detail.Length > 0)
+            {
+                await _session.SendAsync(detail, cancellationToken, "BattlefieldReputation", framed: false);
+            }
+        }
+        else if (!toPrestige && reputation > 0 && character.MedusaRewardRevision <= receipt.RewardRevisionAfter)
         {
             character.MedusaHonorPoints = receipt.HonorAfter;
             character.MedusaRewardRevision = receipt.RewardRevisionAfter;
@@ -391,7 +408,7 @@ internal sealed partial class GameClientHandler
         Console.WriteLine(
             $"[battlefield] claim paid character={character.Name} battlefield={record.Battlefield} " +
             $"round={record.RoundStart:u} part={part} outcome={record.Outcome} reputation={reputation} " +
-            $"honor={receipt.HonorAfter}");
+            $"honor={receipt.HonorAfter}" + (toPrestige ? $" paid-as=prestige prestige={receipt.ReputationAfter}" : ""));
         return true;
     }
 
@@ -405,7 +422,7 @@ internal sealed partial class GameClientHandler
     /// </summary>
     private async Task<bool> PayBattlefieldProgressionAsync(
         IBattlefieldRoundStore store, BattlefieldRewardRecord record, BattlefieldClaimPart part, int reputation,
-        int experience, int talentPoints, string reason, CancellationToken cancellationToken)
+        int experience, int talentPoints, string reason, CancellationToken cancellationToken, bool toPrestige = false)
     {
         if (_character is not { } character)
         {
@@ -439,8 +456,14 @@ internal sealed partial class GameClientHandler
                 $"[battlefield] progression payment failed, claim undone character={character.Name} reason={reason} " +
                 $"exp={experience} talent-points={talentPoints}: {error.Message}");
             var receipt = await store.UnclaimBattlefieldRewardAsync(
-                record.Battlefield, record.RoundStart, character.Id, part, reputation, CancellationToken.None);
-            if (receipt is not null && reputation > 0)
+                record.Battlefield, record.RoundStart, character.Id, part, reputation, CancellationToken.None,
+                toPrestige);
+            if (receipt is not null && reputation > 0 && toPrestige && receipt.ReputationAfter >= 0)
+            {
+                character.Reputation = receipt.ReputationAfter; // KILL-REPUTATION
+                _registry.UpdateCharacter(_session, character, advanceWorldRevision: false);
+            }
+            else if (receipt is not null && reputation > 0 && !toPrestige)
             {
                 character.MedusaHonorPoints = receipt.HonorAfter;
                 character.MedusaRewardRevision = receipt.RewardRevisionAfter;
@@ -463,9 +486,10 @@ internal sealed partial class GameClientHandler
         }
 
         character.AddOwnedTitle((uint)titleId);
+        await LoadTitleExpiriesAsync(cancellationToken); // TITLE-EXPIRY: the win's new end date
         _registry.UpdateCharacter(_session, character, advanceWorldRevision: false);
         await _session.SendAsync(
-            PacketBuilder.MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds),
+            PacketBuilder.MedusaDesignationInfo(character),
             cancellationToken,
             "BattlefieldTitleOwnership");
         Console.WriteLine(

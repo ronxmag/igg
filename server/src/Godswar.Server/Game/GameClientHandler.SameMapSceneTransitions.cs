@@ -141,6 +141,7 @@ internal sealed partial class GameClientHandler
         ClearLocalNpcCatalog();
         ClearForgeSelection();
         ClearGearEnhancerSelection();
+        ClearParcelSelection(); // MAIL-PARCEL
         _warehouseAccessContext = null;
         ResetPlayerMovementEcs();
         RebaseRealtimeWorld();

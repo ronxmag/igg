@@ -8,7 +8,7 @@
   const STATE = { implemented: ["now", "works"], partial: ["login", "partly"], missing: ["restart", "missing"], client: ["never", "client side"] };
   const fmt = GW.fmt;
   const when = t => { if (!t) return "never"; const d = new Date(t); return isNaN(d) ? String(t) : d.toLocaleString(); };
-  const campIcon = c => h("span", { class: "gw-sprite " + (c === 1 ? "gw-camp-athens" : "gw-camp-sparta") + " gwg-camp", "data-help": "Camp: " + (CAMP[c] || "?") + " (the leader's)" });
+  const campIcon = c => h("span", { class: "gw-sprite " + (c === 1 ? "gw-camp-athens" : "gw-camp-sparta") + " gwg-camp", "data-help": "Faction: " + (CAMP[c] || "?") + " (the leader's)" });
 
   // ------------------------------------------------------------------------------------------------ write helper
   // every guild write: confirm (optional) -> POST -> status line + Undo hint; 423 -> who is online (+ Kick); others: shared dialogs
@@ -67,7 +67,7 @@
       const search = h("input", { class: "gwg-input", type: "search", placeholder: "search name, account, guild ...", "aria-label": "Search characters" });
       const free = h("input", { type: "checkbox", checked: S.free || null });
       const cls = h("select", { class: "gwg-input", "aria-label": "Class" }, h("option", { value: "" }, "every class"), ["Warrior", "Champion", "Priest", "Mage"].map((c, i) => h("option", { value: i }, c)));
-      const camp = h("select", { class: "gwg-input", "aria-label": "Camp" }, h("option", { value: "" }, "both camps"), h("option", { value: 0 }, "Sparta"), h("option", { value: 1 }, "Athens"));
+      const camp = h("select", { class: "gwg-input", "aria-label": "Faction" }, h("option", { value: "" }, "both factions"), h("option", { value: 0 }, "Sparta"), h("option", { value: 1 }, "Athens"));
       const count = h("span", { class: "gw-dim" });
       const RH = 30;
       const spacer = h("div", { class: "gwg-pc-spacer" });
@@ -144,15 +144,14 @@
       GW.clear(this.tabs);
       const n = (this.ov.issues || []).length;
       const T = [["guilds", "Guilds (" + this.ov.guilds.length + ")", "Every guild: its window, members, buildings, altars and boost."],
-        ["factions", "Faction areas", "Which camp holds each world-boss area's EXP bonus."],
+        ["factions", "Faction areas", "Which faction holds each world-boss area's EXP bonus."],
         ["systems", "What the server does", "Guild and social systems: what reborn implements, what it does not, and what the editor can still do."],
         ["checks", "Checks" + (n ? " (" + n + ")" : ""), "Guild rows that break the rules the game keeps, with one-click repairs."]];
       for (const [k, label, help] of T) this.tabs.append(h("button", { class: "gw-tabx" + (this.tab === k ? " on" : "") + (k === "checks" && n ? " gwg-warn" : ""), type: "button", role: "tab",
         "aria-selected": this.tab === k ? "true" : "false", "data-help": help, onclick: () => this.show(k) }, label));
-      this.tabs.append(h("span", { class: "gwg-topinfo" }, this.ov.round2 ? (this.ov.kick ? h("span", { class: "gw-chip now", "data-help": "The game server can kick a player, so a guild edit never has to wait for a logout." }, "round-2 server: Kick available")
-        : h("span", { class: "gw-chip login", "data-help": "The game server cannot kick players. Guild edits need every member of the guild logged out." }, "round-2 server: members must log out"))
-        : h("span", { class: "gw-chip login", "data-help": "The game server running now cannot be asked to kick players. Guild edits need every member of the guild logged out." }, "stock server: members must log out"),
-        " ", h("button", { class: "gw-btnx small", type: "button", "data-help": "Every change made in this editor, with Undo.", onclick: () => GW.changes.open() }, "Change log")));
+      this.tabs.append(h("span", { class: "gwg-topinfo" }, this.ov.round2 ? (this.ov.kick ? h("span", { class: "gw-chip now", "data-help": "The game server can kick a player, so a guild edit never has to wait for a logout." }, "Kick available")
+        : h("span", { class: "gw-chip login", "data-help": "The game server cannot kick players. Guild edits need every member of the guild logged out." }, "members must log out"))
+        : h("span", { class: "gw-chip login", "data-help": "The game server running now cannot be asked to kick players. Guild edits need every member of the guild logged out." }, "members must log out")));          // the Change log is in the top bar (one button, every page)
     },
     async refresh() {
       try { this.ov = await this.ctx.api("overview"); } catch (e) { return; }
@@ -280,7 +279,7 @@
       else {
         el.append(h("span", { class: "gw-dot on" }), h("b", null, on.map(m => m.name).join(", ") + (on.length > 1 ? " are" : " is") + " online"), " - ",
           this.ov.round2 ? "the game server has no live guild edit (each online member's guild window and altar bonus are held by the session). Kick them, then edit: "
-            : "Live edits arrive with the round-2 server update; every member of this guild must be logged out to edit. ");
+            : "This game server cannot change a guild while its members play; every member must be logged out to edit. ");
         if (this.ov.kick) for (const m of on) el.append(h("button", { class: "gw-btnx small", type: "button", "data-help": "Disconnect " + m.name + " (the game saves first); they can log straight back in.", onclick: async ev => {
           if (!await GW.confirm({ title: "Kick " + m.name + "?", message: "The player is disconnected through the game server and the game saves first. Then the guild can be edited.", ok: "Kick" })) return;
           ev.target.disabled = true;
@@ -617,10 +616,10 @@
       realm.addEventListener("change", draw);
       draw();
       this.body.append(h("section", { class: "gw-frame-normalwindow gw-win" }, h("div", { class: "gw-wtitle" }, "Faction areas (world bosses)"),
-        h("p", { class: "gwg-pad" }, "When a world boss dies, the killer's camp gets an EXP bonus on that map until the boss respawns (12 hours in the server's content). Here you can hand an area to a camp, change the bonus and the time, or clear it. ",
+        h("p", { class: "gwg-pad" }, "When a world boss dies, the killer's camp gets an EXP bonus on that map for the boss's respawn time (12 hours in the server's content). The bonus keeps that end: Respawn now and Reset timer on World bosses move only the boss. Here you can hand an area to a camp, change the bonus and the time, or clear it. ",
           "The server reads it at every reward, so it works at once, also for players who are online. ", GW.appliesChip("now")),
         h("div", { class: "gwg-pad" }, h("label", { "data-field": "faction_area_experience_control.realm_id" }, "Realm "), realm,
-          h("span", { class: "gw-dim" }, "  Camps now: ", f.camps.map(c => c.name + " " + c.characters + " characters (" + c.in_guilds + " in guilds)").join(" · "))),
+          h("span", { class: "gw-dim" }, "  Factions now: ", f.camps.map(c => c.name + " " + c.characters + " characters (" + c.in_guilds + " in guilds)").join(" · "))),
         h("div", { class: "gwg-scroll" }, h("table", { class: "gwg-members" }, h("thead", null, h("tr", null,
           h("th", null, "Map"), h("th", { "data-field": "world_boss_areas.boss_display_name" }, "Boss"), h("th", { "data-field": "faction_area_experience_control.controlling_camp" }, "Held by"),
           h("th", { "data-field": "faction_area_experience_control.bonus_basis_points" }, "Bonus"), h("th", { "data-field": "faction_area_experience_control.expires_at" }, "Until"), h("th", null, "Set"))), tb))));
@@ -635,7 +634,7 @@
         tb.append(h("tr", null, h("td", { class: "gw-value" }, s.name), h("td", null, h("span", { class: "gw-chip " + cls }, word)), h("td", null, s.server), h("td", { class: "gw-dim" }, s.official), h("td", null, s.editor)));
       }
       this.body.append(h("section", { class: "gw-frame-normalwindow gw-win" }, h("div", { class: "gw-wtitle" }, "Guild and social systems: what the server does"),
-        h("p", { class: "gwg-pad" }, "From the reborn server's source and the official-game survey (Official-Site/SCOPE.md). Friends, mail, marriage and master/apprentice have no table in the database, and parties live only in the game server's memory, so there is nothing for the editor to change there."),
+        h("p", { class: "gwg-pad" }, "From the game server and the original game's guides. Friends, mail, marriage and master/apprentice have no table in the database, and parties live only in the game server's memory, so there is nothing for the editor to change there."),
         h("div", { class: "gwg-scroll" }, h("table", { class: "gwg-members gwg-sys" }, h("thead", null, h("tr", null, h("th", null, "System"), h("th", null, "Reborn"), h("th", null, "What the server does"), h("th", null, "Official game"), h("th", null, "In this editor"))), tb))));
     },
 

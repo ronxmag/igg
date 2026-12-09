@@ -21,3 +21,5 @@
 .gw-mod-buff_tools .gw-bt-table th, .gw-mod-buff_tools .gw-bt-table td { padding: .3rem .5rem; border-bottom: 1px solid #1d3a4a; text-align: left; }
 .gw-mod-buff_tools .gw-bt-danger { margin-top: 12px; }
 @media (max-width: 1100px) { .gw-mod-buff_tools .gw-bt-cols { grid-template-columns: 1fr; } .gw-mod-buff_tools .gw-bt-table { display: block; overflow-x: auto; } }
+.gw-mod-buff_tools .gw-bt-line input[type=number] { width: 64px; }
+.gw-mod-buff_tools .gw-bt-line { white-space: nowrap; }

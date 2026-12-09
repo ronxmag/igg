@@ -41,6 +41,13 @@ internal sealed partial class GameSessionRegistry
     {
         ArgumentNullException.ThrowIfNull(attacker);
         ArgumentNullException.ThrowIfNull(target);
+        // PVP-FACTION (K, F2, 8 Dec 2026): a peace item protects on every path through this gate (basic attacks,
+        // skills, area skills, splash, DoT ticks, controls), not only basic attacks. Kept in EvaluatePvpBasicAttack
+        // too, for the training-dummy branch that never reaches here.
+        if (attacker.PeaceUntil > now || target.PeaceUntil > now)
+        {
+            return PvpEligibilityResult.Denied(PvpEligibilityFailure.SafeZone);
+        }
         if (!ArenaFeatureGates.DuelArenaPvp ||
             !DuelArenaCombatArea.Contains(
                 attacker.CurrentMap,
@@ -156,10 +163,9 @@ internal sealed partial class GameSessionRegistry
                 }
                 try
                 {
-                    await recipient.Session.SendAsync(
-                        PacketBuilder.ServerNote(line),
-                        cancellationToken,
-                        "DuelArenaDefeat");
+                    // DUEL-ARENA (26 Nov): a top-box line, not the ServerNote pop-up that every player on the
+                    // map had to click away after each defeat (seen in the real client).
+                    await SendServerInfoAsync(recipient.Session, line, cancellationToken);
                 }
                 catch (Exception error) when (error is not OperationCanceledException)
                 {

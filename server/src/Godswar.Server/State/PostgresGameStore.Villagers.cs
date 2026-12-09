@@ -276,7 +276,9 @@ internal sealed partial class PostgresGameStore : IVillagersStore
         }
 
         var free = new List<short>();
-        for (short slot = 0; slot < KitBagItemGrantPlanner.SlotCount; slot++)
+        // BAGS-RETAIL: only the open bag pages.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
+        for (short slot = 0; slot < openSlots; slot++)
         {
             if (!occupied.Contains(slot))
             {

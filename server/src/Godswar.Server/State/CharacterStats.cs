@@ -258,10 +258,17 @@ internal sealed class CharacterStats
         };
     }
 
-    public static CharacterStats FromCharacter(GameCharacter character)
+    public static CharacterStats FromCharacter(GameCharacter character) =>
+        FromCharacter(character, FromCharacterBase(character));
+
+    /// <summary>
+    /// CHAR-STATS: <see cref="FromCharacter(GameCharacter)"/> over a given base (the operator stats route passes the
+    /// database calculation when the session has no hydrated <see cref="GameCharacter.CalculatedStats"/> yet).
+    /// </summary>
+    internal static CharacterStats FromCharacter(GameCharacter character, CharacterStats baseline)
     {
         ArgumentNullException.ThrowIfNull(character);
-        var baseline = FromCharacterBase(character);
+        ArgumentNullException.ThrowIfNull(baseline);
         return MedusaTitleAttributePolicy.ApplyStrongestOwned(
             character.OwnedTitleIds,
             // Read by id rather than off the character: the bonus has to survive the

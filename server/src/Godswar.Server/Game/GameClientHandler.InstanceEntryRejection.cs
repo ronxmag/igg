@@ -26,6 +26,14 @@ internal sealed partial class GameClientHandler
             !InstanceEntrySwitches.IsTrainingGroundOpen) return "TrainingGroundClosed"; // TRAINING
         if (pending.Destination?.Kind is { } warriorKind && WarriorTrainingGroundPolicy.IsWarriorKind(warriorKind) &&
             !InstanceEntrySwitches.IsWarriorTrainingOpen) return "WarriorTrainingClosed"; // WARRIOR (F-51)
+        if (pending.Destination?.Kind is { } titanKind && TitanIslesPolicy.IsTitanKind(titanKind) &&
+            !TitanIslesPolicy.IsOpen) return "TitanIslesClosed"; // ENDGAME
+        if (pending.Destination?.Kind is { } titanManifestKind && TitanIslesPolicy.IsTitanKind(titanManifestKind) &&
+            !_titanIslesManifest) return "TitanIslesRelog"; // ENDGAME: logged in while the Isles were closed
+        if (pending.Destination?.Kind is { } hemlockKind && HemlockIslePolicy.IsHemlockKind(hemlockKind) &&
+            !HemlockIslePolicy.IsOpen) return "HemlockIsleClosed"; // HEMLOCK
+        if (pending.Destination?.Kind is { } hemlockManifestKind && HemlockIslePolicy.IsHemlockKind(hemlockManifestKind) &&
+            !_hemlockIsleManifest) return "HemlockIsleRelog"; // HEMLOCK: logged in while Hemlock Island was closed
         if (_character is null || _character.CurrentHp <= 0) return "CallerNotAlive";
         if (!TryResolveMapNpc(pending.NpcId, out var npc)) return "CallerNpcUnavailable";
         if (!IsWithinInstanceCallerInteractionDistance(npc)) return "CallerOutOfRange";
@@ -69,6 +77,10 @@ internal sealed partial class GameClientHandler
         "InstanceClosed" => InstanceEntrySwitches.HarborAttackClosedNote, // INSTANCES
         "TrainingGroundClosed" => InstanceEntrySwitches.TrainingGroundClosedNote, // TRAINING
         "WarriorTrainingClosed" => InstanceEntrySwitches.WarriorTrainingClosedNote, // WARRIOR (F-51)
+        "TitanIslesClosed" => TitanIslesPolicy.ClosedNote, // ENDGAME
+        "TitanIslesRelog" => TitanIslesPolicy.RelogNote, // ENDGAME
+        "HemlockIsleClosed" => HemlockIslePolicy.ClosedNote, // HEMLOCK
+        "HemlockIsleRelog" => HemlockIslePolicy.RelogNote, // HEMLOCK
         "CallerNotAlive" => "Revive before entering the instance, then speak to the Instance Caller again.",
         "CallerNpcUnavailable" or "CallerOutOfRange" =>
             "Stay within 12 units of the Instance Caller until you enter, then try again.",

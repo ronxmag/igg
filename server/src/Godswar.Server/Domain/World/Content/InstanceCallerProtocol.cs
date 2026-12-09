@@ -20,7 +20,13 @@ internal enum InstanceCallerEntryKind : byte
     WarriorTrainingGround1 = 21,
     WarriorTrainingGround2 = 22,
     WarriorTrainingGround3 = 23,
-    WarriorTrainingGround4 = 24
+    WarriorTrainingGround4 = 24,
+    // ENDGAME (the admin 26 Nov): the Isles of the Titans (map 41, root 18), one daily entry per difficulty.
+    TitanIslesTrial = 25,
+    TitanIslesOrdeal = 26,
+    TitanIslesApotheosis = 27,
+    // HEMLOCK (the admin 28 Nov): Hemlock Island (map 43, root 19), one daily entry.
+    HemlockIsle = 28
 }
 
 internal enum InstanceCallerEntryPaymentMode : byte
@@ -183,7 +189,11 @@ internal static partial class InstanceCallerProtocol
     public const int HarborAttackSecondBandLevel = 70;
 
     /// <summary>At least three players, never more than the party cap of five.</summary>
-    public const int HarborAttackMinimumPartySize = 3;
+    /// <summary>A party of 3. TEST-ONLY: the rig may lower it with GODSWAR_RIG_HARBOR_MIN_PARTY (1-3); unset it is 3.</summary>
+    public static readonly int HarborAttackMinimumPartySize =
+        int.TryParse(Environment.GetEnvironmentVariable("GODSWAR_RIG_HARBOR_MIN_PARTY"), out var rig) && rig is >= 1 and <= 3
+            ? rig
+            : 3;
 
     /// <summary>
     /// The reviewed arrival on both harbor maps.
@@ -552,7 +562,11 @@ internal static partial class InstanceCallerProtocol
             InstanceCallerEntryKind.WarriorTrainingGround1 or // WARRIOR (F-51)
             InstanceCallerEntryKind.WarriorTrainingGround2 or
             InstanceCallerEntryKind.WarriorTrainingGround3 or
-            InstanceCallerEntryKind.WarriorTrainingGround4;
+            InstanceCallerEntryKind.WarriorTrainingGround4 or
+            InstanceCallerEntryKind.TitanIslesTrial or // ENDGAME: each member confirms (and spends) their own entry
+            InstanceCallerEntryKind.TitanIslesOrdeal or
+            InstanceCallerEntryKind.TitanIslesApotheosis or
+            InstanceCallerEntryKind.HemlockIsle; // HEMLOCK: each member confirms (and spends) their own entry
 
     /// <summary>
     /// Resolves the instance a client-named invitation refers to from the client

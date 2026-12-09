@@ -26,4 +26,10 @@
   <a class="panel" href="/guides/events"><h3>Event calendar</h3><p class="small">Battlefields, spy raids and timed maps, with their days, hours and levels.</p></a>
   <a class="panel" href="/guides/cursed-zone"><h3>Cursed Zone</h3><p class="small">An open hunting ground for level 20 and up, any time of day.</p></a>
 </div>
+{% if drops_on %}
+<h2>Look it up</h2>
+<div class="grid2">
+  <a class="panel" href="/drops"><h3>Who drops what</h3><p class="small">Search any item or monster: which monsters drop it, where, and how often per kill.</p></a>
+</div>
+{% endif %}
 {% endblock %}

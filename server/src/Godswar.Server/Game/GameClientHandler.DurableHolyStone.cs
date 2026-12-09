@@ -167,6 +167,11 @@ internal sealed partial class GameClientHandler
             execution.Disposition,
             kitBagBeforeExecution,
             cancellationToken);
+        if (receipt.Status == HolyStoneCommandResultStatus.Upgraded &&
+            execution.Disposition == HolyStoneExecutionDisposition.Committed) // IG2: new alert (off by default)
+            await RaiseCompactItemSystemAlertAsync(Godswar.Server.Application.SystemAlerts.SystemAlertHooks.HolyStone,
+                receipt.AuthoritativeTargetAfterCompactItemState, cancellationToken,
+                receipt.AuthoritativeTargetBeforeCompactItemState);
     }
 
     private async Task<HolyStoneExecutionResult>

@@ -27,6 +27,9 @@ internal sealed partial class GameClientHandler
             "Athens_083" or "Sparta_083" => ByFunction(MysteriousElderDialogue),
             "Athens_120" or "Sparta_120" => ByFunction(ProfessionMentorDialogue),
             "Athens_139" or "Sparta_139" => ByFunction(PersonalHelperDialogue),
+            // MAIL-PARCEL: the Parcel Clerks (spawned only while mail.parcel_clerk is on).
+            Godswar.Server.Application.Npc.ParcelClerk.AthensNpcKey or Godswar.Server.Application.Npc.ParcelClerk.SpartaNpcKey
+                when Godswar.Server.Application.Npc.ParcelClerk.On => ByFunction(ParcelClerkDialogue),
             "Athens_072" or "Sparta_072" => ByFunction(WithTroyEntry(EventTransporterDialogue)), // W2 F-27 TROY: + 900 when troy.entry
             "Athens_059" or "Sparta_059" => ByFunction(WeddingPriestDialogue),
             "Athens_058" or "Sparta_058" => ByFunction(CupidDialogue),

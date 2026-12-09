@@ -9,7 +9,8 @@ internal enum PetManagerUtilityOperation : byte
     Unseal = 3,
     ClaimPetCall = 4,
     ClaimMerge = 5,
-    ChangeGender = 6
+    ChangeGender = 6,
+    TradeWardrobeJade = 7 // WARDROBE-JADES: Magic Jade of species N -> Wardrobe Jade N, 1:1
 }
 
 /// <summary>

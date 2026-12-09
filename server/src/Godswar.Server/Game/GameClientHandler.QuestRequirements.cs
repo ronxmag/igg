@@ -146,15 +146,35 @@ internal sealed partial class GameClientHandler
 
     private readonly ConcurrentQueue<QuestPlayerDeath> _questPlayerDeaths = new();
     private readonly record struct QuestPlayerDeath(int KillerId, int VictimId, byte Camp,
-        int Level, int KillerMap, int VictimMap);
+        int Level, int KillerMap, int VictimMap,
+        int VictimAccountId = 0, string VictimName = "", // FACTION-PVP: for the kill Honor
+        FactionKillReputationAward? ReputationAward = null); // KILL-REPUTATION (W58): priced when credited
 
     // Combat publishers can run while a packet already owns the character gate.
     // Queue immutable facts; the packet loop applies them under that same gate.
     private Task RecordQuestPlayerKillAsync(GameSessionContext victim, CancellationToken cancellationToken)
     {
-        if (_character is { } killer && !_session.IsDisconnected)
-            _questPlayerDeaths.Enqueue(new(killer.Id, victim.CharacterId, victim.Character.Camp,
-                victim.Character.Level, killer.CurrentMap, victim.MapId));
+        // MULTILOGIN D4: a kill of another character of the same account earns nothing (battlefield points, quest
+        // player kills). With one session per account this can never happen.
+        // MULTILOGIN-POLICY ml4 (the admin 26 Nov): with account.multi_login = 1 a same-account victim counts like any other
+        // player (kill Honor, battlefield points, quest kills); the W53 repeat-victim and daily-cap rules still apply.
+        if (_character is { } killer && victim.AccountId == killer.AccountId && victim.CharacterId != killer.Id &&
+            !Godswar.Server.Application.Accounts.MultiLoginRates.Enabled)
+        {
+            Console.WriteLine(
+                $"[multilogin] no PvP credit: killer={killer.Name} victim={victim.CharacterName} share account={killer.AccountId}");
+            return Task.CompletedTask;
+        }
+        if (_character is { } killer2 && !_session.IsDisconnected)
+        {
+            var death = new QuestPlayerDeath(killer2.Id, victim.CharacterId, victim.Character.Camp,
+                victim.Character.Level, killer2.CurrentMap, victim.MapId,
+                victim.AccountId, victim.CharacterName); // FACTION-PVP
+            // KILL-REPUTATION (W58): price the Reputation now, before the death packets go out, so the killer's
+            // 10027 can carry it (see GameSessionRegistry.FactionKillLine.cs).
+            death = death with { ReputationAward = PriceFactionKillReputation(death) };
+            _questPlayerDeaths.Enqueue(death);
+        }
         return Task.CompletedTask;
     }
 
@@ -168,6 +188,7 @@ internal sealed partial class GameClientHandler
     {
         // BATTLEFIELD: Pindus / Ni Mini kill scoring (its own gate; never touches quests).
         await RecordBattlefieldPlayerKillAsync(victim, cancellationToken);
+        await AwardFactionKillHonorAsync(victim, cancellationToken); // FACTION-PVP: field-map kills only
         if (_character is null || victim.KillerId != _character.Id || victim.VictimId == _character.Id ||
             victim.Camp == _character.Camp)
         {

@@ -94,6 +94,8 @@ internal sealed record PetManagerUtilityEvidence(
                 PetDurableReceiptStatus.PetMergeClaimed,
             PetManagerUtilityOperation.ChangeGender =>
                 PetDurableReceiptStatus.PetGenderChanged,
+            PetManagerUtilityOperation.TradeWardrobeJade =>
+                PetDurableReceiptStatus.PetWardrobeJadeTraded, // WARDROBE-JADES
             _ => null
         };
         if (expectedSuccess.HasValue && status == expectedSuccess.Value)
@@ -179,6 +181,15 @@ internal sealed record PetManagerUtilityEvidence(
                 genderBefore.Sex == PreviousSex &&
                 genderAfter.Sex == NewSex &&
                 genderAfter.Revision == genderBefore.Revision + 1,
+            // WARDROBE-JADES: no pet; the created (or converted) Wardrobe Jade and its bag cell.
+            PetManagerUtilityOperation.TradeWardrobeJade =>
+                PetId == 0 &&
+                Godswar.Server.State.PetWardrobeJadeCatalog.IsWardrobeJade(checked((uint)ItemTemplateId)) &&
+                ItemInstanceId > 0 &&
+                KitBagSlot >= 0 &&
+                Growth is null &&
+                BeforePetState is null &&
+                AfterPetState is null,
             _ => false
         };
 

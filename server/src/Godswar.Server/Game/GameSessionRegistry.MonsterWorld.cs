@@ -20,6 +20,7 @@ internal sealed partial class GameSessionRegistry
         CancelAbandonedAtlantisRuns(now);
         await RetryPendingAtlantisRetirementsAsync(cancellationToken);
         await RetryParkedAtlantisCompletionRewardsAsync(now, cancellationToken); // S5b
+        PruneRetiredMedusaLeaderUi(); // RECONNECT: a kept leader registration ends with its runtime
 
         // The Wonderland run advances once per tick, before the monster sweep
         // below: this is what publishes the current island's monsters into the
@@ -68,6 +69,8 @@ internal sealed partial class GameSessionRegistry
             // Wonderland's scheduled casts, reflected hits and allied combat are
             // driven per instance; the method returns immediately for other maps.
             await AdvanceWonderlandCombatAsync(runtime, now, cancellationToken);
+            // ENDGAME: the Isles of the Titans' boss abilities (map 41 only).
+            await AdvanceTitanIslesCombatAsync(runtime, now, cancellationToken);
 
             if (!await DrainMedusaPeriodicDamageAsync(
                     runtime,
@@ -265,6 +268,18 @@ internal sealed partial class GameSessionRegistry
             !cancellationToken.IsCancellationRequested)
         {
             Console.Error.WriteLine($"[wonderland] loot/status publication deferred: {error.Message}");
+        }
+
+        // MONSTER-CONTROLS (8 Dec 2026): publish the icon list when a native
+        // control on a monster expires. The reconciler existed but had no caller.
+        try
+        {
+            await ReconcileMonsterControlsOnceAsync(now, cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException ||
+            !cancellationToken.IsCancellationRequested)
+        {
+            Console.Error.WriteLine($"[monster-controls] expiry publication deferred: {error.Message}");
         }
     }
 

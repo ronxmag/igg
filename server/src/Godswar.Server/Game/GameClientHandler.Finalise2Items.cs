@@ -47,7 +47,7 @@ internal sealed partial class GameClientHandler
                     await UseChatBubbleAsync(itemId, cancellationToken), // W1 dead items
                 PlumpWheat or GoldenLeaf when Finalise2Rates.On(Finalise2RateKeys.Autoloot) =>
                     await UseAutolootItemAsync(itemId, cancellationToken), // W3 autoloot
-                ParcelStone => await UseParcelStoneAsync(cancellationToken), // W3: bags are always fully open
+                ParcelStone => await UseParcelStoneAsync(cancellationToken), // BAGS-RETAIL: opens the next bag page (max 4)
                 _ when SummonItemPolicy.TryGet(itemId, out _) =>
                     await TryUseSummonItemAsync(itemId, cancellationToken), // ROUND3 runtime spawns (F-31)
                 _ when ItemRefreshMonsters.TryGetTotem(itemId, out _, out _) =>

@@ -16,6 +16,8 @@ internal sealed partial class GameClientHandler
 
     private void PrepareUnavailableInstanceReconnectRecovery()
     {
+        _reconnectPreparedForCharacterId = _character?.Id; // MULTICHAR
+        _reconnectRecoveryStale = false;
         if (_character is null ||
             _session.GatewayWorldAdmission is not null)
         {
@@ -100,26 +102,15 @@ internal sealed partial class GameClientHandler
         }
 
         _pendingInstanceReconnect = null;
+        uint objectId;
         try
         {
-            var objectId = _registry.JoinPlayerReconnectedInstance(
+            objectId = _registry.JoinPlayerReconnectedInstance(
                 _session,
                 _account.Id,
                 _character,
                 reconnect.InstanceId,
                 worldReady: false);
-            _registered = true;
-            Console.WriteLine(
-                "[instance] reconnect re-entered running instance " +
-                $"character={_character.Name} map={reconnect.MapId} " +
-                $"instance={reconnect.InstanceId} run={reconnect.Kind} " +
-                $"object={objectId} " +
-                $"pos={reconnect.EntranceX:F2},{reconnect.EntranceZ:F2}");
-            // A Medusa member's progress panel is a per-session registration, so
-            // the run's own panel publisher has to be opened again for the new
-            // session. The other three publish from the run on every tick.
-            _registry.RestoreMedusaInstancePanelAfterReconnect(_session);
-            return true;
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -135,6 +126,36 @@ internal sealed partial class GameClientHandler
                 $"pos={_character.PositionX:F2},{_character.PositionZ:F2}");
             return false;
         }
+
+        // RECONNECT: from here the session is a member of the instance, so a
+        // failure must not fall back to the capital (that moved the character
+        // while its registry membership stayed in the run). The later
+        // JoinCurrentWorld is skipped once registered, so bind the session's
+        // kill-reward, quest, party and pet runtime here, exactly as a normal
+        // join does; a bind failure ends the login the same way it does there.
+        _registered = true;
+        BindJoinedWorldSessionRuntime();
+        Console.WriteLine(
+            "[instance] reconnect re-entered running instance " +
+            $"character={_character.Name} map={reconnect.MapId} " +
+            $"instance={reconnect.InstanceId} run={reconnect.Kind} " +
+            $"object={objectId} " +
+            $"pos={reconnect.EntranceX:F2},{reconnect.EntranceZ:F2}");
+        try
+        {
+            // A Medusa member's progress panel is a per-session registration, so
+            // the run's own panel publisher has to be opened again for the new
+            // session. The other three publish from the run on every tick.
+            _registry.RestoreMedusaInstancePanelAfterReconnect(_session);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Console.WriteLine(
+                "[instance] reconnect Medusa panel restore failed " +
+                $"character={_character.Name} instance={reconnect.InstanceId}: {error.Message}");
+        }
+
+        return true;
     }
 
     private async Task<bool>

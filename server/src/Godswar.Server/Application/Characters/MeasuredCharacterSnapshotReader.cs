@@ -27,19 +27,35 @@ internal sealed class MeasuredCharacterSnapshotReader :
         CancellationToken cancellationToken = default) =>
         await ReadAsync(accountId, RealmId.Tempest, cancellationToken);
 
-    public async Task<CharacterAccountSnapshot> ReadAsync(
+    public Task<CharacterAccountSnapshot> ReadAsync(
         int accountId,
         RealmId realmId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        MeasureAsync(() => _inner.ReadAsync(
+            accountId,
+            realmId,
+            cancellationToken));
+
+    // MULTICHAR: one chosen character of the account.
+    public Task<CharacterAccountSnapshot> ReadCharacterAsync(
+        int accountId,
+        RealmId realmId,
+        int characterId,
+        CancellationToken cancellationToken = default) =>
+        MeasureAsync(() => _inner.ReadCharacterAsync(
+            accountId,
+            realmId,
+            characterId,
+            cancellationToken));
+
+    private async Task<CharacterAccountSnapshot> MeasureAsync(
+        Func<Task<CharacterAccountSnapshot>> read)
     {
         var started = Stopwatch.GetTimestamp();
         var outcome = "unexpected_failure";
         try
         {
-            var snapshot = await _inner.ReadAsync(
-                accountId,
-                realmId,
-                cancellationToken);
+            var snapshot = await read();
             outcome = snapshot.Character is null
                 ? "empty"
                 : "loaded";

@@ -160,13 +160,14 @@ internal static partial class PostgresHolySuitCommandIntegrationChecks
             """
             INSERT INTO holy_suit_daily_exp_storage (
                 account_id,
+                character_id,
                 realm_id,
                 usage_day,
                 stored_exp,
                 operation_count
             )
-            VALUES (@accountId, @realmId, @usageDay, @storedExperience, 0)
-            ON CONFLICT (account_id, realm_id, usage_day) DO UPDATE
+            VALUES (@accountId, (SELECT id FROM character_base WHERE account_id=@accountId AND server_id=@realmId AND lifecycle_state='active' ORDER BY id LIMIT 1), @realmId, @usageDay, @storedExperience, 0)
+            ON CONFLICT (character_id, realm_id, usage_day) DO UPDATE
             SET stored_exp = EXCLUDED.stored_exp;
             """,
             connection);
@@ -192,7 +193,7 @@ internal static partial class PostgresHolySuitCommandIntegrationChecks
             """
             SELECT stored_exp
             FROM holy_suit_daily_exp_storage
-            WHERE account_id = @accountId
+            WHERE character_id = (SELECT id FROM character_base WHERE account_id=@accountId AND server_id=@realmId AND lifecycle_state='active' ORDER BY id LIMIT 1)
               AND realm_id = @realmId
               AND usage_day = @usageDay;
             """,

@@ -66,9 +66,14 @@ try
     await Godswar.Server.Infrastructure.Inventory.ItemExpiryRuntime.InitializeAsync(postgres);
     // TRADE: player trade / stall store (player_trade_log); never fails start-up.
     await Godswar.Server.Infrastructure.Trade.PlayerTradeStore.InitializeAsync(postgres);
+    await Godswar.Server.Infrastructure.Mail.MailStore.InitializeAsync(postgres); // MAIL-PARCEL letters
     await NpcContentRuntime.InitializeAsync(postgres);
+    await Godswar.Server.Infrastructure.WorldContent.MonsterCurveRuntime.InitializeAsync(postgres); // MONSTER-CURVES
+    await Godswar.Server.Infrastructure.SystemAlerts.SystemAlertRuntime.InitializeAsync(postgres); // IG2 system alerts
     // EVENT DROPS (q07): dated holiday/event drop windows; none = stock drops.
     await Godswar.Server.Infrastructure.Rates.EventDropWindowRuntime.InitializeAsync(postgres);
+    // SAFE-ZONES-DB (the admin 8 Dec, request L): PvP safe rectangles + arrival circles from the database (hot, 15 s); never fails start-up.
+    await Godswar.Server.Infrastructure.Rates.PvpSafeZoneRuntime.InitializeAsync(postgres);
     await Godswar.Server.Infrastructure.Events.EventBoardRuntime.InitializeAsync(postgres); // EVENTSBOARD
     await Godswar.Server.Infrastructure.Arena.AfkRevivalWallet.InitializeAsync(postgres); // ARENA
     await Godswar.Server.Infrastructure.Relations.RelationStore.InitializeAsync(postgres);
@@ -98,6 +103,7 @@ try
     var dailyNpcs = await
         ServerDailyNpcStartup.LoadBalancesAsync(options, itemContent, petContent);
     var worldContent = await ServerWorldContentComposition.TryLoadAsync(options);
+    Godswar.Server.Application.World.WorldBossAdmin.Content = worldContent; // IG3
     if (worldContent is null)
     {
         return;
@@ -111,6 +117,8 @@ try
         worldContent.Gameplay,
         runtimeContent.MonsterRewardPolicy);
     var gameplayContentRevision = worldContent.Manifest.Gameplay.Sha256;
+    // AUTOSKILL-TALENTS: /autoskill plans from the revision this process pinned, like login and the talent upgrade.
+    Godswar.Server.Infrastructure.Operators.PostgresOperatorStore.PinnedGameplayRevision = gameplayContentRevision;
     await using IGameStore store = new PostgresGameStore(
         postgres,
         itemContent,
@@ -182,7 +190,8 @@ try
     Godswar.Server.Game.CharacterEntryCheck.Configure(
         gameplayPersistence.CharacterSnapshots,
         options.Game.WorldInstances.ProcessRealmId,
-        petContent);
+        petContent,
+        store.GetCharacterRosterAsync); // MULTICHAR
     var gameHandlerFactory = new GameClientHandlerFactory(
         store,
         accountPersistence.Directory,
@@ -201,11 +210,14 @@ try
         itemContent,
         petContent,
         processRealmId: options.Game.WorldInstances.ProcessRealmId);
-    var admission = new ConnectionAdmission(new ConnectionAdmissionOptions(
-        options.Network.MaxActiveConnections,
-        options.Network.MaxUnauthenticatedConnections,
-        options.Network.MaxUnauthenticatedConnectionsPerIp,
-        options.Network.MaxUnauthenticatedConnectionsPerPrefix));
+    var admission = new ConnectionAdmission(
+        new ConnectionAdmissionOptions(
+            options.Network.MaxActiveConnections,
+            options.Network.MaxUnauthenticatedConnections,
+            options.Network.MaxUnauthenticatedConnectionsPerIp,
+            options.Network.MaxUnauthenticatedConnectionsPerPrefix),
+        // NODELETE: the pre-login per-IP limit is the hot server_rates row network.prelogin_per_ip (default 4).
+        () => Godswar.Server.Application.Accounts.LoginAdmissionRates.PreLoginPerIp);
     // W5A: background polls may slow down while no client holds a connection.
     Godswar.Server.Operations.ServerIdleSignal.Bind(
         () => admission.GetSnapshot().ActiveConnections == 0);
@@ -425,6 +437,8 @@ try
         {
             _ = registry.RunBattlefieldRoundsAsync(battlefieldRounds, shutdown.Token);
         }
+        // MAIL-PARCEL step C: returns parcels not collected in 30 days (or whose recipient is gone) to their senders.
+        _ = Godswar.Server.Infrastructure.Mail.MailStore.RunSweepLoopAsync(shutdown.Token);
         criticalTasks.Start(CriticalTaskKind.ExperienceBoostReconciliation, registry.RunExperienceBoostStatusReconciliationAsync);
         if (options.Game.ZodiacEnergy.Enabled)
         {
@@ -488,8 +502,11 @@ try
         // failing poll keeps the last good rates and never stops the server).
         auxiliaryTasks.Add(ServerRatesRuntime.RunAsync(shutdown.Token));
         auxiliaryTasks.Add(NpcContentRuntime.RunAsync(shutdown.Token));
+        auxiliaryTasks.Add(Godswar.Server.Infrastructure.WorldContent.MonsterCurveRuntime.RunAsync(shutdown.Token)); // MONSTER-CURVES
+        auxiliaryTasks.Add(Godswar.Server.Infrastructure.SystemAlerts.SystemAlertRuntime.RunAsync(shutdown.Token)); // IG2
         auxiliaryTasks.Add(Godswar.Server.Infrastructure.Operators.GmPowerPolicyRuntime.RunAsync(shutdown.Token)); // W5B
         auxiliaryTasks.Add(Godswar.Server.Infrastructure.Rates.EventDropWindowRuntime.RunAsync(shutdown.Token));
+        auxiliaryTasks.Add(Godswar.Server.Infrastructure.Rates.PvpSafeZoneRuntime.RunAsync(shutdown.Token)); // SAFE-ZONES-DB
         taskSupervisor.SealRegistrations();
 
         await ServerListenerReadiness.WaitAsync(endpointServers,

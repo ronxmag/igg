@@ -32,7 +32,8 @@ internal enum BattlefieldClaimPart
 }
 
 /// <summary>A claim that went through: the honour balance after the reputation was added.</summary>
-internal sealed record BattlefieldClaimReceipt(int HonorAfter, long RewardRevisionAfter);
+// KILL-REPUTATION: ReputationAfter is character_base.prestige after the write (-1 when the write paid Honor).
+internal sealed record BattlefieldClaimReceipt(int HonorAfter, long RewardRevisionAfter, int ReputationAfter = -1);
 
 /// <summary>The farm's latest round reward for one character (the Awarder's farm page).</summary>
 internal sealed record FarmRewardStatus(
@@ -116,9 +117,11 @@ internal interface IBattlefieldRoundStore
     /// Marks one part claimed and adds <paramref name="reputation"/> to the honour balance in one transaction.
     /// Null when that part was already claimed.
     /// </summary>
+    /// KILL-REPUTATION: with <paramref name="toPrestige"/> the amount goes to character_base.prestige instead.
     Task<BattlefieldClaimReceipt?> ClaimBattlefieldRewardAsync(
         short battlefield, DateTimeOffset roundStart, int characterId, BattlefieldClaimPart part, int reputation,
-        CancellationToken cancellationToken = default) => Task.FromResult<BattlefieldClaimReceipt?>(null);
+        CancellationToken cancellationToken = default, bool toPrestige = false) =>
+        Task.FromResult<BattlefieldClaimReceipt?>(null);
 
     /// <summary>
     /// Undoes a claim whose EXP / talent payment failed: clears the part's claim mark and takes back the reputation
@@ -126,7 +129,8 @@ internal interface IBattlefieldRoundStore
     /// </summary>
     Task<BattlefieldClaimReceipt?> UnclaimBattlefieldRewardAsync(
         short battlefield, DateTimeOffset roundStart, int characterId, BattlefieldClaimPart part, int reputation,
-        CancellationToken cancellationToken = default) => Task.FromResult<BattlefieldClaimReceipt?>(null);
+        CancellationToken cancellationToken = default, bool toPrestige = false) =>
+        Task.FromResult<BattlefieldClaimReceipt?>(null);
 
     /// <summary>
     /// Marks a title flag claimed and grants the title (granted_by <paramref name="grantedBy"/>). False when the flag
@@ -159,6 +163,22 @@ internal interface IBattlefieldRoundStore
         short battlefield, DateTimeOffset roundStart, DateTimeOffset roundEnd, int characterId, byte faction,
         bool hostileAltar, int itemId, CancellationToken cancellationToken = default) =>
         Task.FromResult(new HolyWaterChange(HolyWaterOutcome.NoneHeld, null));
+
+    /// <summary>
+    /// FACTION-PVP: adds faction-kill Honor (medusa_honor_points + reward revision, one statement). Null when the
+    /// character row is missing or the amount is not positive.
+    /// </summary>
+    Task<BattlefieldClaimReceipt?> AddFactionKillHonorAsync(
+        int characterId, int honor, CancellationToken cancellationToken = default) =>
+        Task.FromResult<BattlefieldClaimReceipt?>(null);
+
+    /// <summary>
+    /// KILL-REPUTATION (W58): adds faction-kill Reputation (character_base.prestige, one atomic statement). The receipt
+    /// carries ReputationAfter. Null when the character row is missing or the amount is not positive.
+    /// </summary>
+    Task<BattlefieldClaimReceipt?> AddFactionKillReputationAsync(
+        int characterId, int reputation, CancellationToken cancellationToken = default) =>
+        Task.FromResult<BattlefieldClaimReceipt?>(null);
 
     /// <summary>The character's latest Lelantine Farm round reward, or null.</summary>
     Task<FarmRewardStatus?> GetLatestFarmRewardAsync(

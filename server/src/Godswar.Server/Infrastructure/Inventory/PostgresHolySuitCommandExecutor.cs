@@ -207,6 +207,7 @@ internal sealed partial class PostgresHolySuitCommandExecutor :
                 connection,
                 transaction,
                 context.Subject.AccountId,
+                context.Subject.CharacterId, // MULTICHAR mc3: per character
                 character.Value.RealmId,
                 context.RealmDay,
                 cancellationToken)

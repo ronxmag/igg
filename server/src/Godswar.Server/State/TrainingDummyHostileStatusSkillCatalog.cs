@@ -74,8 +74,56 @@ internal static class TrainingDummyHostileStatusSkillCatalog
 
     public static bool TryGet(
         int skillId,
-        out HostileStatusEffectDefinition definition) =>
-        Definitions.TryGetValue(skillId, out definition);
+        out HostileStatusEffectDefinition definition)
+    {
+        if (Definitions.TryGetValue(skillId, out definition))
+        {
+            return true;
+        }
+
+        // SKILL-CONTROLS-L6-10 (8 Dec 2026): levels 6-10 (B22 K1, W12) were
+        // missing here, so Stun/Freeze/Silence/Shackle/Expose Armor and the
+        // Internal Injury rider did nothing at those levels. They resolve
+        // through the family's level-5 entry: same status, duration,
+        // cooldown, odds and shape; MP = the published K1 row (x1.08 per
+        // level); priority +1 per level so a higher level replaces a lower
+        // one; magnitudes (Expose Armor defence, Injury bp) x1.12 per level
+        // like the other level-extension catalogues. Shackle's 75 percent
+        // damage reduction on its target is not a strength and stays.
+        // See server/docs/skill-controls-l6-10-20261208.md.
+        if (!SkillLevelExtension.TryGetLevelFive(
+                skillId,
+                out var levelFive,
+                out var steps) ||
+            !Definitions.TryGetValue(levelFive, out var basis))
+        {
+            return false;
+        }
+
+        definition = basis with
+        {
+            SkillId = skillId,
+            Priority = basis.Priority + steps,
+            ManaCost = SkillLevelExtension.ScaleMana(basis.ManaCost, steps),
+            PhysicalDefenseModifier = SkillLevelExtension.Scale(
+                basis.PhysicalDefenseModifier,
+                steps),
+            MagicDefenseModifier = SkillLevelExtension.Scale(
+                basis.MagicDefenseModifier,
+                steps),
+            PhysicalDamageTakenIncreaseBasisPoints = Math.Min(
+                10_000,
+                SkillLevelExtension.Scale(
+                    basis.PhysicalDamageTakenIncreaseBasisPoints,
+                    steps)),
+            MagicDamageTakenIncreaseBasisPoints = Math.Min(
+                10_000,
+                SkillLevelExtension.Scale(
+                    basis.MagicDamageTakenIncreaseBasisPoints,
+                    steps))
+        };
+        return true;
+    }
 
     private static HostileStatusEffectDefinition Stun(
         int skillId,

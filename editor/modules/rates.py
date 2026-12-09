@@ -23,6 +23,7 @@ entry) go through the same save.
 import datetime
 import json
 import os
+import re
 from decimal import Decimal as D, InvalidOperation
 
 from . import common
@@ -54,10 +55,18 @@ EXP_TO_200 = 14_016_850_101     # Fighter EXP from level 1 to 200 (POINTS-AUDIT 
 #   server keeps the best 8 (F-166); Holy Box counter 214,748,364 = client display.
 KEY_INFO = {
     "exp.monster": {"item": 4174, "dir": "up", "applies": "next kill",
-                    "first_cap": KILL_CAP / 1116, "first_cap_why": "the strongest monsters (1,116 EXP) reach the 100,000,000 EXP limit per kill",
-                    "caps": ["One kill gives at most 100,000,000 EXP. The weakest monsters (80 EXP) reach that at x1,250,000, the strongest (1,116 EXP) at about x89,600.",
+                    "first_cap": KILL_CAP / (1116 * 40), "first_cap_why": "a Lv200 boss (1,116 x 40 = 44,640 EXP) reaches the 100,000,000 EXP limit per kill",
+                    "caps": ["One kill gives at most 100,000,000 EXP. The weakest monsters (80 EXP) reach that at x1,250,000, a Lv200 normal (1,116 EXP) at about x89,600, a Lv200 elite (x5) at about x17,900 and a Lv200 boss (x40, 44,640 EXP) at about x2,240.",
                              "Characters stop at level 200; EXP beyond that is lost.",
                              "Monsters more than 20 levels below the player give nothing (see 'Kill EXP level gap' under Stock settings)."]},
+    "monster.exp_rank_multiplier": {"item": 4174, "dir": "up", "applies": "next kill"},   # MR1 switch
+    "world_boss.respawn_minutes_map_3": {"dir": "neutral", "applies": "next death"},
+    "world_boss.respawn_minutes_map_15": {"dir": "neutral", "applies": "next death"},
+    "world_boss.respawn_minutes_map_18": {"dir": "neutral", "applies": "next death"},
+    "world_boss.respawn_minutes_map_19": {"dir": "neutral", "applies": "next death"},
+    "monster.attack_endgame": {"dir": "neutral", "applies": "next hit"},                    # MR2 switch (ships on, 300%)
+    "monster.attack_endgame_percent": {"dir": "neutral", "applies": "next hit"},
+    "monster.magic_damage_append_2008": {"dir": "neutral", "applies": "next hit"},          # MR5 switch (ships on)
     "tp.monster": {"item": 4180, "dir": "up", "applies": "next kill",
                    "caps": ["A kill gives 10 Talent EXP at x1; 100 Talent EXP make 1 Talent Point.",
                             "A character can hold at most 2,147,483,647 Talent Points.",
@@ -280,6 +289,9 @@ def _preset_values(p, rows, loot_tables=None):
 
 
 # --------------------------------------------------------------------------- plain-language texts
+RETIRED_SLIDER = re.compile(r"^instance\.(atlantis_(normal|elite|boss)|wonderland_island[1-8])_(hp|damage)_percent$")
+
+
 # data/rate_text.json: label + description of every rate in the house style (and reworded category names). The server
 # source carries the same texts, but the table only gets them at the next server start; the page shows these now.
 # A rate the file does not know (a newer server build) falls back to the table's text, tidied by _plain().
@@ -373,6 +385,10 @@ def _read(ctx, extras=True):
     for r in rows:
         for k in ("value", "default_value", "min_value", "max_value", "step"):
             r[k] = _n(r[k])
+    # Monster workbench (eo4 default, lead OK 25 Nov): the Atlantis and Wonderland HP / damage sliders became curves on
+    # Monsters > Monster stats & curve. Hidden here while at 100 (the rows stay one release so a rollback works); one that
+    # is not at 100 still shows, so a value the server multiplies in is never out of sight.
+    rows = [r for r in rows if not (RETIRED_SLIDER.match(r.get("rate_key") or "") and r.get("value") == 100)]
     order = {c: i for i, c in enumerate(CATEGORY_ORDER)}
     rows.sort(key=lambda r: (order.get(r["category"], 99), r["category"], r["sort_order"], r["rate_key"]))
     cats = []
@@ -576,6 +592,8 @@ def _save(ctx, values, expected, stock, stock_expected, note, undo_of=None):
             raise Bad("nothing to change: every value is already saved as shown")
         restart = any(s.get("applies") == "restart" for s, _ in stock_plan)
         applies = "after_restart" if restart else "hot_reload"
+        common.stage_point("rates", applies, target="; ".join(["%s %s → %s" % (rows[k]["label"], _n(rows[k]["value"]), _n(nv)) for k, nv in plan]
+            + ["%s → %s" % (s["label"], v) for s, v in stock_plan])[:300], action="Server rates")
         sql = rt._sql(plan, stock_plan, note or ("undo of %s" % undo_of if undo_of else ""), "gwadmin-web:rates",
                       guard_values={k: rows[k]["value"] for k, _ in plan},
                       guard_stock={s["id"]: stock_now[s["id"]]["value"] for s, _ in stock_plan})
@@ -629,6 +647,7 @@ def save(ctx):
 @M.post("reload")
 def reload(ctx):
     """POST /api/m/rates/reload - ask the running server to re-read the table now (it also polls every 5 s)."""
+    common.stage_refuse_action("Reloading the server's rates happens")
     return {"reload": _rates(ctx).reload_server(), "state": _state(ctx)}
 
 

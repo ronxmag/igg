@@ -226,6 +226,14 @@ internal static partial class PostgresGameplayContentPublisher
             string.Equals( // B22 B23-F: class field skills successor
                 current.Publisher,
                 ClassFieldPublisher,
+                StringComparison.Ordinal) ||
+            string.Equals( // ENDGAME: Isles of the Titans (map 41) successor
+                current.Publisher,
+                TitanIslesPublisher,
+                StringComparison.Ordinal) ||
+            string.Equals( // HEMLOCK: Hemlock Island (map 43) successor
+                current.Publisher,
+                HemlockIslePublisher,
                 StringComparison.Ordinal);
         if (!string.Equals(current.Source, Source, StringComparison.Ordinal) ||
             !knownPublisher)

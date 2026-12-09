@@ -5,8 +5,8 @@ import json
 from . import common, inventory as I, title_grants as T
 from .common import Bad, Conflict, Refused
 
-M=common.module('all_titles','Titles: Give all',icon={'sprite':811},order=41,status='ready',needs_character=True,
-                description='Preview all authored titles, grant missing supported titles offline, and keep the shown title. Normal backup and Undo.')
+M=common.module('all_titles','Give all titles',icon={'sprite':811},order=41,status='ready',needs_character=True,
+                description='See every title, give a character all the titles it is missing (logged out), and keep the shown title. Undo in the Change log.')
 # Native WonderlandTitlePolicy.Resolve. Runtime-only identities are listed even
 # when the reviewed client/admin catalog cannot grant them; no earned evidence is forged.
 WONDERLAND={5155:'Gatebreaker',5114:'Demonbreaker',5156:'Flamebreaker',5115:'Stonebreaker',

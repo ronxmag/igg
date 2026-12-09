@@ -92,10 +92,17 @@ internal sealed partial class PostgresWonderlandTitleStore
             await command.ExecuteNonQueryAsync(token);
         }
         if (!member.NewlyOwned) return;
-        await using var ownership = new NpgsqlCommand("""
-            INSERT INTO public.wonderland_character_title_ownership(character_id,title_id,
-                source_world_instance_id,source_island_number,acquired_at)
-            VALUES(@character,@title,@instance,@island,@at);
+        // TITLE-REWARDS W65: the newly owned title gets its reward row in the same statement.
+        await using var ownership = new NpgsqlCommand($"""
+            WITH granted AS (
+                INSERT INTO public.wonderland_character_title_ownership(character_id,title_id,
+                    source_world_instance_id,source_island_number,acquired_at)
+                VALUES(@character,@title,@instance,@island,@at)
+                RETURNING character_id, title_id
+            ), eligible AS (
+                {Godswar.Server.Application.Titles.TitleRewardPolicy.EligibilityInsertSql("granted", Godswar.Server.Application.Titles.TitleRewardPolicy.SourceWonderland)}
+            )
+            SELECT count(*) FROM granted;
             """, connection, transaction);
         AddIdentity(ownership, request);
         ownership.Parameters.AddWithValue("character", member.CharacterId);

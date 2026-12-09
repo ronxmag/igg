@@ -15,7 +15,8 @@ internal static partial class CharacterSnapshotContract
             wallet.MedusaHonorPoints < 0 ||
             wallet.MedusaRewardRevision < 0 ||
             wallet.ExchangePoint < 0 ||
-            wallet.ExchangeMedal < 0)
+            wallet.ExchangeMedal < 0 ||
+            wallet.Reputation < 0)
         {
             throw Invalid("Character wallet contains a negative balance.");
         }

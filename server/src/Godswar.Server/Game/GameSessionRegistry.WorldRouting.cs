@@ -441,6 +441,8 @@ internal sealed partial class GameSessionRegistry
     internal static MonsterRespawnPolicy MonsterRespawnPolicyForMap(int mapId) =>
         Godswar.Server.Domain.World.Instances.DynamicDungeonContentMapPolicy
             .IsHarborAttackMap(mapId) ||
+        mapId == Godswar.Server.Application.WorldInstances.TitanIslesPolicy.MapId || // ENDGAME: once per run, always
+        mapId == Godswar.Server.Application.WorldInstances.HemlockIslePolicy.MapId || // HEMLOCK: once per run, always
         (Godswar.Server.Application.WorldInstances.TrainingGroundPolicy.IsTrainingGroundMap(mapId) && // B21
          Godswar.Server.Application.WorldInstances.InstanceEntrySwitches.IsTrainingGroundOneClear) // B21
             ? MonsterRespawnPolicy.Never

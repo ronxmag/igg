@@ -194,7 +194,7 @@ internal sealed partial class GameClientHandler
         }
 
         var hidden = pending.Count(static entry => entry.Kind is PrizeChestPolicy.KindSilver or PrizeChestPolicy.KindGold) +
-            Math.Max(0, pending.Count(static entry => entry.Kind == PrizeChestPolicy.KindItem) - visible.Count);
+            Math.Max(0, pending.Count(static entry => PrizeChestPolicy.IsItemKind(entry.Kind)) - visible.Count);
         if (hidden > 0)
         {
             await SendEventsNpcNoticeAsync($"The Prize Chest also holds {hidden} prize(s) it cannot show; Draw takes them too.",

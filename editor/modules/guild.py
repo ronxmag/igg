@@ -1108,14 +1108,20 @@ def faction_control(ctx):
         hours = _int(b.get("hours", 12), 1, 24 * 365, "hours")
         pct = _int(b.get("percent", int(area["bonus_basis_points"]) // 100), 1, 1_000_000, "EXP bonus %")
         token = "gwadmin-" + uuid.uuid4().hex[:24]
+        # IG3B (server migration 250): a new control row is a new cycle like a boss kill, so a GM-moved boss return
+        # (respawn_at) of the old one never carries over (and its CHECK respawn_at >= activated_at always holds).
+        # Only where the column exists: the editor also runs against databases from before 250.
+        clear_respawn = ", respawn_at = NULL" if rb.pg.json(
+            "(SELECT to_jsonb(count(*)) FROM information_schema.columns WHERE table_schema = 'public' AND "
+            "table_name = 'faction_area_experience_control' AND column_name = 'respawn_at')") else ""
 
         def build(before):
             return ["INSERT INTO faction_area_experience_control (realm_id, map_id, controlling_camp, boss_template_key, bonus_basis_points, "
                     "activated_at, expires_at, death_token) VALUES (%d, %d, %d, %s, %d, now(), now() + interval '%d hours', %s) "
                     "ON CONFLICT (realm_id, map_id) DO UPDATE SET controlling_camp = EXCLUDED.controlling_camp, boss_template_key = "
                     "EXCLUDED.boss_template_key, bonus_basis_points = EXCLUDED.bonus_basis_points, activated_at = EXCLUDED.activated_at, "
-                    "expires_at = EXCLUDED.expires_at, death_token = EXCLUDED.death_token"
-                    % (realm, mp, camp, lit(area["boss_template_key"]), pct * 100, hours, lit(token))]
+                    "expires_at = EXCLUDED.expires_at, death_token = EXCLUDED.death_token%s"
+                    % (realm, mp, camp, lit(area["boss_template_key"]), pct * 100, hours, lit(token), clear_respawn)]
         what = "%s: %s controls the area, +%s%% EXP for %d hours" % (mname, common.CAMP_NAMES.get(camp), GWfmt(pct), hours)
     return ctx.rows_write(sc, "faction area " + what, build, fields=["faction_area_experience_control.*"], advanced=True,
                           applies="now", target="faction area " + mname)

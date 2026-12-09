@@ -87,13 +87,8 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 envelope.Command.Operation,
                 PetDurableReceiptStatus.PetManagerPetNotSummoned);
         }
-        if (!pet.IsBound)
-        {
-            return RejectUtility(
-                envelope.Command.Operation,
-                PetDurableReceiptStatus.PetManagerGenderPetUnbound,
-                pet);
-        }
+        // PET-UNBOUND (the admin 26 Nov): unbound pets may change gender too.
+        // PetManagerGenderPetUnbound stays decodable for stored receipts.
         if (pet.ContributesToCharacter || pet.ActivityState != "owned")
         {
             return RejectUtility(

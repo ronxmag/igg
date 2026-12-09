@@ -7,7 +7,8 @@ namespace Godswar.Server.Game;
 /// operator turns a feature on (systemd drop-in, then a restart).
 /// <list type="bullet">
 /// <item><c>GODSWAR_DUEL_ARENA_PVP</c>: PvP between any two players in the Duel
-/// Arena combat area (IGG "Duel Arena", igg-acid=372).</item>
+/// Arena combat area (IGG "Duel Arena", igg-acid=372). PVP-FACTION (K): now the hot row
+/// <c>pvp.duel_arena</c> (default on); this variable only forces it off.</item>
 /// <item><c>GODSWAR_PARNASSUS</c>: the Battlefield Transporter's Parnassus button
 /// (IGG "Parnassus", igg-acid=371) and the arrival/revive points on map 68.</item>
 /// <item><c>GODSWAR_AFK_REVIVAL</c>: the opt-in automatic revival that costs Gold
@@ -29,7 +30,12 @@ internal static class ArenaFeatureGates
     /// <summary>Test-only: forces every gate on (true) or off (false); null reads the environment.</summary>
     internal static bool? Override { get; set; }
 
-    public static bool DuelArenaPvp => Read(DuelArenaVariable);
+    /// <summary>
+    /// PVP-FACTION (K, 8 Dec 2026): the hot Server-rates row <c>pvp.duel_arena</c> (default 1) decides; the
+    /// environment variable is kept as the operator's fallback switch: an explicit off value
+    /// (<c>0</c>/<c>false</c>/<c>off</c>) keeps the ring off whatever the row says, unset or on defers to the row.
+    /// </summary>
+    public static bool DuelArenaPvp => Override ?? (!IsExplicitlyOff(DuelArenaVariable) && FactionPvpRules.DuelArenaEnabled);
 
     public static bool Parnassus => Read(ParnassusVariable);
 
@@ -41,6 +47,15 @@ internal static class ArenaFeatureGates
             out var value) && value is >= 0 and <= 1_000_000
             ? value
             : GuideAfkRevivalGold;
+
+    private static bool IsExplicitlyOff(string variable)
+    {
+        var value = Environment.GetEnvironmentVariable(variable)?.Trim();
+        return value is not null &&
+            (value == "0" ||
+             value.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+             value.Equals("off", StringComparison.OrdinalIgnoreCase));
+    }
 
     private static bool Read(string variable)
     {

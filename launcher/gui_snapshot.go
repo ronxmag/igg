@@ -58,6 +58,7 @@ func writeSnapshots(dir string) error {
 	}
 	for _, s := range shots {
 		a := newGUIApp(&Config{DataDir: tmp, Platform: s.platform, Version: Version, Engine: EngineWine})
+		a.setMusic, a.setEffect = "100", "100" // the pictures never show this Mac's own game volumes (review)
 		s.set(a)
 		f, err := os.Create(filepath.Join(dir, s.name+".png"))
 		if err != nil {

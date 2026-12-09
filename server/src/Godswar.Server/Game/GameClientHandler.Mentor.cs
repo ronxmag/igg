@@ -230,7 +230,10 @@ internal sealed partial class GameClientHandler
         var master = _character!;
         var target = _registry.FindOnlineCharacter(apprenticeName);
         var party = _registry.GetPartyMembership(_session);
-        if (target is null || target.CharacterId == master.Id || party is null ||
+        if (target is null || target.CharacterId == master.Id ||
+            // MULTILOGIN D2: no apprentice of your own account; MULTILOGIN-POLICY ml2: allowed with account.multi_login = 1.
+            target.AccountId == master.AccountId && !Godswar.Server.Application.Accounts.MultiLoginRates.Enabled ||
+            party is null ||
             !party.MemberCharacterIds.Contains(target.CharacterId) ||
             !MentorPolicy.LevelsAllow(master.Level, target.Character.Level))
         {
@@ -269,6 +272,7 @@ internal sealed partial class GameClientHandler
         var apprentice = _character!;
         var master = _registry.FindOnlineCharacter(masterName);
         if (master is null ||
+            master.AccountId == apprentice.AccountId && !Godswar.Server.Application.Accounts.MultiLoginRates.Enabled || // MULTILOGIN D2 / MULTILOGIN-POLICY ml2
             !_registry.TakeMentorInvitation(apprentice.Id, master.CharacterId, DateTimeOffset.UtcNow) ||
             !MentorPolicy.LevelsAllow(master.Character.Level, apprentice.Level))
         {
@@ -324,7 +328,8 @@ internal sealed partial class GameClientHandler
         _mentorIsApprentice = false;
         await SendMentorTipAsync(_session, 19, 0, view.Master?.Name, cancellationToken); // AbandonMaster
         await SendMentorListAsync(store, _session, apprentice.Id, sendEmpty: true, cancellationToken);
-        if (view.Master is { } master && _registry.FindOnlineCharacter(master.Name) is { } online)
+        if (view.Master is { } master && _registry.FindOnlineCharacter(master.Name) is { } online
+            && online.CharacterId == master.CharacterId) // SOFTDEL-NAMES: the same character, not a namesake
         {
             await SendMentorTipAsync(online.Session, 22, 0, apprentice.Name, cancellationToken); // BeAbandonedByPrentice
             await SendMentorListAsync(store, online.Session, online.CharacterId, sendEmpty: true, cancellationToken);
@@ -346,7 +351,7 @@ internal sealed partial class GameClientHandler
 
         await SendMentorTipAsync(_session, 20, 0, apprentice.Name, cancellationToken); // AbandonPrentice
         await SendMentorListAsync(store, _session, master.Id, sendEmpty: true, cancellationToken);
-        if (_registry.FindOnlineCharacter(apprentice.Name) is { } online)
+        if (_registry.FindOnlineCharacter(apprentice.Name) is { } online && online.CharacterId == apprentice.CharacterId) // SOFTDEL-NAMES
         {
             await SendMentorTipAsync(online.Session, 21, 0, master.Name, cancellationToken); // BeAbandonedByMaster
             await SendMentorListAsync(store, online.Session, online.CharacterId, sendEmpty: true, cancellationToken);
@@ -367,6 +372,7 @@ internal sealed partial class GameClientHandler
         PacketBuilder.MentorListRow Row(MentorMember member)
         {
             var online = _registry.FindOnlineCharacter(member.Name);
+            if (online is not null && online.CharacterId != member.CharacterId) online = null; // SOFTDEL-NAMES: a namesake
             return new(member.Name, (ushort)Math.Clamp(online?.Character.CurrentMap ?? member.MapId, 0, ushort.MaxValue),
                 (ushort)Math.Clamp(online?.Character.Level ?? member.Level, 0, ushort.MaxValue), online is not null);
         }

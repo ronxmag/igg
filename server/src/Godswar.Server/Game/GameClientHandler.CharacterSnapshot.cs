@@ -24,10 +24,28 @@ internal sealed partial class GameClientHandler
             // EXPIRY (b03): expired items of every character of the account
             // go before the snapshot is read, so the client never sees them.
             await Godswar.Server.Infrastructure.Inventory.ItemExpiryRuntime
-                .PurgeAccountAsync(_account.Id, cancellationToken);
+                .PurgeAccountAsync(
+                    _account.Id,
+                    cancellationToken,
+                    skipCharacterIds: MultiLoginActive
+                        ? _registry.GetOtherClaimedAccountCharacters(_account.Id, _session).ToArray()
+                        : null);
+        }
+        else if (string.Equals(phase, "enter", StringComparison.Ordinal) &&
+                 MultiLoginActive &&
+                 (_selectedCharacterId ?? _character?.Id) is int entering and > 0)
+        {
+            // MULTILOGIN H2: the character skipped at login (it was in play in another window) is purged here.
+            await Godswar.Server.Infrastructure.Inventory.ItemExpiryRuntime
+                .PurgeCharacterAsync(_account.Id, entering, cancellationToken);
         }
         try
         {
+            if (string.Equals(phase, "login", StringComparison.Ordinal))
+            {
+                // MULTICHAR: the account's characters and the default selection (the first in the list: mc1, creation order).
+                await RefreshCharacterRosterAsync(cancellationToken);
+            }
             var accountSnapshot = await _characterSnapshots.ReadAsync(
                 _account.Id,
                 _processRealmId,

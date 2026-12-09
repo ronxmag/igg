@@ -344,13 +344,13 @@ internal static partial class PostgresAccountStoreIntegrationChecks
     {
         var characterName = $"B20B{token}";
         await using var insert = dataSource.CreateCommand("""
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name,
                 "Map"
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 1,
                 @characterName,

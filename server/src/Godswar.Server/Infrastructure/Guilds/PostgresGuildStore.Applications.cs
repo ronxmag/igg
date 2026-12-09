@@ -266,6 +266,7 @@ internal sealed partial class PostgresGuildStore
             FROM public.character_base AS character
             WHERE lower(character.name) = lower(@name)
               AND character.lifecycle_state = 'active'
+              AND character.name_released_at IS NULL -- SOFTDEL-NAMES
             ORDER BY character.id
             LIMIT 1;
             """,

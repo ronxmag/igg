@@ -28,6 +28,8 @@ internal static class LegacyInstanceAdmissionPolicy
         InstanceCallerEntryKind.HarborAttack => LevelBandGates.HarborAttack,
         InstanceCallerEntryKind.TrainingGround => LevelBandGates.TrainingGround,
         _ when WarriorTrainingGroundPolicy.TryGetByKind(kind, out var warrior) => warrior.GateKey, // WARRIOR (F-51)
+        _ when TitanIslesPolicy.TryGetByKind(kind, out var titans) => titans.GateKey, // ENDGAME
+        InstanceCallerEntryKind.HemlockIsle => HemlockIslePolicy.GateKey, // HEMLOCK
         _ => "instance.other"
     };
 

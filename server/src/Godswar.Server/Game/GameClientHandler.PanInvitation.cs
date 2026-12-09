@@ -176,12 +176,9 @@ internal sealed partial class GameClientHandler
             return P.BagFullPageTwo;
         }
 
-        var spent = await tx.ScalarAsync("""
-            UPDATE public.character_base
-            SET medusa_honor_points = medusa_honor_points - @n, medusa_reward_revision = medusa_reward_revision + 1
-            WHERE id = @c AND COALESCE(medusa_honor_points, 0) >= @n
-            RETURNING medusa_honor_points;
-            """, ("n", P.PartSixHonorCost));
+        // REPUTATION-FEATURES (W59): Honor, or the real Reputation with reputation.features_use_prestige.
+        var spent = await tx.ScalarAsync(ReputationFeatures.SpendSql(ReputationFeatures.UsePrestige),
+            ("n", P.PartSixHonorCost));
         if (spent is null)
         {
             tx.Rollback();

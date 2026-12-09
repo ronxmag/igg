@@ -42,9 +42,13 @@ internal sealed partial class GameSessionRegistry
         {"method":"POST","path":"/admin/teleport","body":{"actor":"string","character":"string","map":"int 0-255","x":"number","z":"number"}},
         {"method":"POST","path":"/admin/quest/chain","body":{"actor":"string","character":"string","operation":"complete_main | reset","level":"int 1-200 (complete_main)","scope":"main | all (reset)","expected":"int[] the quest ids the preview showed; any other plan is refused"}},
         {"method":"POST","path":"/admin/character/entry-check","body":{"actor":"string","accountIds":"int[] 1-500: dry run of each account's login (snapshot load + world-entry packets); writes nothing. Per account: canEnter, findings[{severity blocks|hidden, stage, code, message, container, slot, itemId}]"}},
+        {"method":"POST","path":"/admin/character/stats","body":{"actor":"string","character":"string: read-only; online or offline. ok, character{id,accountId,name,level,profession}, online, source live|computed, stats{every calculated stat}, computed{the same keys from the offline calculation}; 404 not_found"}},
         {"method":"POST","path":"/admin/kick","body":{"actor":"string","character":"string","reason":"string (optional)"}},
         {"method":"POST","path":"/admin/board/post","body":{"actor":"string","text":"string 1-106"}},
         {"method":"POST","path":"/admin/buff/broadcast","body":{"actor":"string","statusId":"int (or skillId)","durationSeconds":"uint32 seconds (optional)","camp":"0 Sparta | 1 Athens (optional)","minLevel":"int 1-200 (optional)","maxLevel":"int 1-200 (optional)","queueOffline":"bool (optional): also queue for every active character not in the world","allowHostile":"bool (optional)"}},
+        {"method":"GET","path":"/admin/world-bosses"},
+        {"method":"POST","path":"/admin/world-boss/respawn","body":{"actor":"string","map":"int: a world-boss map","force":"bool: retire a boss that is fighting"}},
+        {"method":"POST","path":"/admin/world-boss/reset-timer","body":{"actor":"string","map":"int: a world-boss map"}},
         {"method":"POST","path":"/admin/prize-chest/notify","body":{"actor":"string","characterIds":"int[] 1-500: characters whose Prize Chest just received rows; each one in the world gets a chat line (and an award-tab repaint)"}}
         ]}
         """;
@@ -69,6 +73,16 @@ internal sealed partial class GameSessionRegistry
         doc["gmCommandsEnabled"] = OperatorControls.CommandsEnabled;
         doc["titleGrants"] = new JsonObject { ["version"] = 1,
             ["ownedLimit"] = Godswar.Server.Application.Characters.CharacterSnapshotLimits.OwnedTitleCount };
+        // MONSTER-CURVES: POST /monsters/reload and which editor table families it reloads hot (the rest stay restart-only).
+        if (Godswar.Server.Infrastructure.WorldContent.MonsterCurveRuntime.ReloadHook is not null)
+        {
+            doc["monsterReload"] = new JsonObject
+            {
+                ["version"] = 1,
+                ["families"] = new JsonArray(Godswar.Server.Infrastructure.WorldContent.MonsterCurveRuntime.HotFamilies
+                    .Select(static f => (JsonNode?)JsonValue.Create(f)).ToArray())
+            };
+        }
         return doc.ToJsonString();
     }
 
@@ -79,6 +93,11 @@ internal sealed partial class GameSessionRegistry
     {
         if (request.Method == "GET")
         {
+            if (request.Path == WorldBossesPath) // IG3
+            {
+                return await HandleWorldBossListAsync(cancellationToken);
+            }
+
             return request.Path switch
             {
                 "/admin/capabilities" => new(200, BuildOperatorCapabilitiesJson()),
@@ -125,11 +144,23 @@ internal sealed partial class GameSessionRegistry
         {
             return await HandlePrizeChestNotifyAsync(body, actor, cancellationToken);
         }
+        if (request.Path is WorldBossRespawnPath or WorldBossResetTimerPath) // IG3
+        {
+            return await HandleWorldBossControlAsync(request.Path, body, actor, cancellationToken);
+        }
         var name = Text(body, "character");
         if (string.IsNullOrWhiteSpace(actor) || actor.Length > 64 ||
             string.IsNullOrWhiteSpace(name) || name.Length > 32)
         {
             return Error(400, "actor (1-64 characters) and character (a name) are required");
+        }
+        if (request.Path == CharacterStatsPath) // CHAR-STATS: read-only, works offline; returns before the operator_log write
+        {
+            return await HandleCharacterStatsAsync(actor, name, cancellationToken);
+        }
+        if (request.Path == CharacterStatsPreviewPath) // MONSTER-WORKBENCH: a test build's stats, read-only (rolled back)
+        {
+            return await HandleCharacterStatsPreviewAsync(actor, name, body, cancellationToken);
         }
 
         var response = await HandleOperatorAdminCoreAsync(

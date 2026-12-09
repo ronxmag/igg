@@ -15,6 +15,7 @@ internal static class ConnectionAdmissionChecks
         CheckAuthenticationAndIdempotentRelease();
         CheckDrainAdmission();
         CheckConcurrentAdmission();
+        CheckHotPerIpLimit();
         return Task.CompletedTask;
     }
 
@@ -253,6 +254,53 @@ internal static class ConnectionAdmissionChecks
         Check.Equal(limit, admission.GetSnapshot().ActiveConnections, "concurrent snapshot matches acquired leases");
         Parallel.ForEach(leases, lease => Parallel.Invoke(lease.Dispose, lease.Dispose));
         Check.Equal(0, admission.GetSnapshot().ActiveConnections, "concurrent lease release returns all capacity");
+    }
+
+    // NODELETE (multi-login): the per-IP limit for connections that have not logged in yet comes from a hot source
+    // (server_rates network.prelogin_per_ip) read at every check; logged-in connections never count; a source that
+    // throws falls back to the option; the value is clamped to 1 .. the per-prefix limit.
+    private static void CheckHotPerIpLimit()
+    {
+        var limit = 2;
+        var admission = new ConnectionAdmission(
+            new ConnectionAdmissionOptions(64, 64, 4, 8),
+            () => limit);
+        var home = IPAddress.Parse("198.51.100.7");
+        var first = Acquire(admission, home);
+        var second = Acquire(admission, home);
+        CheckRejected(admission, NetworkEndpointRole.Login, home, ConnectionAdmissionRejection.PerIpLimit,
+            "hot per-IP limit 2 refuses a third pre-login connection");
+        limit = 3;
+        var third = Acquire(admission, home);
+        Check.Equal(3, admission.CurrentUnauthenticatedPerIpLimit, "a raised hot limit applies at the next check");
+        first.MarkAuthenticated();
+        second.MarkAuthenticated();
+        third.MarkAuthenticated();
+        var more = new List<ConnectionAdmissionLease>();
+        for (var i = 0; i < 3; i++)
+        {
+            var lease = Acquire(admission, home);
+            lease.MarkAuthenticated();
+            more.Add(lease);
+        }
+        Check.Equal(6, admission.GetSnapshot().ActiveConnections,
+            "logged-in connections from one address never count against the pre-login limit (several accounts)");
+        limit = 1000;
+        Check.Equal(8, admission.CurrentUnauthenticatedPerIpLimit, "the hot limit is clamped to the per-prefix limit");
+        limit = 0;
+        Check.Equal(1, admission.CurrentUnauthenticatedPerIpLimit, "the hot limit is at least 1");
+        var broken = new ConnectionAdmission(new ConnectionAdmissionOptions(64, 64, 4, 8),
+            () => throw new InvalidOperationException("rates unavailable"));
+        Check.Equal(4, broken.CurrentUnauthenticatedPerIpLimit, "a failing source falls back to the configured option");
+        Check.Equal(4, new ConnectionAdmission(new ConnectionAdmissionOptions(64, 64, 4, 8)).CurrentUnauthenticatedPerIpLimit,
+            "without a source the configured option applies (as before)");
+        Check.Equal(4, Godswar.Server.Application.Accounts.LoginAdmissionRates.PreLoginPerIp,
+            "network.prelogin_per_ip defaults to the old fixed value 4");
+        foreach (var lease in more.Append(first).Append(second).Append(third))
+        {
+            lease.Dispose();
+        }
+        Check.Equal(0, admission.GetSnapshot().ActiveConnections, "hot-limit leases release all capacity");
     }
 
     private static ConnectionAdmission CreateAdmission(

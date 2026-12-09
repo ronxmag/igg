@@ -153,12 +153,12 @@ internal static class PostgresCharacterItemProjectionIntegrationChecks
 
         await using var character = new NpgsqlCommand(
             """
-            INSERT INTO character_base (
+            INSERT INTO character_base (bag_num,
                 account_id,
                 server_id,
                 name
             )
-            VALUES (@accountId, 1, @name)
+            VALUES (4, @accountId, 1, @name)
             RETURNING id;
             """,
             connection,

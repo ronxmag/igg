@@ -204,7 +204,8 @@ internal static partial class TransporterHandlerChecks
 
     private static async Task<Fixture> CreateFixtureAsync(
         Endpoint endpoint,
-        int level)
+        int level,
+        bool withRoute = true) // O53: false = an NPC with no published route (the Hera Labyrinth actors)
     {
         var character = new GameCharacter
         {
@@ -261,7 +262,7 @@ internal static partial class TransporterHandlerChecks
                     "Transporter",
                     "Transporter handler test dialogue")
             ],
-            npcDialogueRoutes: [route],
+            npcDialogueRoutes: withRoute ? [route] : [],
             gameplay: GameplayContentTestFixtures.Published);
         var store = new TransporterStore();
         var transport = new FactionCrierCaptureTransport();

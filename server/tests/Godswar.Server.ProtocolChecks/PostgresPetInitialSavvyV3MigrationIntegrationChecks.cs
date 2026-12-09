@@ -105,8 +105,8 @@ internal static class PostgresPetInitialSavvyV3MigrationIntegrationChecks
                 RETURNING id
             ),
             created_owner AS (
-                INSERT INTO public.character_base (account_id, name)
-                SELECT id, @ownerName
+                INSERT INTO public.character_base (bag_num, account_id, name)
+                SELECT 4, id, @ownerName
                 FROM created_account
                 RETURNING id
             )

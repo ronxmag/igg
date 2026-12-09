@@ -40,14 +40,13 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor
         LockedCharacter character) =>
         location == 3
             ? character.Capacity
-            : WarehouseCapacityPolicy.MaximumKitBagSlot + 1;
+            : Math.Min(WarehouseCapacityPolicy.MaximumKitBagSlot + 1, character.OpenKitBagSlots); // BAGS-RETAIL
 
+    // ITEM-STACKS: the one stack rule shared with the bag move and the grants (quality/grade do not split a stack).
     private static bool StackCompatible(
         CompactItemEntry first,
         CompactItemEntry second) =>
-        first.Id == second.Id &&
-        first with { Stack = 1, LinkedSealedPetId = 0 } ==
-        second with { Stack = 1, LinkedSealedPetId = 0 };
+        ItemStackRule.CanMerge(first, second);
 
     private static TransferPlan Rejected(
         WarehouseTransferCommand command,

@@ -13,6 +13,7 @@ internal static partial class TrainingDummyEntitlementChecks
 
     public static async Task RunAsync()
     {
+        using var factionPvp = PvpFactionTestRates.FactionPvpOn(); // PVP-FACTION (K, F1): live switches
         Check.True(
             SkillCombatResolver.MustRejectHostilePlayerTarget(
                 selectedTargetIsOtherPlayer: true),

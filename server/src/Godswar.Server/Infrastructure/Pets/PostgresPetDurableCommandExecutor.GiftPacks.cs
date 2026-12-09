@@ -34,6 +34,9 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 pack.Bound || reward.RetailBound != 0 || stats.RootElement.TryGetProperty("BindType", out _) ? (short)1 : (short)0, overlap));
         }
         if (rewards.Count == 0) return new(PetDurableReceiptStatus.UnsupportedItem, KitBagSlot: bagSlot);
+        // CHEST-GEAR: Iron Box / Minoan Chest gear rolls its bonus attributes (retail-append rewards keep theirs).
+        var chestGear = await RollChestGearAttributesAsync(connection, transaction, checked((uint)pack.PropId),
+            character.Profession, rewards, appended.Keys.ToHashSet(), token);
         var bag = await ReadWonderlandSackBagAsync(connection, transaction, characterId, token);
         if (!bag.TryGetValue(checked((short)bagSlot), out var source) || source.Id != pack.ItemId)
             throw new InvalidDataException("The locked gift pack is absent from its bag.");
@@ -58,13 +61,14 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             planned = KitBagSlots.SetSlot(planned, slot, item.ToCompactString());
         }
         // The whole pack must fit or nothing is consumed.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, token); // BAGS-RETAIL
         for (var index = 0; index < rewards.Count; index++)
         {
             var reward = rewards[index];
             if (appended.TryGetValue(index, out var retail))
             {
                 // W0 F-111: a retail dial record keeps its fixed appended attributes, so it takes its own empty slot.
-                var free = Enumerable.Range(0, KitBagItemGrantPlanner.SlotCount)
+                var free = Enumerable.Range(0, openSlots)
                     .FirstOrDefault(slot => KitBagSlots.GetItem(planned, slot).IsEmpty, -1);
                 if (free < 0) return new(PetDurableReceiptStatus.GiftPackBagFull, KitBagSlot: bagSlot);
                 var a = retail.Appends!;
@@ -82,7 +86,22 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 planned = KitBagSlots.SetSlot(planned, free, entry.ToCompactString());
                 continue;
             }
-            if (!KitBagItemGrantPlanner.TryAdd(planned, reward.ItemId, reward.Quantity, reward.StackCap, reward.Bound, out planned))
+            if (chestGear.TryGetValue(index, out var rolled))
+            {
+                // CHEST-GEAR: the rolled item takes its own empty slot, like a retail record above; levels stay NULL.
+                var free = Enumerable.Range(0, openSlots)
+                    .FirstOrDefault(slot => KitBagSlots.GetItem(planned, slot).IsEmpty, -1);
+                if (free < 0) return new(PetDurableReceiptStatus.GiftPackBagFull, KitBagSlot: bagSlot);
+                var entry = CompactItemEntry.Empty with
+                {
+                    Id = reward.ItemId, Quality = rolled.Quality, Grade = rolled.Grade, Bound = reward.Bound, Stack = 1,
+                    Attribute1 = rolled.Attribute1, Attribute2 = rolled.Attribute2,
+                    Attribute3 = rolled.Attribute3, Attribute4 = rolled.Attribute4,
+                };
+                planned = KitBagSlots.SetSlot(planned, free, entry.ToCompactString());
+                continue;
+            }
+            if (!KitBagItemGrantPlanner.TryAdd(planned, reward.ItemId, reward.Quantity, reward.StackCap, reward.Bound, out planned, openSlots))
                 return new(PetDurableReceiptStatus.GiftPackBagFull, KitBagSlot: bagSlot);
         }
 

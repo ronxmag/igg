@@ -88,7 +88,7 @@ def run_check(ctx, characters):
             if f.get("itemId"):
                 names[int(f["itemId"])] = ctx.catalog.name("item", int(f["itemId"])) or "item %d" % int(f["itemId"])
     why = "" if server is not None else (
-        "The running game build cannot do the full dry run yet (it arrives with the next server update). Until then "
+        "This game server cannot test a login without the player yet (needs a server update). Until then "
         "this check finds the bad rows the editor knows about." if not offered else
         "The game server did not answer, so only the editor's own database check ran.")
     return LC.merge(characters, server, db, item_rows, names), {"server": server is not None, "why": why}

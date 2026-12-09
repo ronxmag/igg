@@ -34,7 +34,7 @@ internal sealed partial class GameSessionRegistry
                 // Earning a title never changes the equipped title or combat stats.
                 var packets = new List<ReadOnlyMemory<byte>>
                 {
-                    PacketBuilder.MedusaDesignationInfo(character.SelectedTitleId, character.OwnedTitleIds)
+                    PacketBuilder.MedusaDesignationInfo(character)
                 };
                 if (current.Session.TryAdmitExactBatch(packets, out var write)) writes.Add((current.Session, write));
                 else current.Session.Disconnect();

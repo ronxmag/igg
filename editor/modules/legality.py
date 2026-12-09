@@ -99,6 +99,9 @@ def item_findings(b, rows, meta_of, client_items, attributes):
         if int(r["stack"]) > int(meta["overlap"] or 1):
             _f(out, r, meta, "stack", "unnatural", "Stack of %d; this item stacks to %d." % (r["stack"], meta["overlap"]),
                ["clamp", "remove"], field="stack", value=cap)
+        elif int(r["stack"]) > MAX_STACK:        # B7: an item whose data stacks higher still stops at 99 (the admin's rule)
+            _f(out, r, meta, "stack", "unnatural", "Stack of %d; stacks stop at %d." % (r["stack"], MAX_STACK),
+               ["clamp", "remove"], field="stack", value=MAX_STACK)
         if meta["slot"] >= 0:
             q, g = int(r["item_quality"]), int(r["item_grade"])
             mq, mg = int(cli.get("max_quality") or INV.CLIENT_Q), int(cli.get("max_grade") or INV.CLIENT_G)
@@ -224,8 +227,8 @@ def scan(ctx, cid=None):
     out.sort(key=lambda x: (0 if x["can_enter"] is False else 1, -len(x["findings"]), x["character"].lower()))
     return {"characters": out, "server_checked": server is not None,
             "server_note": None if server is not None else
-            "The game server's own login check did not answer, so 'stops the login' cannot be confirmed; by the server's code "
-            "none of these item rules is checked at login.",
+            "The game server is not connected, so whether an item really stops a login cannot be tested right now. The "
+            "labels below show what the server would do with each item.",
             "classes": CLASS_TEXT}
 
 

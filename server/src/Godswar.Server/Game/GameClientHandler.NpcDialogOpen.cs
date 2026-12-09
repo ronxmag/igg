@@ -24,6 +24,7 @@ internal sealed partial class GameClientHandler
         }
 
         ClearGearEnhancerSelection();
+        ClearParcelSelection(); // MAIL-PARCEL
         // A real NPC click ends the GM Mall window; that NPC shows its own page again.
         _gmMall = null;
         ClearInstanceCallerPageContext();
@@ -57,6 +58,8 @@ internal sealed partial class GameClientHandler
         // roster by the GM layer at login, so the published route lookup below
         // finds nothing for their key and would leave every click unanswered.
         if (await TryHandleParnassusTransporterOpenAsync(npc, cancellationToken)) return; // ARENA
+        if (await TryHandleHerculesTransporterOpenAsync(npc, cancellationToken)) return; // HERCULES-WAVES
+        if (await TryHandleTitanFerryNpcOpenAsync(packet, npc, cancellationToken)) return; // TITAN-FERRY
         if (await TryHandleGmNpcDialogOpenAsync(npc, cancellationToken))
         {
             QuestFrameTrace.Append(
@@ -154,6 +157,13 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        // MAIL-P0: the capital Postmen open the Prize Chest (mail.postman_prize_chest, seeded 0). Before the quest
+        // page so a Postman with a quest keeps it in the same open (0x40 | 3).
+        if (await TryHandlePostmanPrizeChestOpenAsync(npc, questFlags, cancellationToken))
+        {
+            return;
+        }
+
         if (QuestContentBaseline.IsNewbieGuide(npc.InteractionId))
         {
             // Replayed from the reference capture: the guide opens with the 10067
@@ -185,6 +195,17 @@ internal sealed partial class GameClientHandler
         // second quest used to open a window with no quest entry in it at all.
         if (questFlags != 0)
         {
+            // NPC-QUESTS-ROW: with npc.quests_row_min_build on for this client (1.5.16+), an NPC that also owns
+            // functions opens its menu plus a "Quests" row (function 124) instead of hiding the menu.
+            if (await TrySendNpcMenuWithQuestsRowAsync(npc, cancellationToken))
+            {
+                return;
+            }
+
+            // W62 (2 Dec): no combined quest + function open. The stock client's talk-window builder
+            // (GodsWar.exe 0x5ace90) draws ONLY the SYS_NPC_n function entries when flags bit 0x200 is set
+            // and draws the quest lists (bits 0/1) only on the other branch, so 0x203 hides the quests
+            // (real-client check, docs/evidence/npc-open). The quest page keeps priority, as before.
             await _session.SendAsync(
                 PacketBuilder.NpcQuestDialogOpenAck(
                     npc.InteractionId,
@@ -308,6 +329,12 @@ internal sealed partial class GameClientHandler
                 !string.IsNullOrWhiteSpace(description.Description))
             {
                 await SendNpcDescriptionOpenAsync(npc, cancellationToken);
+                return;
+            }
+
+            // NPC-OPEN (W62, npc.idle_description): a GM-placed NPC opens its own description page.
+            if (await TrySendGmPlacedDescriptionOpenAsync(npc, cancellationToken))
+            {
                 return;
             }
 
@@ -887,6 +914,12 @@ internal sealed partial class GameClientHandler
                 $"unrecognized camp={_character.Camp}");
             return;
         }
+
+        // IG2: the English copy (a new alert, off unless the admin switches it on) and the native line's on/off row.
+        await RaiseWishingPoolSystemAlertAsync(skillBookItemId, cancellationToken);
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.IsOff(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.WishingPoolSkillBook))
+            return;
 
         // Realm-wide, not map-wide: every session this process serves receives it,
         // whichever map the recipient is on. The personal channel is deliberately

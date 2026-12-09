@@ -377,6 +377,7 @@ internal sealed partial class
 
     private static bool IsSupportedEquipmentSlot(int slot) =>
         slot is >= EquipmentSlots.Head and <= EquipmentSlots.Stylish ||
+        slot == EquipmentSlots.Create || // WARDROBE-JADES + DEER-HORN-FASHION: Tool cell, jades and Deer Horns only (ValidateTransferAsync)
         slot is >= EquipmentSlots.MountHead and <= EquipmentSlots.Mount;
 
     private static bool HasRequestedSlots(

@@ -41,9 +41,11 @@ internal sealed partial class GameClientHandler
 
     internal static int GetFactionCrierAcquisitionScratchSlot(
         string bagBefore,
-        string bagAfter)
+        string bagAfter,
+        int openSlots = KitBagCapacity.NotGiven) // BAGS-RETAIL: the client's scratch cell is an open one (required)
     {
-        for (var slot = 0; slot < KitBagItemGrantPlanner.SlotCount; slot++)
+        openSlots = KitBagCapacity.RequireGiven(openSlots, nameof(openSlots));
+        for (var slot = 0; slot < openSlots; slot++)
         {
             var previous = KitBagSlots.GetItem(bagBefore, slot);
             if (previous.IsEmpty ||

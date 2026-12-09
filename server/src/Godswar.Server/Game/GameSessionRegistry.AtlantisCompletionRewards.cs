@@ -98,7 +98,10 @@ internal sealed partial class GameSessionRegistry
             _atlantisCompletionRewardSettled.TryAdd(instanceId, 0);
             _atlantisRewardRetries.Forget(instanceId);
             Console.WriteLine($"[atlantis] completion reward instance={instanceId} status={receipt.Status} " +
-                $"members={receipt.Members.Count} hard-points={receipt.Award.HardPoints} title={receipt.Award.TitleName}");
+                $"members={receipt.Members.Count} hard-points={receipt.Award.HardPoints} title={receipt.Award.TitleName}" +
+                (request is { ForfeitedCharacterIds.Count: > 0 }
+                    ? $" forfeited={string.Join(',', request.ForfeitedCharacterIds)}"
+                    : ""));
             return true;
         }
         catch (Exception error) when (error is not OperationCanceledException ||

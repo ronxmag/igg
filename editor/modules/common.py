@@ -30,6 +30,8 @@ import urllib.error
 import urllib.request
 from decimal import Decimal
 
+from . import _roles
+
 from . import _item_lifecycle as item_lifecycle
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))      # gwadmin-web/
@@ -82,6 +84,15 @@ class Conflict(Exception):
         self.conflicts = conflicts or []
 
 
+class NameTaken(Conflict):
+    """409 (CHARNAMES): restoring needs a new name because an active character has this one. .info = {characters:
+    [{id, name, taken_by: {id, name}, suggestion}], rule}: the page asks for a new name or offers the suggestion."""
+
+    def __init__(self, msg, info):
+        Conflict.__init__(self, msg)
+        self.info = info
+
+
 class OnlineRefused(Exception):
     """423: the character is online. .info = {name, reasons, why, live: [operations that work online], kick}."""
 
@@ -91,7 +102,9 @@ class OnlineRefused(Exception):
 
 
 # =========================================================================== module registry
+STAGE = threading.local()       # .request = {"when", "at"} when the page asked to stage this save (editor overhaul, P1)
 ACTOR = threading.local()       # .name = the signed-in editor account of the request being handled (set by server.py)
+ROLE = threading.local()        # .name = that account's editor role, "gm" | "controller" (set by server.py; unset = controller)
 
 
 RESERVED = {"", "modules", "capabilities", "status", "catalog", "glossary", "characters", "online", "pending",
@@ -101,8 +114,9 @@ REGISTRY = {}
 
 class Module:
     def __init__(self, name, title, icon=None, order=100, group="systems", status="coming", description="",
-                 needs_character=False):
+                 needs_character=False, parent=None):
         self.name, self.title, self.icon, self.order, self.group = name, title, icon or {}, order, group
+        self.parent = parent      # sidebar group key (NAV_GROUPS); None = NAV_PLACE decides, else "other"
         self.status, self.description, self.needs_character = status, description, needs_character
         self.routes = []          # (method, compiled regex, fn)
 
@@ -126,10 +140,12 @@ class Module:
         static = os.path.join(HERE, "static", "modules")
         return {"name": self.name, "title": self.title, "icon": self.icon, "order": self.order, "group": self.group,
                 "status": self.status, "description": self.description,
-                "needs_character": self.needs_character,
+                "needs_character": self.needs_character, "parent": nav_group_of(self), "stageable": self.name in STAGEABLE,
                 "js": "/static/modules/%s.js" % self.name if os.path.exists(os.path.join(static, self.name + ".js")) else None,
                 "css": "/static/modules/%s.css" % self.name if os.path.exists(os.path.join(static, self.name + ".css")) else None,
-                "routes": ["%s %s" % (m, rx.pattern.strip("^$")) for m, rx, _ in self.routes]}
+                "routes": ["%s %s" % (m, rx.pattern.strip("^$")) for m, rx, _ in self.routes],
+                "controller_routes": ["%s %s" % (m, rx.pattern.strip("^$")) for m, rx, _ in self.routes
+                                      if _roles.route_tier(self.name, m, rx.pattern.strip("^$")) == "controller"]}
 
 
 def module(name, title, **kw):
@@ -141,6 +157,172 @@ def module(name, title, **kw):
     m = Module(name, title, **kw)
     REGISTRY[name] = m
     return m
+
+
+# =========================================================================== sidebar tree (editor overhaul, Phase 1)
+# Nesting is display only: module names and #/<name> links never change, so the Library's "Use in editor" hand-off,
+# saved tabs and bookmarks keep working. A page merged into another later keeps its old link through NAV_REDIRECTS.
+NAV_GROUPS = [
+    ("players", "Players", "Accounts, characters, bags, pets, skills, buffs and checks"),
+    ("monsters", "Monsters", "Every monster: stats and curve, spawns, respawn times, world bosses, Medusa Island"),
+    ("loot", "Loot & drops", "What monsters drop and how often"),
+    ("quests", "Quests & rewards", "Quest rewards, online and login awards, event gifts"),
+    ("world", "World", "NPCs, shops, gates and opening times, events, dungeon entries"),
+    ("server", "Server", "Rates, operations, GM powers and commands"),
+    ("reference", "Reference", "Look things up: every client entry, models and pictures"),
+    ("other", "Other", "Pages not placed in a group yet"),
+]
+NAV_GROUP_KEYS = [k for k, _, _ in NAV_GROUPS]
+# module -> (group, position in the group). A module may pass parent= to common.module() instead.
+NAV_PLACE = {
+    "account_tools": ("players", 10), "accounts": ("players", 11), "character": ("players", 20),
+    "inventory": ("players", 30), "gearstats": ("players", 31), "gear_presets": ("players", 32),
+    "mount_gear": ("players", 33), "favourites": ("players", 34), "pets": ("players", 40),
+    "skills": ("players", 50), "title_giver": ("players", 51), "all_titles": ("players", 52),
+    "buffs": ("players", 60), "buff_tools": ("players", 61), "maxer": ("players", 70),
+    "player_health": ("players", 80), "legality": ("players", 81), "natural": ("players", 82), "guild": ("players", 90),
+    "monsters": ("monsters", 10), "curves": ("monsters", 20), "respawn_tiers": ("monsters", 40),
+    "drops": ("loot", 5), "drop_tiers": ("loot", 30),
+    "quest_rewards": ("quests", 10), "awards": ("quests", 20), "login_awards": ("quests", 30),
+    "npcs": ("world", 10), "npc_dialogue": ("world", 12), "gates": ("world", 20), "events": ("world", 21),
+    "world": ("world", 1), "hub": ("world", 0),
+    "staged": ("server", 5), "rates": ("server", 10), "operations": ("server", 20), "gm_powers": ("server", 30),
+    "gm_console": ("server", 31),
+    "graphics": ("reference", 20),
+}
+# Sub-pages that are sections of a bigger page today (World & content): (group, position, key, title, link, hover).
+NAV_LINKS = [
+    ("monsters", 30, "world/gm", "GM monsters", "#/world/gm", "Add monsters to a map, move or switch off spawns, change one monster's stats."),
+    ("monsters", 50, "world/bosses", "World bosses", "#/world/bosses", "The field bosses and the camp that holds each area bonus."),
+    ("monsters", 60, "world/medusa", "Medusa Island", "#/world/medusa", "Medusa monsters, their drops, the honour table and titles."),
+    ("loot", 10, "world/loot", "Monster loot", "#/world/loot", "What each monster drops: item, chance, quantity, quality, grade, attributes."),
+    ("quests", 40, "world/gifts", "Event gifts", "#/world/gifts", "Give every player, or a group, an item, Silver or Gold."),
+    ("quests", 50, "world/balances", "Crier & awards", "#/world/balances", "Faction Crier prices and the Online Award items (view)."),
+    ("world", 11, "world/npc", "GM NPCs", "#/world/npc", "Place extra NPCs and write their dialogue windows."),
+    ("world", 22, "world/events", "EXP events", "#/world/events", "Double EXP weekends and other EXP boosts with a start and an end."),
+    ("world", 23, "world/calendar", "Calendar", "#/world/calendar", "The realm calendar and reset times."),
+    ("world", 30, "world/instances", "Dungeon entries", "#/world/instances", "Daily entries of Atlantis, Wonderland, Harbor Attack and Medusa."),
+    ("world", 40, "world/shops", "Shops & Mall", "#/world/shops", "Every NPC shop and the Mall with prices; edit them on the NPCs page."),
+    ("server", 40, "world/server", "Server settings", "#/world/server", "The names players see in the server list."),
+    ("reference", 10, "library", "Library", "#/library", "Every entry from your client, in English, with the game's tooltips."),
+]
+# Small headings inside a long group: (group, first position, heading).
+NAV_HEADINGS = []
+# Pages that do one job together: one sidebar entry (the first page, under the group title) and a tab strip on each page.
+# (key, title, [modules in tab order], hover)
+NAV_TABS = [
+    ("accounts", "Accounts", ["accounts", "account_tools"], "Player accounts, and finding characters and items across every account."),
+    ("bags", "Bags & gear", ["inventory", "gearstats", "gear_presets", "mount_gear", "favourites"], "The bag window, gear stats, worn-gear presets, mount gear and favourites."),
+    ("titles", "Titles", ["title_giver", "all_titles"], "Every title and what awards it; grant one, several or all."),
+    ("buffs", "Buffs", ["buffs", "buff_tools"], "Buffs for one online character, or for many at once."),
+    ("checks", "Checks", ["player_health", "legality", "natural"], "Can each character log in, impossible items, and what normal play could not produce."),
+    ("times", "Times & gates", ["gates", "events"], "Who may enter where and when, battlefield times and scheduled notices."),
+    ("maxing", "Max & builds", ["maxer", "maxlab"], "Max a character in one step, and compare level-200 builds against any opponent."),
+    ("gm", "GM powers & commands", ["gm_powers", "gm_console"], "Who is a GM, what a GM may do, and running GM commands."),
+]
+NAV_TAB_OF = {m: t for t in NAV_TABS for m in t[2]}
+NAV_READONLY = ["world", "world/overview", "drops", "world/bosses", "world/balances", "world/shops", "drops/item", "drops/monster",
+                "drops/map", "drops/rarity"]
+NAV_REDIRECTS = {}        # "old/route" -> "new/route", applied by the shell before routing
+
+
+def nav_group_of(m):
+    if m.parent in NAV_GROUP_KEYS:
+        return m.parent
+    return NAV_PLACE.get(m.name, ("other", 0))[0]
+
+
+def nav_tree(mods, load_errors=None):
+    """[{key, title, help, items: [{kind: "module", name, pos} | {kind: "link", key, title, href, help, pos}]}]; every
+    module shown exactly once (the Library page is a link), empty groups left out."""
+    items = {k: [] for k in NAV_GROUP_KEYS}
+    names = {m.name for m in mods}
+    for m in mods:
+        if m.group == "library":
+            continue
+        g = nav_group_of(m)
+        tab = NAV_TAB_OF.get(m.name)
+        if tab:
+            members = [x for x in tab[2] if x in names]
+            if m.name != members[0]:
+                continue                     # one entry per tab group, at its first page's place
+            items[g].append({"kind": "tabs", "key": tab[0], "title": tab[1], "help": tab[3], "modules": members,
+                             "name": m.name, "pos": NAV_PLACE.get(m.name, (g, 1000 + m.order))[1]})
+            continue
+        items[g].append({"kind": "module", "name": m.name, "pos": NAV_PLACE.get(m.name, (g, 1000 + m.order))[1]})
+    for name in sorted(load_errors or {}):
+        if name not in REGISTRY:
+            items["other"].append({"kind": "error", "name": name, "pos": 2000})
+    for g, pos, key, title, href, help_ in NAV_LINKS:
+        items[g].append({"kind": "link", "key": key, "title": title, "href": href, "help": help_, "pos": pos})
+    for g, pos, title in NAV_HEADINGS:
+        if any(i["pos"] >= pos for i in items[g]):
+            items[g].append({"kind": "heading", "title": title, "pos": pos - 0.5})
+    out = []
+    for k, title, help_ in NAV_GROUPS:
+        if any(i["kind"] != "heading" for i in items[k]):
+            out.append({"key": k, "title": title, "help": help_,
+                        "items": sorted(items[k], key=lambda i: (i["pos"], i.get("name") or i.get("key") or ""))})
+    return out
+
+
+# =========================================================================== staged changes: capture points (P1)
+# A page may ask to stage a save instead of applying it ("_stage": {"when": "draft" | "at" | "queue", "at": ISO UTC}).
+# The request runs normally (every check and version guard) up to the first real write; there StageCapture stops it,
+# nothing is written, and modules/staged.py stores the request so it can be replayed later through the same route
+# (the version guard is checked again then). Character edits apply at once, except the Character maxer's, which may be
+# kept back (lane "login": written when applied, seen by the player at the next login; an online character is refused).
+LANES = {"now": "hot", "live": "hot", "hot_reload": "hot", "per_use": "hot", "next_login": "hot", "login": "hot",
+         "game_reload": "hot", "alert_reload": "hot", "after_restart": "restart", "startup": "restart", "new_revision_and_restart": "restart",
+         "next_client_update": "client", "character_login": "login"}
+
+
+class StageCapture(BaseException):     # not Exception: a page's broad "except Exception" must not swallow it
+    def __init__(self, kind, applies, target="", action="", tables=()):
+        super().__init__("staged")
+        self.kind, self.applies, self.target, self.action, self.tables = kind, applies, target, action, list(tables)
+        self.lane = LANES.get(applies, "restart")
+
+
+def staging():
+    return getattr(STAGE, "request", None)
+
+
+def stage_point(kind, applies, target="", action="", tables=()):
+    """Call right before a write: when this request is being staged, stop here (nothing written yet)."""
+    if staging():
+        raise StageCapture(kind, applies, target, action, tables)
+
+
+_WRITE_SQL = re.compile(r"(?:^|;)\s*(?:BEGIN|START\s+TRANSACTION|INSERT|UPDATE|DELETE|TRUNCATE|ALTER|CREATE|DROP|GRANT|REVOKE|"
+                        r"COPY|DO|CALL|MERGE|SELECT\s+pg_notify|NOTIFY)\b", re.I | re.M)
+
+
+def _sql_writes(script):
+    body = re.sub(r"--[^\n]*", "", script)
+    return bool(_WRITE_SQL.search(body))
+
+
+def _stage_write_guard(script):
+    """Backstop (reborn.WRITE_GUARD): a staged save that reaches the database without passing a capture point is
+    stopped here, before psql runs, instead of writing for real."""
+    if staging() and _sql_writes(script):
+        raise StageCapture("db", "after_restart", target="database write", action="save")
+
+
+if R is not None:
+    R.WRITE_GUARD = _stage_write_guard
+
+
+def stage_refuse_action(what="This button runs an action"):
+    """For operations that are not saves (restart the server, reload): refused while a save is being staged."""
+    if staging():
+        raise Refused(what + " at once and cannot be kept back. Choose 'Apply now' first.")
+
+
+def stage_refuse_character():
+    if staging():
+        raise Refused("Character edits apply at once and cannot be staged. Choose 'Apply now' for this save.")
 
 
 # =========================================================================== small helpers
@@ -702,6 +884,7 @@ def plain_note(text):
 APPLIES_TEXT = {
     # glossary.json _meta.applies and write_rules.json legend.applies, in plain words for the chip
     "game_reload": "applies after game-data reload",
+    "alert_reload": "applies within about 10 seconds",
     "now": "applies at the next use", "per_use": "applies at the next use", "hot_reload": "applies within 5 seconds",
     "next_login": "applies at the character's next login", "login": "applies at the character's next login",
     "after_restart": "applies after a server restart", "startup": "applies after a server restart",
@@ -844,6 +1027,8 @@ def mgmt_port(app):
 
 def _http(method, port, path, body=None, timeout=2.0):
     """(status, parsed JSON or text) from the loopback management port. Never sends anywhere but 127.0.0.1."""
+    if method == "POST":
+        stage_point("management", "now", target="game server %s" % path, action="game server call")
     url = "http://127.0.0.1:%d%s" % (int(port), path)
     data = json.dumps(body).encode("utf-8") if body is not None else (b"" if method == "POST" else None)
     req = urllib.request.Request(url, data=data, method=method, headers={"Content-Type": "application/json"} if body is not None else {})
@@ -924,7 +1109,7 @@ def server_status(app):
         except (OSError, urllib.error.URLError, ValueError) as e:
             out["state"], out["detail"] = "down", "management port %s did not answer (%s)" % (port, getattr(e, "reason", e))
     else:
-        out["state"], out["detail"] = "no port", "no management port configured for this database (--rates-mgmt)"
+        out["state"], out["detail"] = "no port", "Game server not connected"
     rb = getattr(app, "reborn", None)
     if rb is not None and rb.live:
         try:
@@ -1094,6 +1279,29 @@ LIVE_FIELDS = {
 }
 MOVE_COLS = ("Map", "Pos_X", "Pos_Z")          # /admin/teleport needs all three
 BAG_SLOTS = 96                                 # kit bag 0..95 (4 pages x 24); round2's item API covers only these
+BAG_PAGE, BAG_PAGES = 24, 4
+
+
+def open_bag_slots(d):
+    """BAGS-RETAIL (2026-11-25): open kit-bag cells = 24 x character_base.bag_num (1-4); d = a dump or a
+    character_base row. Missing / NULL bag_num = 4 pages, as in the server and the database trigger (which refuses a
+    bag row on a locked page). Every editor free-cell picker uses this, never BAG_SLOTS."""
+    b = d
+    if isinstance(d, dict) and "character_base" in d:
+        b = (d.get("character_base") or [{}])[0]
+    pages = (b or {}).get("bag_num")
+    pages = BAG_PAGES if pages is None else max(1, min(BAG_PAGES, int(pages)))
+    return BAG_PAGE * pages
+
+
+def bag_full_text(d, free, needed):
+    """Plain 'no room' message that names locked pages when they are the reason."""
+    n = open_bag_slots(d)
+    text = "the bag has %d free cell%s; %d needed" % (free, "" if free == 1 else "s", needed)
+    if n < BAG_SLOTS:
+        text += (" (only %d of %d bag pages are open, %d cells; open more pages on the character page or with "
+                 "Parcel Stones in game)" % (n // BAG_PAGE, BAG_PAGES, n))
+    return text
 LIVE_RETRIES = 3                               # "busy" (changing maps / logging in): retry, never write the database
 
 
@@ -1158,6 +1366,7 @@ class Ctx:
                     counters (character_items -> character_base.inventory_revision) are added once here.
         expected -> [{"table", "where", "values"}]: 409 if the rows changed since the page read them.
         Returns {"change": <public change record>, "applies", "applies_text"}."""
+        stage_refuse_character()
         rb = self.need_rb()
         cid = int(cid)
         check_fields(fields, advanced)
@@ -1227,6 +1436,9 @@ class Ctx:
         if applies is None:
             ap = [GLOSSARY.rules(t).get("applies") for t in tables]
             applies = "after_restart" if "after_restart" in ap else (next((a for a in ap if a), "now"))
+        if lock_cids:
+            stage_refuse_character()
+        stage_point("rows", applies, target=target, action=action, tables=tables)
         for cid in lock_cids:
             info = online_info(self.app, cid)
             if info["online"]:
@@ -1251,6 +1463,7 @@ class Ctx:
     # ---- live-or-database (the one helper a module needs for an edit that may hit an online character)
     def _live_post(self, path, character, body):
         """POST one round2 call (retries "busy"). Returns (status, doc)."""
+        stage_refuse_character()
         caps = capabilities(self.app)
         payload = dict(body)
         payload["actor"] = "web:%s" % (self.module.name if self.module else "editor")
@@ -1291,6 +1504,7 @@ class Ctx:
           * online otherwise                      -> 423 OnlineRefused naming the columns that need a logout.
         values   {column: new value} (character_base only); expected {column: value the page showed} (409 if changed).
         Returns {"mode": "live"|"database", "change", "applies", "applies_text", "result"}."""
+        stage_refuse_character()
         rb = self.need_rb()
         cid = int(cid)
         if not values:
@@ -1386,6 +1600,7 @@ class Ctx:
           op "move"   p = {from, to}                                (bag slots; the target must be empty)
         Online + advertised -> the running server does it and refreshes the client's bag; offline -> reborn.py's guarded
         item write. Anything else (equipment, warehouse, swaps, attributes) is an offline edit: use char_write."""
+        stage_refuse_character()
         rb = self.need_rb()
         cid = int(cid)
         info = online_info(self.app, cid)
@@ -1440,11 +1655,11 @@ class Ctx:
         if op == "add":
             def build(d):
                 used = {r["slot_index"] for r in d["character_items"] if r["item_location"] == R.LOC_BAG}
-                free = [s for s in range(BAG_SLOTS) if s not in used]
+                free = [s for s in range(open_bag_slots(d)) if s not in used]       # BAGS-RETAIL: open pages only
                 ov = max(1, int(meta.get("overlap") or 1))
                 stacks = [min(ov, qty - i) for i in range(0, qty, ov)]
                 if len(stacks) > len(free):
-                    raise RebornError("the bag has %d free slots; %d needed" % (len(free), len(stacks)))
+                    raise RebornError(bag_full_text(d, len(free), len(stacks)))
                 out = []
                 for slot, n in zip(free, stacks):
                     b = R.op_item(rb, cid, {"location": R.LOC_BAG, "slot": slot, "item": {
@@ -1525,7 +1740,9 @@ def _core(app, method, path, ctx, load_errors):
     head = parts[0]
     if method == "GET" and head in ("", "modules"):
         mods = sorted(REGISTRY.values(), key=lambda m: (m.order, m.name))
-        return {"modules": [m.describe() for m in mods], "load_errors": load_errors}
+        return {"modules": [m.describe() for m in mods], "load_errors": load_errors, "role": current_role(),
+                "nav": nav_tree(mods, load_errors), "redirects": NAV_REDIRECTS,
+                "readonly": NAV_READONLY, "tabs": {t[0]: {"title": t[1], "modules": [m for m in t[2] if m in REGISTRY]} for t in NAV_TABS}}
     if method == "GET" and head == "capabilities":
         return capabilities(app, force=ctx.q("refresh") == "1")
     if method == "GET" and head == "status":
@@ -1605,6 +1822,8 @@ def guarded(fn):
     OnlineRefused 423, reborn errors 400/409."""
     try:
         return 200, fn()
+    except StageCapture as e:
+        return None, e
     except Bad as e:
         return 400, {"error": str(e)}
     except NotFound as e:
@@ -1613,6 +1832,8 @@ def guarded(fn):
         return 403, {"error": str(e), "refused": True}
     except OnlineRefused as e:
         return 423, {"error": str(e), "online": e.info}
+    except NameTaken as e:
+        return 409, {"error": str(e), "name_taken": e.info}
     except Conflict as e:
         return 409, {"error": str(e), "conflict": e.conflicts or [{"table": "*", "row": "*", "what": str(e)}]}
     except RebornConflict as e:
@@ -1621,10 +1842,26 @@ def guarded(fn):
         return 400, {"error": str(e)}
 
 
+STAGEABLE = {"world", "rates", "gates", "events", "npcs", "npc_dialogue", "awards", "login_awards", "gm_powers", "system_alerts",
+             "buff_tools", "curves", "drop_tiers", "respawn_tiers", "drops", "maxer"}
+
+
+def current_role():
+    return getattr(ROLE, "name", None) or "controller"
+
+
+def _require(tier):
+    if not _roles.allowed(current_role(), tier):
+        raise Refused(_roles.REFUSED)
+
+
 def dispatch(app, method, path, query, body, load_errors=None):
     path = path.strip("/")
     CATALOG.rb = app.reborn
+    stage = body.pop("_stage", None) if isinstance(body, dict) else None
     ctx = Ctx(app, method, path, query, body)
+    if stage is not None:
+        return _dispatch_staged(app, method, path, ctx, stage, load_errors)
 
     def run():
         head, _, rest = path.partition("/")
@@ -1636,10 +1873,35 @@ def dispatch(app, method, path, query, body, load_errors=None):
                     continue
                 mm = rx.match(rest)
                 if mm:
+                    _require(_roles.route_tier(head, method, rx.pattern.strip("^$")))
                     return fn(ctx, *mm.groups())
             raise NotFound("module %s has no %s route %r" % (head, method, rest))
+        _require(_roles.core_tier(method, head))
         r = _core(app, method, path, ctx, load_errors or {})
         if r is None:
             raise NotFound("no route %s /api/m/%s" % (method, path))
         return r
     return guarded(run)
+
+
+def _dispatch_staged(app, method, path, ctx, stage, load_errors):
+    """Run a save in staging mode: checks run, the first write is captured, the request is stored (202)."""
+    head = path.partition("/")[0]
+    if method != "POST" or head not in STAGEABLE:
+        return 400, {"error": "This save cannot be staged; choose 'Apply now'."}
+    from . import _staging as SG
+    try:
+        req = SG.check_request(stage)
+    except Bad as e:
+        return 400, {"error": str(e)}
+    STAGE.request = req
+    try:
+        status, obj = dispatch(app, method, path, None, json.loads(json.dumps(ctx.body, default=str)), load_errors)
+    except StageCapture as cap:          # never escapes guarded() (not one of its errors); belt and braces
+        status, obj = None, cap
+    finally:
+        STAGE.request = None
+    if isinstance(obj, StageCapture):
+        item = SG.store(app, path, ctx.body, req, obj, getattr(ACTOR, "name", None))
+        return 202, {"error": SG.message(item), "staged": item}
+    return status, obj                   # a read (preview, check) or a refusal: answered as usual, nothing staged

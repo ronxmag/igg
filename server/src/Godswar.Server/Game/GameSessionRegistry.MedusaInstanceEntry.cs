@@ -146,6 +146,8 @@ internal sealed partial class GameSessionRegistry
 
             var characterIds = party?.MemberCharacterIds.ToArray() ??
                 [leader.CharacterId];
+            // MULTILOGIN D1: one character per account per run (the durable party lease refuses duplicate accounts).
+            characterIds = DropSecondCharactersOfAccountLocked(characterIds, "Medusa");
             if (characterIds.Length is <
                     MedusaIslandPolicy.MinimumPartySize or >
                     MedusaIslandPolicy.MaximumPartySize)

@@ -154,10 +154,12 @@ internal static class Finalise2Rates
             "'Event NPC EXP & Talent' setting multiplies it."),
         new(Finalise2RateKeys.PvpSkills, CombatCategory, "PvP: attack skills on enemy players", "0/1",
             ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 0, "Game/GameSessionRegistry.TrainingDummyDamageSkills.cs",
-            "Lets attack skills hit enemy players. On: instant single-target damage skills work " +
-            "on any player you may attack with a normal hit (other faction, PvP map, outside safe " +
-            "zones, duels). Off: skills cannot target players. Area skills, skills with a cast " +
-            "time and stuns on players are not built yet."),
+            // PVP-FACTION (K, F3, 8 Dec 2026): the old text said area skills, cast times and stuns were not built.
+            "Lets attack skills hit players. On: single-target, cast-time and area skills, class fields and the " +
+            "Stun, Freeze, Silence and Shackle skills work on any player you may hit with a normal attack: the " +
+            "other faction on a PvP map that is switched on, outside safe zones, or anyone outside your party in " +
+            "the Duel Arena ring. Your own faction can only be hit in the ring. Off: only normal attacks can hit " +
+            "players."),
         new(Finalise2RateKeys.SkillDots, CombatCategory, "Bleeding / Electrocuted / Burned from skills", "0/1",
             ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 1, "Game/GameSessionRegistry.SkillDots.cs",
             "Lets skills leave damage over time on monsters. On: Blood Claw, Rage Claw, Thunder, " +
@@ -496,20 +498,63 @@ internal static class Finalise2Rates
         new(Godswar.Server.Application.World.MonsterAttackSwitches.W23NewMaps, MonsterAttackCategory,
             "W23: 2008 attack for monsters on the newer maps", "0/1", ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 1,
             "Application/World/MonsterOverrideSnapshot.cs",
-            "Uses the W23 attack for the 257 monster types on the newer maps (Delphi Forest, the north, Aether Sanctum, Troy, " +
+            "Uses the W23 attack for the monster types on the newer maps (Delphi Forest, the north, Aether Sanctum, Troy, " +
             "Sicily and others): the 2008 attack for their level. On: that attack. Off: the attack they had before W23, " +
-            "including any monster-curve value it replaced. Applies to the next hit; no restart."),
+            "including any monster-curve value it replaced. Applies to the next hit; no restart. " +
+            "Not on monsters with their own attack: Parnitha Port, Thermopylae and the four world bosses added on 25 Nov."),
         new(Godswar.Server.Application.World.MonsterAttackSwitches.W25WorldBosses, MonsterAttackCategory,
             "W25: 2008 attack for world bosses", "0/1", ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 2,
             "Application/World/MonsterOverrideSnapshot.cs",
             "Uses the W25 attack for the world bosses that spawn (Hydra Lord Xausa, Selket and the others): their 2008 " +
-            "attack. On: that attack. Off: the attack they had before W25. Applies to the next hit; no restart."),
+            "attack. On: that attack. Off: the attack they had before W25. Applies to the next hit; no restart. " +
+            "Not on monsters with their own attack: Parnitha Port, Thermopylae and the four world bosses added on 25 Nov."),
         new(Godswar.Server.Application.World.MonsterAttackSwitches.SuggestedLowLevel, MonsterAttackCategory,
             "Suggested: low-level physical normals hurt", "0/1", ServerRateKind.Absolute, 0m, 0m, 1m, 1m, 3,
             "Application/World/MonsterOverrideSnapshot.cs",
             "Raises the attack of physical normal monsters from Lv30 to Lv109 on the newer maps above their 2008 value, " +
             "so a same-level character in plain quality-5 gear loses about 3% of its HP a hit. On: the suggested attack " +
-            "(never lower than today). Off: 2008 values. Applies to the next hit; no restart."),
+            "(never lower than today). Off: 2008 values. Applies to the next hit; no restart. Not on monsters with their own attack: " +
+            "Parnitha Port, Thermopylae and the four world bosses added on 25 Nov."),
+        // MR4 (lead 25 Nov): the 2008 respawn time of the four world bosses MR4 adds; editable, hot.
+        new("world_boss.respawn_minutes_map_3", Godswar.Server.Application.Rates.ServerRateCatalog.EventCategory, "Respawn: Boar King Tomas (minutes)", "minutes", ServerRateKind.Absolute, 180m, 0m, 10080m, 10m, 70,
+            "Game/WorldBossRespawn.cs",
+            "Minutes before Boar King Tomas comes back after a kill (the original game: 3 hours). 0 = the standard world-boss time (12 hours). Applies " +
+            "from its next death; no restart."),
+        new("world_boss.respawn_minutes_map_15", Godswar.Server.Application.Rates.ServerRateCatalog.EventCategory, "Respawn: Centaur Shaikh Hailer (minutes)", "minutes", ServerRateKind.Absolute, 360m, 0m, 10080m, 10m, 71,
+            "Game/WorldBossRespawn.cs",
+            "Minutes before Centaur Shaikh Hailer comes back after a kill (the original game: 6 hours). 0 = the standard world-boss time (12 hours). Applies " +
+            "from its next death; no restart."),
+        new("world_boss.respawn_minutes_map_18", Godswar.Server.Application.Rates.ServerRateCatalog.EventCategory, "Respawn: Lord Barryonyx (minutes)", "minutes", ServerRateKind.Absolute, 390m, 0m, 10080m, 10m, 72,
+            "Game/WorldBossRespawn.cs",
+            "Minutes before Lord Barryonyx comes back after a kill (the original game: 6.5 hours). 0 = the standard world-boss time (12 hours). Applies " +
+            "from its next death; no restart."),
+        new("world_boss.respawn_minutes_map_19", Godswar.Server.Application.Rates.ServerRateCatalog.EventCategory, "Respawn: Giant Alcyoneus (minutes)", "minutes", ServerRateKind.Absolute, 360m, 0m, 10080m, 10m, 73,
+            "Game/WorldBossRespawn.cs",
+            "Minutes before Giant Alcyoneus comes back after a kill (the original game: 6 hours). 0 = the standard world-boss time (12 hours). Applies " +
+            "from its next death; no restart."),
+        // MR5 (lead 25 Nov): 2008 magic damage append for the step monsters; shipped off.
+        new(Godswar.Server.Game.MonsterMagicAppend.SwitchKey, MonsterAttackCategory,
+            "Magic monsters: 2008 damage append", "0/1", ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 6,
+            "Game/MonsterMagicAppend.cs",
+            "Adds the original game's extra magic damage to magic monsters: Lord Barryonyx, Red Dragon Puluo and Evil Treant " +
+            "Falio do twice the damage, and four elites 5 to 10% more. On: that extra damage. Off: their usual damage. Works " +
+            "together with the end-game attack switch. Applies to the next hit; no restart."),
+        // MR2 (the admin mr2: keep the end-game HP, attack stronger too): shipped on at 300% (the admin mr2b, W34).
+        new(Godswar.Server.Game.MonsterEndgameAttack.SwitchKey, MonsterAttackCategory,
+            "End-game attack: Delphi Forest and world bosses hit harder", "0/1", ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 4,
+            "Game/MonsterEndgameAttack.cs",
+            "Makes every monster on Delphi Forest and every world boss hit harder by the percent below, to match their extra " +
+            "HP. On: their attack times that percent. Off: their usual attack. Applies to the next hit; no restart."),
+        new(Godswar.Server.Game.MonsterEndgameAttack.PercentKey, MonsterAttackCategory,
+            "End-game attack percent (only while the switch above is on)", "%", ServerRateKind.Absolute, Godswar.Server.Game.MonsterEndgameAttack.DefaultPercent,
+            100m, 500m, 10m, 5, "Game/MonsterEndgameAttack.cs",
+            "How much harder Delphi Forest's monsters and the world bosses hit while the end-game attack switch is on. " +
+            "100 = no change, 300 = three times as hard. Applies to the next hit; no restart."),
+        // MR1 (the admin mr1 o1, 25 Nov): the 2008 rank step on kill EXP. Off = every monster pays a normal's EXP (before MR1).
+        new(Godswar.Server.Game.MonsterRankExperience.SwitchKey, Godswar.Server.Application.Rates.ServerRateCatalog.CharacterCategory,
+            "Elites and bosses give more EXP (as 2008)", "0/1", ServerRateKind.Absolute, 1m, 0m, 1m, 1m, 11,
+            "Game/MonsterRankExperience.cs",
+            "Elites give 5 times a normal monster's EXP of the same level, and bosses 20 times (below Lv100), 30 times (Lv100-139) or 40 times (Lv140 and up), as in the 2008 server. On: elites and bosses give that much more. Off: elites and bosses give the same as a normal monster of their level. Talent EXP and pet EXP stay the same either way. Applies to the next kill; no restart."),
         // W24 (the admin d148): any faction may talk to any NPC everywhere; off = the original game's own-camp NPCs.
         Switch(Finalise2RateKeys.NpcAllFactions, "NPCs: every NPC talks to both factions", 59,
             "Packets/PacketBuilder.NpcDialog.cs",
@@ -528,6 +573,20 @@ internal static class Finalise2Rates
             "Chooses what the gold boxes can give. 0 = the current contents. 1 = the original " +
             "game's prize lists, with their fixed bonus stats. 2 = both, with even odds between " +
             "the two lists."),
+        // CHEST-GEAR (the admin 26 Nov): Iron Box / Minoan Chest gear rolls 3-4 bonus attributes (profiles chest_*).
+        Switch(Godswar.Server.State.ChestGearAttributes.RateKey, "Iron / Minoan / Pandora box gear: 3-4 bonus stats", 4,
+            "State/ChestGearAttributes.cs",
+            "Gear from an Iron Box, Minoan Chest or Pandora Box rolls 3 or 4 bonus stats that suit the opener's class, " +
+            "with a quality and grade set per box (table loot_roll_profiles, rows chest_*). On: as described. " +
+            "Off: the plain item with no bonus stats, as before. Applies to the next box opened; no restart."),
+        // BOXES-TIER (the admin la3b o1): box contents by tier (Class Suit gear, gems, Holy Boxes, Laurels in the top boxes).
+        Switch(Godswar.Server.State.GiftPackPolicy.BoxTierRateKey, "Iron / Minoan / Pandora boxes: tier contents", 4,
+            "State/GiftPackPolicy.BoxTiers.cs",
+            "What the 15 Iron Boxes, Minoan Chests and Pandora Boxes give. On: the tier lists of 28 Nov: Lv1-104 boxes " +
+            "keep their gear with better gems, dust and EXP potions; Rare boxes give Class Suit I-II gear, Holy Boxes, " +
+            "Talent Stones and Morning Dew; the top boxes (Iron Box, Minoan Chest, Pandora Box, Lv140+) give Class Suit " +
+            "III-IV gear, Level 4-5 gems and rarely Valour Laurels or a Golden Gem. Off: the contents of 31 Oct. " +
+            "Applies to the next box opened; no restart."),
         // FINALISE2b (F-121): OFF by default. Turn on only after client 1.4.2 (Quest.xml MaxLevel 200) is published:
         // with it on, an npc that gives one of these quests opens its quest window for Lv141-200 players.
         new(Finalise2RateKeys.QuestCapsTo200, Category, "Quests capped 121-140 open to Lv200", "0/1",

@@ -17,7 +17,8 @@ internal static partial class Program
         try
         {
             var definition =
-                GameplayContentTestFixtures.Runtime.WorldBosses.Definitions[0];
+                GameplayContentTestFixtures.Runtime.WorldBosses.Definitions
+                    .First(d => Godswar.Server.Game.WorldBossRespawn.Override(d.MapId) is null);   // MR4 bosses use their own time
             var killedAt = new DateTimeOffset(
                 2026,
                 7,

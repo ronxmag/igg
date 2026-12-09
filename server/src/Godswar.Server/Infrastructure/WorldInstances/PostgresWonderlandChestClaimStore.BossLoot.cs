@@ -32,7 +32,8 @@ internal sealed partial class PostgresWonderlandChestClaimStore
                 first.Subject.AccountId, first.Subject.CharacterId, 30, token))
             return Failure(WonderlandChestClaimStatus.OwnershipLost);
         var bag = await ReadBagAsync(connection, transaction, first.Subject.CharacterId, token);
-        var plan = PlanRewards(bag, rewards);
+        var plan = PlanRewards(bag, rewards, await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(
+            connection, transaction, first.Subject.CharacterId, token)); // BAGS-RETAIL
         if (plan is null) return Failure(WonderlandChestClaimStatus.InventoryFull);
         var mutations = await ApplyRewardsAsync(connection, transaction, first.Subject.CharacterId, bag, plan, token);
         var next = revision.Value + 1;

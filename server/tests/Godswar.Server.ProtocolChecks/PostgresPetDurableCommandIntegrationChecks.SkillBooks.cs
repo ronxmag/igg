@@ -191,16 +191,14 @@ internal static partial class
                             Guid.NewGuid(),
                             correlation.ConnectionId),
                         SkillBookSlot - 1))));
+        // PET-ANY-SKILL: another species' book is no longer refused for the species; whatever the result
+        // (a tier gap or Trait need may still refuse it), it is never PetSkillBookWrongSpecies.
         Check.True(
-            rejected is
-            {
-                Disposition:
-                    PetDurableExecutionDisposition.TerminalRejected,
-                Receipt.Status:
-                    PetDurableReceiptStatus.PetSkillBookWrongSpecies
-            } &&
-            await ReadItemStackAsync(dataSource, wrongSpeciesInstance) == 2,
-            "wrong-species packet selection is rejected without consuming its exact bag item");
+            rejected.Receipt?.Status !=
+                PetDurableReceiptStatus.PetSkillBookWrongSpecies &&
+            (rejected.Disposition != PetDurableExecutionDisposition.TerminalRejected ||
+             await ReadItemStackAsync(dataSource, wrongSpeciesInstance) == 2),
+            "another species' book is not refused for the species (a refusal for another reason keeps the item)");
         await AssertPlatypusFocusActivationAsync(
             executor,
             dataSource,

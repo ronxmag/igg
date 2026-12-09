@@ -9,6 +9,9 @@ internal sealed class ConnectionAdmission : IConnectionAdmission
     private readonly Dictionary<IpAddressKey, int> _unauthenticatedByAddress = [];
     private readonly Dictionary<NetworkPrefixKey, int> _unauthenticatedByPrefix = [];
     private readonly ConnectionAdmissionOptions _options;
+    // NODELETE (the admin 26 Nov, multi-login): the pre-login per-IP limit can come from a hot source (server_rates
+    // network.prelogin_per_ip), read at every admission check. Null = the configured option, as before.
+    private readonly Func<int>? _perIpLimitSource;
     private int _activeConnections;
     private int _unauthenticatedConnections;
     private int _loginActiveConnections;
@@ -18,9 +21,45 @@ internal sealed class ConnectionAdmission : IConnectionAdmission
     private bool _draining;
 
     public ConnectionAdmission(ConnectionAdmissionOptions options)
+        : this(options, perIpLimitSource: null)
+    {
+    }
+
+    public ConnectionAdmission(
+        ConnectionAdmissionOptions options,
+        Func<int>? perIpLimitSource)
     {
         options.Validate();
         _options = options;
+        _perIpLimitSource = perIpLimitSource;
+    }
+
+    /// <summary>
+    /// The per-IP limit for connections that have not logged in yet, as it applies right now: the hot source when one
+    /// was given (clamped to 1 .. the per-prefix limit, so it can never be looser than the prefix rule), otherwise
+    /// the configured option. A source that throws falls back to the option.
+    /// </summary>
+    public int CurrentUnauthenticatedPerIpLimit
+    {
+        get
+        {
+            if (_perIpLimitSource is null)
+            {
+                return _options.MaxUnauthenticatedConnectionsPerIp;
+            }
+
+            int value;
+            try
+            {
+                value = _perIpLimitSource();
+            }
+            catch (Exception)
+            {
+                return _options.MaxUnauthenticatedConnectionsPerIp;
+            }
+
+            return Math.Clamp(value, 1, _options.MaxUnauthenticatedConnectionsPerPrefix);
+        }
     }
 
     public bool TryAcquire(
@@ -44,6 +83,7 @@ internal sealed class ConnectionAdmission : IConnectionAdmission
         }
 
         var prefixKey = NetworkPrefixKey.FromAddress(addressKey);
+        var perIpLimit = CurrentUnauthenticatedPerIpLimit;
 
         lock (_gate)
         {
@@ -66,7 +106,7 @@ internal sealed class ConnectionAdmission : IConnectionAdmission
             }
 
             var addressCount = GetCount(_unauthenticatedByAddress, addressKey);
-            if (addressCount >= _options.MaxUnauthenticatedConnectionsPerIp)
+            if (addressCount >= perIpLimit)
             {
                 rejection = ConnectionAdmissionRejection.PerIpLimit;
                 return false;

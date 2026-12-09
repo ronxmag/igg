@@ -267,8 +267,16 @@ internal sealed class ManagementHttpServer
                 "/npc-content" => await NpcContentResponseAsync(NpcContentOverrides.DescribeHook, cancellationToken),
                 "/event-content" => await NpcContentResponseAsync(NpcContentOverrides.DescribeEventsHook, cancellationToken),
                 "/gate-content" => await NpcContentResponseAsync(NpcContentOverrides.DescribeGatesHook, cancellationToken), // FINALISE2
+                // MONSTER-CURVES: the loaded curves, their revision and the reload count (loopback only).
+                "/monsters/curves" => Godswar.Server.Infrastructure.WorldContent.MonsterCurveRuntime.DescribeHook is { } describeCurves
+                    ? FixedResponse(200, "OK", Encoding.UTF8.GetBytes(describeCurves()))
+                    : FixedResponse(503, "Service Unavailable", UnavailableJson),
+                // IG2: the System alerts catalogue and the settings now live (loopback only).
+                "/admin/system-alerts" => Godswar.Server.Infrastructure.SystemAlerts.SystemAlertRuntime.DescribeHook is { } describeAlerts
+                    ? FixedResponse(200, "OK", Encoding.UTF8.GetBytes(describeAlerts()))
+                    : FixedResponse(503, "Service Unavailable", UnavailableJson),
                 // ROUND2: what the live-edit endpoints support.
-                "/admin/capabilities" or "/admin/buffs/catalog" => await AdminResponseAsync(
+                "/admin/capabilities" or "/admin/buffs/catalog" or "/admin/world-bosses" => await AdminResponseAsync( // IG3: world bosses
                     request,
                     cancellationToken),
                 _ => FixedResponse(
@@ -283,6 +291,42 @@ internal sealed class ManagementHttpServer
         if (request.Method == "POST" && request.Path == "/npc-content/reload")
         {
             return await NpcContentResponseAsync(NpcContentOverrides.ReloadHook, cancellationToken);
+        }
+
+        // MONSTER-CURVES: re-read monster_curves and the GM monster tables now (loopback only, no body).
+        if (request.Method == "POST" && request.Path == "/monsters/reload")
+        {
+            var monsterReload = Godswar.Server.Infrastructure.WorldContent.MonsterCurveRuntime.ReloadHook;
+            if (monsterReload is null)
+            {
+                return FixedResponse(503, "Service Unavailable", UnavailableJson);
+            }
+            var (status, json) = await monsterReload(request.Body, cancellationToken);
+            return FixedResponse(status, status switch
+            {
+                200 => "OK",
+                400 => "Bad Request",
+                409 => "Conflict",
+                422 => "Unprocessable Content",
+                _ => "Service Unavailable"
+            }, Encoding.UTF8.GetBytes(json + "\n"));
+        }
+
+        // IG2: re-read system_alert_settings now (loopback only, no body).
+        if (request.Method == "POST" && request.Path == "/system-alerts/reload")
+        {
+            var alertReload = Godswar.Server.Infrastructure.SystemAlerts.SystemAlertRuntime.ReloadHook;
+            if (alertReload is null)
+            {
+                return FixedResponse(503, "Service Unavailable", UnavailableJson);
+            }
+            var (status, json) = await alertReload(cancellationToken);
+            return FixedResponse(status, status switch
+            {
+                200 => "OK",
+                422 => "Unprocessable Content",
+                _ => "Service Unavailable"
+            }, Encoding.UTF8.GetBytes(json + "\n"));
         }
 
         if (request.Method == "POST" && request.Path == "/rates/reload")

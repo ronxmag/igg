@@ -32,14 +32,61 @@
 .gw-mod-curves .gw-cv-pts { width: 100%; max-width: 420px; }
 @media (max-width: 900px) { .gw-mod-curves .gw-cv-graphs { grid-template-columns: 1fr; } }
 
-/* Atlantis / Wonderland HP % and damage % sliders */
-.gw-cv-tile.slider { cursor: pointer; }
-.gw-cv-sliders { margin: 12px 0; padding: 10px 12px; border: 1px solid var(--line, #444); border-radius: 6px; }
-.gw-cv-slgrid { display: grid; gap: 6px; }
-.gw-cv-slrow { display: grid; grid-template-columns: minmax(180px, 1.4fr) 1fr 1fr; gap: 10px; align-items: center; padding: 4px 0;
-  border-bottom: 1px solid var(--line, #333); }
-.gw-cv-slcell { display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-.gw-cv-slcell input[type=range] { flex: 1; min-width: 80px; }
-.gw-cv-slcell input[type=number] { width: 70px; }
-.gw-cv-slcell input.changed { outline: 1px solid var(--accent, #e0b050); }
-@media (max-width: 700px) { .gw-cv-slrow { grid-template-columns: 1fr; } }
+/* monster workbench (MONSTERS-SPEC step 2) */
+.gw-mod-curves .gw-wb-pick > summary { cursor: pointer; margin: 6px 0; }
+.gw-mod-curves .gw-wb-controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 8px 0; }
+.gw-mod-curves .gw-wb-tabs, .gw-mod-curves .gw-wb-groups { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.gw-mod-curves .gw-wb-tabs .on, .gw-mod-curves .gw-wb-groups .on { outline: 2px solid #f5c542; }
+.gw-mod-curves .gw-cv-svg .curve.follow { stroke-dasharray: 6 4; opacity: .7; }
+.gw-mod-curves .gw-cv-svg .after.fixed { fill: none; stroke: #8fb3c8; stroke-width: 1.5; }
+.gw-mod-curves .gw-wb-legend .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; vertical-align: middle; }
+.gw-mod-curves .gw-wb-legend .dot.before { background: #6c7a83; }
+.gw-mod-curves .gw-wb-legend .dot.after { background: #f5c542; }
+.gw-mod-curves .gw-wb-legend .dot.fixed { border: 1.5px solid #8fb3c8; }
+.gw-mod-curves .gw-wb-table table { width: 100%; }
+.gw-mod-curves .gw-wb-table tr.changed td:nth-child(6) { color: #f5c542; font-weight: bold; }
+.gw-mod-curves .gw-wb-save { position: sticky; bottom: 0; background: #0b141a; padding: 6px 0; z-index: 2; border-top: 1px solid #22394a; }
+.gw-mod-curves .gw-cv-svg .mark { stroke: #8fb3c8; stroke-width: 2; }
+.gw-mod-curves .gw-cv-svg.locked { opacity: .45; }
+.gw-mod-curves .gw-cv-tname .gw-chip { display: inline-block; margin-left: 6px; }
+.gw-mod-curves .gw-cv-svg .same { fill: #c9d4db; opacity: .85; }
+.gw-mod-curves .gw-cv-svg .same.boss { fill: #ff6b5e; r: 6; }
+.gw-mod-curves .gw-cv-svg .same.fixed { fill: none; stroke: #8fb3c8; stroke-width: 1.5; }
+.gw-mod-curves .gw-wb-legend .dot.same { background: #c9d4db; }
+.gw-mod-curves select { background: #0f1b22; color: #e6eef3; border: 1px solid #2e5468; border-radius: 3px; padding: 2px 4px; }
+
+/* E2: compare two maps, test character */
+.gw-mod-curves .gw-cv-svg .ref { fill: none; stroke: #e6eef3; stroke-width: 1.4; }
+.gw-mod-curves .gw-cv-svg .refcurve { fill: none; stroke: #9aa7b0; stroke-width: 2; stroke-dasharray: 5 4; }
+.gw-mod-curves .gw-wb-legend .dot.ref { background: none; border: 1.4px solid #e6eef3; border-radius: 0; transform: rotate(45deg); width: 7px; height: 7px; }
+.gw-mod-curves .gw-wb-cmpbox { margin: 10px 0 56px; }
+.gw-mod-curves .gw-wb-cmpt th, .gw-mod-curves .gw-wb-cmpt td { padding: 3px 12px; white-space: nowrap; }
+.gw-mod-curves .gw-wb-cmp { margin-left: auto; }
+.gw-mod-curves .gw-wb-cmpt td.warn, .gw-mod-curves .gw-cv-build .warn { color: #f5c542; }
+.gw-mod-curves .gw-cv-build { border-top: 1px solid #22394a; margin-top: 14px; padding-top: 6px; }
+.gw-mod-curves .gw-cv-bform { gap: 8px 16px; }
+.gw-mod-curves .gw-cv-n { width: 56px; background: #0f1b22; color: #e6eef3; border: 1px solid #2e5468; border-radius: 3px; }
+.gw-mod-curves .gw-cv-hits { margin-top: 14px; }
+.gw-mod-curves .gw-cv-bres details { margin: 6px 0; }
+.gw-mod-curves .gw-wb-cmpbox .gw-ok { color: #8fd48f; }
+/* round 9: the damage tables fit 1400 px (monster names wrap, tighter cells) */
+.gw-mod-curves .gw-dc-t th, .gw-mod-curves .gw-dc-t td { padding: 3px 4px; }
+.gw-mod-curves .gw-dc-t td:first-child { white-space: normal; min-width: 120px; max-width: 170px; }
+.gw-mod-curves .gw-dc-t td.num { white-space: normal; }
+.gw-mod-curves .gw-dc-t td:nth-child(2) { max-width: 120px; }
+.gw-mod-curves .gw-dc-t th { white-space: normal; }
+/* E3: hand edits */
+.gw-mod-curves .gw-cv-svg .hand { stroke: #ff9f43; stroke-width: 2; }
+.gw-mod-curves tr.gw-cv-pick { cursor: pointer; }
+.gw-mod-curves tr.gw-cv-pick:hover td { background: #13242e; }
+.gw-mod-curves .gw-cv-handbox { margin: 10px 0; }
+.gw-mod-curves .gw-cv-hand { border: 1px solid #2e5468; padding: 8px; background: #0f1b22; }
+.gw-mod-curves .gw-cv-hand .gw-chip.hand { border-color: #ff9f43; color: #ff9f43; }
+.gw-mod-curves .gw-cv-hin { width: 110px; background: #0b141a; color: #e6eef3; border: 1px solid #2e5468; border-radius: 3px; padding: 2px 4px; }
+.gw-mod-curves .gw-cv-hin.locked { background: repeating-linear-gradient(135deg, #1a2228 0 6px, #141b20 6px 12px); color: #7d8c96; border-style: dashed; cursor: not-allowed; }
+.gw-mod-curves .gw-cv-hand p.ok { color: #8fd18f; }
+.gw-mod-curves .gw-cv-svg circle.hand { stroke: #ff9f43 !important; stroke-width: 2.2 !important; }
+.gw-mod-curves .gw-chip.hand { border-color: #ff9f43; color: #ff9f43; }
+.gw-mod-curves .gw-cv-handbox { padding-bottom: 56px; }
+.gw-mod-curves .gw-chip + .gw-chip { margin-left: 4px; }
+.gw-mod-curves .gw-cv-hand p.warn.gw-cv-reading { color: #ffb347; font-weight: 600; }

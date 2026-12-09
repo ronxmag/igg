@@ -33,7 +33,7 @@ M = common.module(
     icon={"sprite": 1063},
     order=27,
     status="ready",
-    description="The daily Online Award (Athens_132 / Sparta_132 'online reward'): which items it gives. "
+    description="The daily Online Award (the 'online reward' NPC in Athens and Sparta): which items it gives. "
                 "Each save is a new version; it reaches players after a server restart.",
     needs_character=False,
 )

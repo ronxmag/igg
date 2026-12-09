@@ -125,7 +125,6 @@ internal sealed partial class PostgresGameStore
                 FROM character_base character
                 WHERE character.account_id = @accountId
                   AND character.server_id = @realmId
-                  AND character.character_slot = @characterSlot
                   AND character.name = @name
                   AND character.lifecycle_state = 'active'
                   AND character.checkpoint_owner_id IS NULL
@@ -160,9 +159,7 @@ internal sealed partial class PostgresGameStore
             """;
         command.Parameters.AddWithValue("accountId", accountId);
         command.Parameters.AddWithValue("realmId", realmId.Value);
-        command.Parameters.AddWithValue(
-            "characterSlot",
-            CharacterLifecyclePolicy.SingleCharacterSlot);
+        // MULTICHAR: any slot; the active name is unique (ux_character_base_active_name_ci), so the name picks one.
         command.Parameters.AddWithValue("name", characterName);
         command.Parameters.AddWithValue(
             "deletedAt",

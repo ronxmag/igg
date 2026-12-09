@@ -41,6 +41,25 @@ internal static partial class PacketBuilder
         uint objectId,
         FashionAppearanceCatalog? fashionAppearances)
     {
+        var packet = EquipmentVisualRefreshBody(character, objectId, fashionAppearances);
+        // DEER-HORN-FASHION: after both branches (so it also replaces a fashion outfit's own cap part), a Deer Horn in
+        // the Tool cell draws the reindeer head 9000 at index 0 while item.deer_horn_fashion is on and Fashion is shown.
+        // Look only: the equipped helmet, its stats and every other payload stay real.
+        if (Godswar.Server.Application.Items.DeerHornFashion.ShowsLook(character))
+        {
+            BinaryPrimitives.WriteUInt32LittleEndian(
+                packet.AsSpan(16 + (Godswar.Server.Application.Items.DeerHornFashion.LookIndex * sizeof(uint)), sizeof(uint)),
+                Godswar.Server.Application.Items.DeerHornFashion.LookItemId);
+        }
+
+        return packet;
+    }
+
+    private static byte[] EquipmentVisualRefreshBody(
+        GameCharacter character,
+        uint objectId,
+        FashionAppearanceCatalog? fashionAppearances)
+    {
         var packet = new byte[64];
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0, 2), (ushort)packet.Length);
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(2, 2), 0x27D9);
@@ -152,6 +171,12 @@ internal static partial class PacketBuilder
             // callers do not explicitly project a mode.
             packet[PlayerWorldPkModeOffset] = pkMode.Value;
         }
+        else if (Godswar.Server.Game.PlayerPkModeProjection.For(character) is { } projectedPkMode)
+        {
+            // DUEL-ARENA: Team PK mode for a player on the arena map (see DuelArenaPkMode).
+            // FACTION-PVP: Peace 1 / protected 5 on the open field maps while pvp.open_world is on.
+            packet[PlayerWorldPkModeOffset] = projectedPkMode;
+        }
 
         // Native 0x2725 rejects a remote player when this map differs from the
         // local player's current map. The captured template came from map 0,
@@ -216,7 +241,7 @@ internal static partial class PacketBuilder
         var packet = BuildPetWorldPresence(
             checked((uint)pet.PetId),
             ownerObjectId);
-        packet[12] = checked((byte)pet.SpeciesId);
+        packet[12] = PetWardrobeLooks.DisplaySpecies(pet); // WARDROBE-JADES: observers draw the borrowed look
         packet[13] = pet.Sex;
         packet[14] = checked((byte)pet.Level);
         PacketText.WriteFixedAscii(packet.AsSpan(32, 32), pet.Name);
@@ -246,6 +271,7 @@ internal static partial class PacketBuilder
     // stores the two caps on the player object and recomputes that player's weapon and armour rank effects; an
     // unpatched client reads only the first 80 bytes.
     public const uint PlayerTitleRankDisplayMarker = 0x4B525747; // "GWRK"
+    public const int PlayerTitleInfoShowTitleOffset = 73; // O56: body+0x45, the show-title flag
 
     public static byte[] PlayerTitleInfo(GameCharacter character, uint objectId)
     {
@@ -267,7 +293,7 @@ internal static partial class PacketBuilder
         //                           reads for its Union row;
         //   body+0x44 (byte)     -> object+0xA34, the "this player is in a guild"
         //                           flag;
-        //   body+0x45 (byte)     -> object+0x9A0;
+        //   body+0x45 (byte)     -> object+0x9A0, the show-title flag (O56);
         //   body+0x46 (byte)     -> object+0x2A0, the duty the target window prints
         //                           as "G%d";
         //   body+0x48 (dword)    -> object+0x99C, the selected title id.
@@ -279,6 +305,10 @@ internal static partial class PacketBuilder
             !string.IsNullOrEmpty(guildPanel.GuildName);
         PacketText.WriteFixedAscii(packet.AsSpan(8, 64), guildPanel.GuildName);
         packet[72] = hasGuild ? (byte)1 : (byte)0;
+        // O56: body+0x45 -> object+0x9A0 is the "has a title to show" flag. The client draws another player's
+        // overhead title only when it is set (0x46d1ec; also 0x4a3d33, 0x4a7990, 0x4a79b4), and its own Change/Hide
+        // code sets/clears it for the local avatar only (0x555417 / 0x5544d6). Left at 0, observers never drew it.
+        packet[PlayerTitleInfoShowTitleOffset] = character.SelectedTitleId != 0 ? (byte)1 : (byte)0;
         packet[74] = guildPanel.Duty;
         // The selected title ID is the final dword of the native 80-byte packet.
         BinaryPrimitives.WriteUInt32LittleEndian(

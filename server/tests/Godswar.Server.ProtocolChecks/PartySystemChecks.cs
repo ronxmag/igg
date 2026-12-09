@@ -66,8 +66,9 @@ internal static class PartySystemChecks
                 Check.True(
                     invitation.Status == PartyOperationStatus.Applied,
                     $"party invitation {index}");
+                Check.True(invitation.Deliveries.Count == 2, $"party invitation {index}: invite frame + envelope hint"); // PARTY-INVITE pi1
                 CheckInvitePacket(
-                    invitation.Deliveries.Single().Packet,
+                    invitation.Deliveries[0].Packet,
                     players[0],
                     players[index]);
 
@@ -88,6 +89,169 @@ internal static class PartySystemChecks
             CheckFiveMemberLimit(registry, players, now);
             CheckLeaderAuthority(registry, players);
             CheckInvitationExpiry(registry, players, now);
+        }
+        finally
+        {
+            foreach (var player in players)
+            {
+                registry.Remove(player.Session);
+                await player.Session.DisposeAsync();
+            }
+        }
+
+        await CheckInviterNoticesAsync();
+    }
+
+    // O27: the inviter hears about a refusal, a timeout, an offline name, a
+    // target already in a party, a full party and a non-leader invite; each is
+    // one personal game-log line (10038 channel 1), never a dialog.
+    private static async Task CheckInviterNoticesAsync()
+    {
+        await using var registry = new GameSessionRegistry();
+        var players = Enumerable.Range(0, 7)
+            .Select(CreatePlayer)
+            .ToArray();
+        var now = new DateTimeOffset(2026, 12, 2, 9, 0, 0, TimeSpan.Zero);
+        try
+        {
+            foreach (var player in players)
+            {
+                registry.JoinMap(
+                    player.Session,
+                    player.Character.AccountId,
+                    player.Character,
+                    player.ObjectId);
+            }
+            var a = players[0];
+            var b = players[1];
+            var c = players[2];
+
+            static void ExpectNotice(
+                PartyOperationResult result,
+                PartyOperationStatus status,
+                ClientSession recipient,
+                string text,
+                string label)
+            {
+                Check.True(result.Status == status, $"{label}: status {result.Status}");
+                Check.Equal(1, result.Deliveries.Count, $"{label}: one notice");
+                Check.True(
+                    ReferenceEquals(result.Deliveries[0].Recipient, recipient),
+                    $"{label}: notice goes to the actor");
+                Check.True(
+                    result.Deliveries[0].Packet.AsSpan().SequenceEqual(
+                        PacketBuilder.PersonalGameLog(text)),
+                    $"{label}: notice is \"{text}\"");
+            }
+
+            // Refusal.
+            var invite = registry.InvitePartyMember(a.Session, a.Character.Name, b.Character.Name, now);
+            Check.True(invite.Invitation is not null, "an applied invite carries its timeout ticket");
+            // PARTY-INVITE pi1: two minutes to answer, and the invitee gets the envelope hint after the invite frame.
+            Check.True(invite.Invitation!.ExpiresAt == now.AddMinutes(2), "an invitation lasts two minutes");
+            Check.True(
+                invite.Deliveries.Count == 2 &&
+                ReferenceEquals(invite.Deliveries[0].Recipient, b.Session) &&
+                ReferenceEquals(invite.Deliveries[1].Recipient, b.Session) &&
+                invite.Deliveries[1].Packet.AsSpan().SequenceEqual(PacketBuilder.PersonalGameLog(
+                    $"{a.Character.Name} invited you to a party: click the blinking envelope under the minimap to answer (2 minutes).")),
+                "the invitee gets the invite frame, then the envelope hint");
+            ExpectNotice(
+                registry.RejectPartyInvite(b.Session, a.Character.Name, b.Character.Name, now.AddSeconds(5)),
+                PartyOperationStatus.Applied,
+                a.Session,
+                $"{b.Character.Name} declined your party invitation.",
+                "refusal");
+            Check.True(
+                registry.ExpirePartyInvitation(invite.Invitation!, now.AddMinutes(3)) is null,
+                "a refused invitation does not also time out");
+
+            // Offline / unknown name.
+            ExpectNotice(
+                registry.InvitePartyMember(a.Session, a.Character.Name, "Nobody", now),
+                PartyOperationStatus.TargetUnavailable,
+                a.Session,
+                "Nobody is not online or cannot be reached.",
+                "offline target");
+            ExpectNotice(
+                registry.InvitePartyMember(a.Session, a.Character.Name, "Bad\u0001Name", now),
+                PartyOperationStatus.TargetUnavailable,
+                a.Session,
+                "That player is not online or cannot be reached.",
+                "control bytes in the name fall back to generic text");
+
+            // Timeout: the lazy prune of a later call must not swallow it.
+            var timed = registry.InvitePartyMember(a.Session, a.Character.Name, b.Character.Name, now);
+            Check.True(
+                registry.ExpirePartyInvitation(timed.Invitation!, now.AddSeconds(90)) is null,
+                "the timer does nothing before the deadline");
+            registry.InvitePartyMember(c.Session, c.Character.Name, players[3].Character.Name, now.AddMinutes(4));
+            ExpectNotice(
+                registry.AcceptPartyInvite(b.Session, a.Character.Name, b.Character.Name, now.AddMinutes(4)),
+                PartyOperationStatus.InvitationMissing,
+                b.Session,
+                "The party invitation has expired.",
+                "late accept");
+            Check.True(
+                registry.RejectPartyInvite(b.Session, a.Character.Name, b.Character.Name, now.AddMinutes(4))
+                    .Deliveries.Count == 0,
+                "a late refusal sends nothing (the timeout line covers it)");
+            var unanswered = registry.ExpirePartyInvitation(timed.Invitation!, now.AddMinutes(4));
+            Check.True(
+                unanswered is not null &&
+                ReferenceEquals(unanswered.Recipient, a.Session) &&
+                unanswered.Packet.AsSpan().SequenceEqual(PacketBuilder.PersonalGameLog(
+                    $"{b.Character.Name} did not answer your party invitation.")),
+                "an unanswered invitation tells the inviter once");
+            Check.True(
+                registry.ExpirePartyInvitation(timed.Invitation!, now.AddMinutes(5)) is null,
+                "the timeout line is sent only once");
+
+            // Re-invite race: the first timer must not cancel the second invite.
+            var first = registry.InvitePartyMember(a.Session, a.Character.Name, b.Character.Name, now.AddMinutes(10));
+            var second = registry.InvitePartyMember(a.Session, a.Character.Name, b.Character.Name, now.AddMinutes(11));
+            Check.True(
+                registry.ExpirePartyInvitation(first.Invitation!, now.AddMinutes(12.2)) is null,
+                "a replaced invitation's timer stays silent");
+            Check.True(
+                registry.AcceptPartyInvite(b.Session, a.Character.Name, b.Character.Name, now.AddMinutes(12.2)).Status ==
+                    PartyOperationStatus.Applied,
+                "the newer invitation can still be accepted");
+
+            // Already in a party (b is now in a's party), full party, not leader.
+            ExpectNotice(
+                registry.InvitePartyMember(c.Session, c.Character.Name, b.Character.Name, now.AddMinutes(13)),
+                PartyOperationStatus.AlreadyInParty,
+                c.Session,
+                $"{b.Character.Name} is already in a party.",
+                "target already in a party");
+            ExpectNotice(
+                registry.InvitePartyMember(b.Session, b.Character.Name, c.Character.Name, now.AddMinutes(13)),
+                PartyOperationStatus.NotLeader,
+                b.Session,
+                "Only the party leader can invite players.",
+                "non-leader invite");
+            for (var index = 2; index < PartyProtocol.MaximumMembers; index++)
+            {
+                registry.InvitePartyMember(a.Session, a.Character.Name, players[index].Character.Name, now.AddMinutes(14));
+                Check.True(
+                    registry.AcceptPartyInvite(
+                        players[index].Session,
+                        a.Character.Name,
+                        players[index].Character.Name,
+                        now.AddMinutes(14)).Status == PartyOperationStatus.Applied,
+                    $"fill party member {index}");
+            }
+            ExpectNotice(
+                registry.InvitePartyMember(a.Session, a.Character.Name, players[6].Character.Name, now.AddMinutes(15)),
+                PartyOperationStatus.PartyFull,
+                a.Session,
+                "Your party is full.",
+                "full party");
+            Check.True(
+                registry.InvitePartyMember(a.Session, a.Character.Name, a.Character.Name, now.AddMinutes(15))
+                    .Deliveries.Count == 0,
+                "inviting yourself stays silent");
         }
         finally
         {
@@ -128,8 +292,14 @@ internal static class PartySystemChecks
                 players[0].Character.Name,
                 players[1].Character.Name));
         var invitedPackets = players[1].Transport.ReadLegacyPackets();
+        // PARTY-INVITE pi1: the invite frame, then the game-log envelope hint.
+        Check.True(
+            invitedPackets.Count == 2 &&
+            invitedPackets[1].AsSpan().SequenceEqual(PacketBuilder.PersonalGameLog(
+                $"{players[0].Character.Name} invited you to a party: click the blinking envelope under the minimap to answer (2 minutes).")),
+            "the invited client gets the invite frame and then the envelope hint on the wire");
         CheckInvitePacket(
-            invitedPackets.Single(),
+            invitedPackets[0],
             players[0],
             players[1]);
 
@@ -319,6 +489,22 @@ internal static class PartySystemChecks
             uint.MaxValue,
             ReadMemberObjectId(leaderPacket, 2),
             "unused party records use the native empty sentinel");
+        // PARTY-FIXES: every member's class reaches the client's own field for that record.
+        foreach (var packet in new[] { leaderPacket, memberPacket })
+        {
+            Check.Equal(
+                players[0].Character.Profession,
+                ReadMemberProfession(packet, 0),
+                "party refresh leader class sits at record +16");
+            Check.Equal(
+                players[1].Character.Profession,
+                ReadMemberProfession(packet, 1),
+                "party refresh teammate class sits at record +80");
+            Check.Equal(
+                players[1].Character.Name,
+                ReadMemberName(packet, 1),
+                "party refresh teammate name starts at record +16");
+        }
     }
 
     private static void CheckFiveMemberLimit(
@@ -470,10 +656,14 @@ internal static class PartySystemChecks
                 4 + index * PartyProtocol.RefreshMemberBytes + 92,
                 sizeof(float)));
 
+    // PARTY-FIXES: record 0 (leader) is class +16, name +17; records 1-4 are name +16..79, class +80.
     private static string ReadMemberName(byte[] packet, int index) =>
         ReadName(packet.AsSpan(
-            4 + index * PartyProtocol.RefreshMemberBytes + 17,
-            65));
+            4 + index * PartyProtocol.RefreshMemberBytes + (index == 0 ? 17 : 16),
+            index == 0 ? 65 : 64));
+
+    private static byte ReadMemberProfession(byte[] packet, int index) =>
+        packet[4 + index * PartyProtocol.RefreshMemberBytes + (index == 0 ? 16 : 80)];
 
     private static string ReadName(ReadOnlySpan<byte> bytes)
     {

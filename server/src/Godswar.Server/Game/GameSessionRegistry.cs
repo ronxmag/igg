@@ -249,6 +249,7 @@ internal sealed partial class GameSessionRegistry
         GameCharacter character,
         bool advanceWorldRevision = true)
     {
+        PetWardrobeLooks.Track(character); // WARDROBE-JADES
         using (var mutation = AcquireMembershipMutation(
                    session, targetMap: character.CurrentMap))
         {

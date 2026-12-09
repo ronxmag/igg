@@ -1171,10 +1171,12 @@ internal sealed class PostgresZeusGiftStore : IZeusGiftStore
             await update.ExecuteNonQueryAsync(cancellationToken);
         }
 
+        var openSlots = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(
+            connection, transaction, characterId, cancellationToken); // BAGS-RETAIL
         while (remaining > 0)
         {
             var free = -1;
-            for (short slot = 0; slot < KitBagSlotCount; slot++)
+            for (short slot = 0; slot < openSlots; slot++)
             {
                 if (!occupied.Contains(slot))
                 {
@@ -1227,7 +1229,7 @@ internal sealed class PostgresZeusGiftStore : IZeusGiftStore
         return scalar is string text &&
             int.TryParse(text, out var cap) &&
             cap is > 0 and <= 999
-                ? cap
+                ? Math.Min(cap, Godswar.Server.State.ItemStackRule.MaximumStack) // ITEM-STACKS: never above 99
                 : DefaultStackCap;
     }
 }

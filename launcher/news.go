@@ -22,9 +22,11 @@ const (
 	newsMaxTitle   = 200
 	newsMaxSummary = 300
 	newsMaxHidden  = 50
-	// NewsHost is the only place "Read more" may open.
-	NewsHost = "YOUR-DOMAIN.example"
 )
+
+// NewsHost is the only place "Read more" may open: your website, set at build time with
+// -ldflags "-X main.NewsHost=your.site" (launcher/build.sh reads GW_NEWS_HOST; tools/make-launcher.sh sets it).
+var NewsHost = "YOUR-DOMAIN.example"
 
 // News choices from the dialog.
 const (

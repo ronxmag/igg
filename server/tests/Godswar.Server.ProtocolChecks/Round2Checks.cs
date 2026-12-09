@@ -93,6 +93,7 @@ internal static class Round2Checks
                     ServerRateCatalog.DailyCategory or
                     ServerRateCatalog.EventCategory &&
                 definition.Key != ServerRateKeys.EventBoard && // EVENTSBOARD adds its own switch
+                !definition.Key.StartsWith("world_boss.respawn_minutes_map_", StringComparison.Ordinal) && // MR4 per-boss respawn
                 definition.Key is not (ServerRateKeys.WorldBossNotice or ServerRateKeys.GmObeyGates or
                     ServerRateKeys.BagGainLog or // FINALISE adds three switches of its own
                     ServerRateKeys.KillGainLog or ServerRateKeys.PetGainLog or // FINALISE2 (F-63)

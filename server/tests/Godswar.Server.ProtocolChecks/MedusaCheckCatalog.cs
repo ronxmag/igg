@@ -66,6 +66,10 @@ internal static class MedusaCheckCatalog
             MedusaInstanceOwnershipChecks.CheckName,
             MedusaInstanceOwnershipChecks.RunAsync),
         (
+            // O52: the O48 busy-gate checks, a top-level check of their own so the Release gate runs them.
+            MedusaInstanceOwnershipChecks.CastStartBusyGateCheckName,
+            MedusaInstanceOwnershipChecks.RunCastStartBusyGateAsync),
+        (
             "Medusa control-status deterministic proc chance",
             MedusaInstanceOwnershipChecks
                 .RunControlStatusProcChecksAsync),

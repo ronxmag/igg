@@ -163,7 +163,7 @@ internal static class B22G2Checks
             MedalSlot, medal.ToCompactString());
         return ClassSuitConversionPlanner.Create(catalog, bag, profession, level,
             new ClassSuitConversionRequest(ClassSuitConversionOperation.UpgradeTierBeyond,
-                ClassSuitSlotSelection.Capture(bag, GearSlot), ClassSuitSlotSelection.Capture(bag, MedalSlot)));
+                ClassSuitSlotSelection.Capture(bag, GearSlot), ClassSuitSlotSelection.Capture(bag, MedalSlot)), openSlots: KitBagCapacity.TotalSlots);
     }
 
     private static CompactItemEntry Medal(uint id, int stack) =>

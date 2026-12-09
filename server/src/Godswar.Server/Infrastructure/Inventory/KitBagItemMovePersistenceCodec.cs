@@ -33,6 +33,8 @@ internal static class KitBagItemMovePersistenceCodec
         {
             KitBagItemMoveResultStatus.Moved => "moved",
             KitBagItemMoveResultStatus.Swapped => "swapped",
+            KitBagItemMoveResultStatus.Stacked => "stacked", // ITEM-STACKS
+            KitBagItemMoveResultStatus.TargetFull => "target_full", // ITEM-STACKS
             KitBagItemMoveResultStatus.EmptySource => "empty_source",
             KitBagItemMoveResultStatus.StaleSource => "stale_source",
             KitBagItemMoveResultStatus.StaleDestination =>

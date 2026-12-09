@@ -67,7 +67,7 @@
       try {
         info = await ctx.api("info");
         if (!alive) return;
-        state.textContent = "Game server: " + (info.server.state || "unknown") + (info.writable ? "" : " · this editor is read-only, so only the look-up commands work") + (info.live ? "" : " · no live operations (kick, teleport and live give need the running server)");
+        state.textContent = ({ ready: "Game server running", "no port": "Game server not connected", down: "Game server not answering" }[info.server.state] || "Game server: " + (info.server.state || "unknown")) + (info.writable ? "" : " · this editor is read-only, so only the look-up commands work") + (info.live ? "" : " · no live operations (kick, teleport and live give need the running server)");
         GW.clear(cmds).append(
           h("table", { class: "gw-gc-table" }, info.commands.map(c => h("tr", null,
             h("td", null, h("button", { class: "gw-gc-cmd", type: "button", disabled: (c.writes && !info.writable) || null,

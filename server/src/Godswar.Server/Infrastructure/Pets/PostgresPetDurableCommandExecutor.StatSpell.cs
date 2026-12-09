@@ -85,6 +85,10 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             nextRevision = (long)(await updatePet.ExecuteScalarAsync(cancellationToken)
                 ?? throw new InvalidDataException("Pet stat spell: the pet revision did not advance."));
         }
+        // PET-MARK (8 Dec 2026): a merged pet's owner bonus rows follow its new
+        // rank (Mark step) and raw Savvy in this same transaction.
+        await PostgresPetOwnerMergeBonusReconciler.RebuildMergedPetAsync(
+            connection, transaction, petId, _ownerMergeContent, cancellationToken);
 
         var consumed = await ConsumeOneStackItemAsync(connection, transaction, characterId, bagSlot, item,
             cancellationToken);

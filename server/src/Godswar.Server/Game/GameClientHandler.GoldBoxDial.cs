@@ -153,7 +153,7 @@ internal sealed partial class GameClientHandler
         var (items, target) = GoldBoxDialPlan.Build(definition, rewards, box, character.Profession,
             character.Gender == 1, id => templates.TryGet(id, out _), Random.Shared);
         dial.Target = target;
-        dial.RewardSlot = GoldBoxDialPlan.RewardSlot(held.BagBefore, slot, box);
+        dial.RewardSlot = GoldBoxDialPlan.RewardSlot(held.BagBefore, slot, box, KitBagCapacity.OpenSlots(_character!)); // BAGS-RETAIL
         Console.WriteLine($"[goldbox] opened box={boxId} slot={slot} rewards={held.Receipt.GiftPack.Contents} " +
             $"target={target} rewardSlot={dial.RewardSlot}");
         await _session.SendAsync(PacketBuilder.GoldBoxInDial(dial.RewardSlot, items), token, "GoldBoxInDial");

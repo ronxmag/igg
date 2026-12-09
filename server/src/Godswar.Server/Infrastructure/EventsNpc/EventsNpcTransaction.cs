@@ -32,6 +32,13 @@ internal sealed class EventsNpcTransaction
 
     public int CharacterId { get; }
 
+    /// <summary>MAIL-PARCEL: the mail collection (MailStore) writes ledger evidence on this same transaction.</summary>
+    internal NpgsqlConnection Connection => _connection;
+
+    internal NpgsqlTransaction Transaction => _transaction;
+
+    internal CancellationToken Token => _token;
+
     public EventsNpcState State { get; set; }
 
     public bool RolledBack { get; private set; }
@@ -96,6 +103,13 @@ internal sealed class EventsNpcTransaction
         command.Parameters.AddWithValue("owed", (short)State.RewardStep);
         await command.ExecuteNonQueryAsync(_token);
     }
+
+    private int? _openKitBagSlots;
+
+    /// <summary>BAGS-RETAIL: the open kit-bag cells (24 x bag_num) of this character, read once per transaction.</summary>
+    private async Task<int> OpenKitBagSlotsAsync() =>
+        _openKitBagSlots ??= await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(
+            _connection, _transaction, CharacterId, _token);
 
     /// <summary>How many of an item the bag holds.</summary>
     public async Task<int> CountAsync(int itemId)
@@ -237,7 +251,8 @@ internal sealed class EventsNpcTransaction
             await update.ExecuteNonQueryAsync(_token);
         }
 
-        for (short slot = 0; remaining > 0 && slot < KitBagSlotCount; slot++)
+        var openSlots = await OpenKitBagSlotsAsync(); // BAGS-RETAIL: open bag pages only
+        for (short slot = 0; remaining > 0 && slot < openSlots; slot++)
         {
             if (!occupied.Add(slot))
             {
@@ -496,6 +511,97 @@ internal sealed class EventsNpcTransaction
         if (await write.ExecuteNonQueryAsync(_token) != 1) throw new InvalidOperationException("item row changed");
     }
 
+    /// <summary>
+    /// ITEM-STACKS: the retail stack split (2008 Bag::Break, 2.51 C2S 10058 flag 2): moves <paramref name="count"/>
+    /// of the stack in bag cell <paramref name="sourceSlot"/> into the EMPTY bag cell <paramref name="targetSlot"/>.
+    /// The new row is a copy of the source row (binding, quality, grade, attributes, expiry: every column) with only
+    /// the cell and the count changed, so a split never changes what the item is and never adds or loses one.
+    /// Refused (nothing written) unless 1 &lt;= count &lt; stack, the template stacks (Overlap &gt; 1), the target is
+    /// empty and no sealed pet is linked. Both rows are audited as kitbag-stack-split.
+    /// </summary>
+    public async Task<string> SplitStackAsync(int sourceSlot, int targetSlot, int count)
+    {
+        long rowId;
+        short stack;
+        int cap;
+        await using (var read = Command(
+            "SELECT ci.id, ci.stack, LEAST(GREATEST(CASE WHEN t.stats->>'Overlap' ~ '^[0-9]{1,5}$' " +
+            "THEN (t.stats->>'Overlap')::int ELSE 1 END, 1), 99), " +
+            "EXISTS (SELECT 1 FROM public.sealed_pet_items p WHERE p.item_instance_id = ci.id) " +
+            "FROM public.character_items ci JOIN public.item_templates t ON t.id = ci.prop_id " +
+            "WHERE ci.user_id = @c AND ci.item_location = @l AND ci.slot_index = @s FOR UPDATE OF ci;"))
+        {
+            read.Parameters.AddWithValue("l", KitBagLocation);
+            read.Parameters.AddWithValue("s", (short)sourceSlot);
+            await using var reader = await read.ExecuteReaderAsync(_token);
+            if (!await reader.ReadAsync(_token)) return "source empty";
+            rowId = reader.GetInt64(0);
+            stack = reader.GetInt16(1);
+            cap = reader.GetInt32(2);
+            if (reader.GetBoolean(3)) return "sealed pet";
+        }
+
+        if (cap <= 1) return "does not stack";
+        if (count < 1 || count >= stack) return $"count {count} not below stack {stack}";
+        await using (var occupied = Command(
+            "SELECT count(*) FROM public.character_items WHERE user_id = @c AND item_location = @l AND slot_index = @s;"))
+        {
+            occupied.Parameters.AddWithValue("l", KitBagLocation);
+            occupied.Parameters.AddWithValue("s", (short)targetSlot);
+            if ((long)(await occupied.ExecuteScalarAsync(_token))! != 0) return "target occupied";
+        }
+
+        var columns = await CopyColumnsAsync();
+        await using (var write = Command($$"""
+            WITH before AS (
+                SELECT * FROM public.character_items WHERE id = @id AND user_id = @c
+            ), shrunk AS (
+                UPDATE public.character_items SET stack = stack - @n, updated_at = now()
+                WHERE id = @id AND user_id = @c AND stack = @before
+                RETURNING id
+            ), created AS (
+                INSERT INTO public.character_items ({{columns}}, slot_index, stack)
+                SELECT {{columns}}, @t, @n FROM before WHERE EXISTS (SELECT 1 FROM shrunk)
+                RETURNING *
+            ), audit_old AS (
+                INSERT INTO public.character_item_audit
+                    (source, action, user_id, item_location, slot_index, prop_id, item_quality, item_grade, item_exp, old_item)
+                SELECT 'kitbag-stack-split', 'update', b.user_id, b.item_location, b.slot_index, b.prop_id,
+                       b.item_quality, b.item_grade, b.item_exp, to_jsonb(b)
+                FROM before b WHERE EXISTS (SELECT 1 FROM shrunk)
+            )
+            INSERT INTO public.character_item_audit
+                (source, action, user_id, item_location, slot_index, prop_id, item_quality, item_grade, item_exp, old_item)
+            SELECT 'kitbag-stack-split', 'create', n.user_id, n.item_location, n.slot_index, n.prop_id,
+                   n.item_quality, n.item_grade, n.item_exp, NULL
+            FROM created n;
+            """))
+        {
+            write.Parameters.AddWithValue("id", rowId);
+            write.Parameters.AddWithValue("n", (short)count);
+            write.Parameters.AddWithValue("t", (short)targetSlot);
+            write.Parameters.AddWithValue("before", stack);
+            if (await write.ExecuteNonQueryAsync(_token) != 1) throw new InvalidOperationException("item row changed");
+        }
+
+        return "split";
+    }
+
+    // ITEM-STACKS: every character_items column a split copies (all but the id, the cell, the count and the
+    // timestamps), read from the catalog so a column added later is copied too.
+    private static string? _copyColumns;
+
+    private async Task<string> CopyColumnsAsync()
+    {
+        if (_copyColumns is { } cached) return cached;
+        await using var read = Command(
+            "SELECT string_agg(quote_ident(column_name), ', ' ORDER BY ordinal_position) FROM information_schema.columns " +
+            "WHERE table_schema = 'public' AND table_name = 'character_items' " +
+            "AND column_name NOT IN ('id', 'slot_index', 'stack', 'created_at', 'updated_at');");
+        _copyColumns = (string)(await read.ExecuteScalarAsync(_token))!;
+        return _copyColumns;
+    }
+
     /// <summary>W2: remove one owned item row entirely.</summary>
     public async Task DeleteItemAsync(long rowId)
     {
@@ -580,7 +686,8 @@ internal sealed class EventsNpcTransaction
             await update.ExecuteNonQueryAsync(_token);
         }
 
-        for (short slot = 0; remaining > 0 && slot < KitBagSlotCount; slot++)
+        var openSlots = await OpenKitBagSlotsAsync(); // BAGS-RETAIL: open bag pages only
+        for (short slot = 0; remaining > 0 && slot < openSlots; slot++)
         {
             if (!occupied.Add(slot))
             {

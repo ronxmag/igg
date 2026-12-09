@@ -85,9 +85,12 @@ internal static class PetBindHandlerChecks
             PacketBuilder.PetOperationResult(
                 checked((uint)current.PetId),
                 PetOperationResultCode.RecallSucceeded),
-            PacketBuilder.PetAppearanceRefresh(
+            // PET-UNBOUND: the list record carries the bound flag; no 10286
+            // (the client prints a false level-up line for it).
+            PacketBuilder.OwnedPetList(
                 PetContentTestCatalog.Instance,
-                current),
+                [current],
+                PetShedCapacityPolicy.DefaultOpenedCellCount),
             PacketBuilder.PetOperationResult(
                 checked((uint)current.PetId),
                 PetOperationResultCode.CallOutSucceeded),
@@ -111,10 +114,8 @@ internal static class PetBindHandlerChecks
                 $"bind projection frame {index} is canonical");
         }
         Check.True(
-            packets.All(packet => ReadOpcode(packet) != 10_237) &&
-            packets[1].Length == 72 &&
-            packets[1][69] == 1,
-            "bind projects the bound flag without rebuilding the pet list");
+            packets.All(packet => ReadOpcode(packet) != 10_286),
+            "a summoned bind sends no 10286 level frame");
     }
 
     private static async Task CheckDelayedReplayTargetsReceiptPetAsync()

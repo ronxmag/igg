@@ -47,6 +47,24 @@ internal sealed partial class GameClientHandler
             return true;
         }
 
+        // DELPHI-THEBES (the admin 26 Nov): the Delphi Forest and Thebes portal rings (travel.delphi_thebes_portals).
+        if (await TryApplyDelphiThebesPortalAsync(movement, cancellationToken))
+        {
+            return true;
+        }
+
+        // ENDGAME: the Isles of the Titans' pads (map 41) move to the next isle, the boss isle when unsealed.
+        if (await TryApplyTitanIslesPortalAsync(movement, cancellationToken))
+        {
+            return true;
+        }
+
+        // HEMLOCK: Hemlock Island's pads (map 43) move along its route, the Hydra's isle when unsealed.
+        if (await TryApplyHemlockIslePortalAsync(movement, cancellationToken))
+        {
+            return true;
+        }
+
         if (_character is null ||
             movement.MapId != _character.CurrentMap ||
             !MapTraversalDetector.TryDetectAndResolve(
@@ -242,6 +260,7 @@ internal sealed partial class GameClientHandler
         ClearLocalNpcCatalog();
         ClearForgeSelection();
         ClearGearEnhancerSelection();
+        ClearParcelSelection(); // MAIL-PARCEL
         _warehouseAccessContext = null;
         ResetPlayerMovementEcs();
         _nextBasicAttackAt = DateTimeOffset.MinValue;
@@ -473,6 +492,7 @@ internal sealed partial class GameClientHandler
             $"map={transition.SourceMapId}->{transition.TargetMapId} " +
             $"arrival={transition.TargetX:F2},{transition.TargetZ:F2}");
         await UpdateNorthSafeZoneLineAsync(cancellationToken); // FINALISE2 F-08: a transporter into a camp says "entered"
+        await UpdateFactionPvpProjectionAsync(cancellationToken); // FACTION-PVP: PK byte at safe-area edges
     }
 
     private async Task MonitorMapTransitionTimeoutAsync(

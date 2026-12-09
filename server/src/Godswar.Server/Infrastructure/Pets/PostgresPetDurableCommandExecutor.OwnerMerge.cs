@@ -109,9 +109,16 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             envelope.Subject.CharacterId,
             savvy.Value,
             ownerMerge: null);
+        // PET-MARK: Mark skills (effects 43-48) join the effective Savvy.
         var calculatedContribution =
             PetOwnerMergeContributionCalculator.Calculate(
-                ownedPet.EffectiveTotalSavvy,
+                await PostgresPetOwnerMergeBonusReconciler
+                    .ResolveOwnerMergeSavvyAsync(
+                        connection,
+                        transaction,
+                        pet.PetId,
+                        ownedPet.EffectiveTotalSavvy,
+                        cancellationToken),
                 _ownerMergeContent);
         var outcome = new AuthoritativePetOwnerMergeOutcome(
             calculatedContribution,

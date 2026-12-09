@@ -51,6 +51,29 @@ internal sealed partial class GameClientHandler
                 subId,
                 arguments,
                 out appearanceBagSlot);
+        var wardrobeTradeBagSlot = -1; // WARDROBE-JADES
+        var isWardrobeTradeMutation =
+            PetManagerProtocol.TryResolveWardrobeTradeMutation(
+                dialogIndex,
+                subId,
+                arguments,
+                out wardrobeTradeBagSlot);
+        if (dialogIndex == PetManagerProtocol.DialogIndex &&
+            subId == PetManagerProtocol.WardrobeTradeMenuSubId &&
+            !WardrobeJadesSupportedByClient)
+        {
+            Console.WriteLine(
+                $"[pet-manager] wardrobe trade unavailable npc={npcId} " +
+                $"build={ClientBuildPolicy.Describe(_clientBuild)}");
+            await _session.SendAsync(
+                PacketBuilder.NpcFunctionActionResponse(
+                    npcId,
+                    dialogIndex,
+                    PetManagerProtocol.WardrobeTradeUnavailableResultSubId),
+                cancellationToken,
+                "PetManagerWardrobeTradeUnavailable");
+            return;
+        }
         var isPetBindMutation =
             PetManagerProtocol.TryResolvePetBindMutation(
                 dialogIndex,
@@ -288,6 +311,56 @@ internal sealed partial class GameClientHandler
                     checked((int)ResolvePetLegacyResultCode(receipt))),
                 cancellationToken,
                 "PetManagerAppearanceChangeResult");
+            return;
+        }
+
+        if (isWardrobeTradeMutation) // WARDROBE-JADES
+        {
+            if (!exactFrame)
+            {
+                Console.WriteLine(
+                    "[pet-manager] rejected malformed wardrobe trade " +
+                    $"npc={npcId} subId={subId} args={arguments.Count}");
+                return;
+            }
+
+            PetCommandOperationIdentity identity;
+            if (clientOperationId is { } operationId)
+            {
+                identity = PetCommandOperationIdentity.SecureClient(
+                    operationId);
+            }
+            else
+            {
+                if (!AllowLegacyPlayerMutationFallback(
+                        "pet_wardrobe_jade_trade"))
+                {
+                    return;
+                }
+                identity = PetCommandOperationIdentity.RawLocalServer(
+                    Guid.NewGuid(),
+                    _commandConnectionId);
+            }
+
+            var receipt = await HandleDurablePetManagerUtilityAsync(
+                identity,
+                PetManagerUtilityOperation.TradeWardrobeJade,
+                wardrobeTradeBagSlot,
+                cancellationToken);
+            if (receipt is null)
+            {
+                return;
+            }
+            Console.WriteLine(
+                $"[pet-manager] wardrobe trade status={receipt.Status} " +
+                $"slot={wardrobeTradeBagSlot} item={receipt.PetManagerUtility?.ItemTemplateId ?? 0}");
+            await _session.SendAsync(
+                PacketBuilder.NpcFunctionActionResponse(
+                    npcId,
+                    dialogIndex,
+                    checked((int)ResolvePetLegacyResultCode(receipt))),
+                cancellationToken,
+                "PetManagerWardrobeTradeResult");
             return;
         }
 

@@ -22,6 +22,7 @@ an UNDO that restores the before-rows column by column and proves the result
 is byte-identical.  /selftest decodes + re-encodes every character in the DB.
 """
 import argparse
+import importlib.util
 import datetime
 import glob
 import io
@@ -65,6 +66,10 @@ try:
 except Exception:                  # pragma: no cover
     traceback.print_exc()
     gwmods = None
+# editor roles (modules/_roles.py, no imports of its own): loaded by path so a broken modules/ package cannot drop the gate
+_spec = importlib.util.spec_from_file_location("gw_editor_roles", os.path.join(HERE, "modules", "_roles.py"))
+roles = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(roles)
 
 VERSION = "1.0"
 # bag window, GodsWar-1.0/Client/UI/XML/ItemUI.xml: Money label "Silver", Bijou (Stone) label "Gold"
@@ -1429,14 +1434,20 @@ class Handler(BaseHTTPRequestHandler):
                 "started": app.started, "host": app.a.host, "port": app.a.port, "equip_slots": gw.EQUIP_SLOTS,
                 "paperdoll": PAPERDOLL, "slot_icons": SLOT_ICON, "currency": CURRENCY}
 
+    def editor_role(self):
+        """'gm' | 'controller' of the signed-in account; no session (local editor without --account-auth) = controller."""
+        return (getattr(self, "editor_session", None) or {}).get("role") or "controller"
+
     def module_dispatch(self, method, path, query, body):
         if not gwmods:
             return self.send_json({"error": "the module editors failed to load (modules/ import error; see the editor log)"}, 500)
         gwmods.common.ACTOR.name = (getattr(self, "editor_session", None) or {}).get("username")
+        gwmods.common.ROLE.name = self.editor_role()
         try:
             status, obj = gwmods.dispatch(self.app, method, path[len("/api/m"):], query, body)
         finally:
             gwmods.common.ACTOR.name = None
+            gwmods.common.ROLE.name = None
         return self.send_json(obj, status)
 
     def index(self, page="index.html"):
@@ -1466,7 +1477,7 @@ class Handler(BaseHTTPRequestHandler):
                 return
             tok = self.headers.get("X-CSRF-Token") or ""
             if not secrets.compare_digest(tok, app.csrf):
-                raise Bad("missing or wrong CSRF token (reload the page)")
+                raise Bad("This page is out of date (the editor was restarted). Reload the page and try again; nothing was saved.")
             origin = self.headers.get("Origin")
             if not valid_origin(origin, app.a.public_origin):
                 raise Bad("cross-origin POST refused")
@@ -1476,6 +1487,14 @@ class Handler(BaseHTTPRequestHandler):
                 raise Bad("'force' options are disabled; start the server with --allow-force to enable them")
             if p.get("force_offline"):
                 raise Bad("writes to an online character are refused by this UI; log the player out (or /kick) first, or use gwadmin.py --force-offline from the shell")
+            if not u.path.startswith("/api/m/"):
+                tier = roles.legacy_tier("POST", u.path, p)
+                if u.path == "/api/undo":
+                    c0 = next((x for x in app.changes if x["id"] == p.get("change")), None)
+                    if not (c0 and c0.get("cid") and c0.get("engine") in (None, "reborn", "reborn-live")):
+                        tier = "controller"      # a GM may undo character changes only; rates, game data, live server edits = controller
+                if not roles.allowed(self.editor_role(), tier):
+                    return self.send_json({"error": roles.REFUSED, "refused": True}, 403)
             if u.path.startswith("/api/m/"):
                 return self.module_dispatch("POST", u.path, {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}, p)
             m = re.match(r"^/api/reborn/character/(\d+)/(\w+)$", u.path)
@@ -1640,6 +1659,10 @@ def main(argv=None):
         __import__("modules.buff_tools", fromlist=["JOB"]).JOB.ensure(app)
     except Exception as e:                        # noqa: BLE001 - the editor works without it; the page says so
         print("note: event-buff job not started: %s" % e, file=sys.stderr)
+    try:                                          # editor overhaul P1: dated staged changes (missed ones apply now)
+        __import__("modules._staging", fromlist=["JOB"]).JOB.ensure(app)
+    except Exception as e:                        # noqa: BLE001 - the Staged changes page says the job is not running
+        print("note: staged-changes job not started: %s" % e, file=sys.stderr)
     srv = ThreadingHTTPServer(("127.0.0.1", http_port), Handler)
     srv.daemon_threads = True
     banner = "** LIVE databases %s / %s **" % (app.ctx.db.game, app.ctx.db.acc) if app.ctx.db.live else "databases %s / %s" % (app.ctx.db.game, app.ctx.db.acc)

@@ -43,7 +43,8 @@ class Inventory(unittest.TestCase):
         command's own switch right after it) and the GM window's 'unknown command' reply."""
         game = SOURCE.parent.parent.parent / "Game"
         allowed = {"GameClientHandler.OperatorAuthority.cs", "GameClientHandler.OperatorCommands.cs", "GameClientHandler.DeveloperCommands.cs",
-                   "GameClientHandler.DeveloperProgression.cs", "GameClientHandler.DeveloperMedusaTitle.cs", "GameClientHandler.GmPanel.cs"}
+                   "GameClientHandler.DeveloperProgression.cs", "GameClientHandler.DeveloperMedusaTitle.cs", "GameClientHandler.GmPanel.cs",
+                   "GameClientHandler.WorldBossCommand.cs"}  # IG3A: /bosses, GM only
         bare = sorted(f.name for f in game.glob("*.cs") if "HasOperatorAuthorityAsync(cancellationToken)" in f.read_text() and f.name not in allowed)
         self.assertEqual(bare, [])
         for name in allowed - {"GameClientHandler.OperatorAuthority.cs", "GameClientHandler.GmPanel.cs"}:

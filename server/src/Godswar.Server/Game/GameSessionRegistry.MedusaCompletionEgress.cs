@@ -364,9 +364,7 @@ internal sealed partial class GameSessionRegistry
                     if (reward.AwardedTitleId != 0)
                     {
                         designationPacket =
-                            PacketBuilder.MedusaDesignationInfo(
-                                current.Character.SelectedTitleId,
-                                current.Character.OwnedTitleIds);
+                            PacketBuilder.MedusaDesignationInfo(current.Character);
                         selectedTitlePacket = PacketBuilder.PlayerTitleInfo(
                             current.Character,
                             current.ObjectId);
@@ -428,6 +426,18 @@ internal sealed partial class GameSessionRegistry
         var camps = receipt.Members
             .Select(static member => member.Camp)
             .ToHashSet();
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.MedusaClear, out var alert)) // IG2: the admin's row
+        {
+            GameSessionContext[] targets;
+            lock (_gate)
+                targets = _sessions.Values.Where(context => context.WorldReady && !context.Session.IsDisconnected &&
+                    camps.Contains(context.Character.Camp) &&
+                    IsCurrentAccountSession(context.AccountId, context.Session, context.Ownership)).ToArray();
+            var medusaText = BuildMedusaFactionAnnouncement(teamLeaderName, receipt.Award.NotificationText);
+            return await DeliverSystemAlertAsync(alert, targets, _ => medusaText, "MedusaCompletionFactionNotice",
+                cancellationToken);
+        }
         ClientSession[] recipients;
         lock (_gate)
         {

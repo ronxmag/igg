@@ -9,20 +9,20 @@
   const SECTIONS = [
     ["overview", "Overview", "Pending restart, the start-up check and what each part changes."],
     ["loot", "Monster loot", "What monsters drop: item, chance, quantity, quality, grade, attributes. After a restart."],
-    ["medusa", "Medusa Island", "Medusa monsters, their drops, the honour table and titles. After a restart."],
+    ["medusa", "Medusa Island", "Medusa monsters, their drops, the honour table and titles. After a restart. Its schedule, entry rules and timers sit with every other instance in the Map hub (Instances & events)."],
     ["gm", "GM monsters", "Add monsters to a map, move or switch off spawns, change their stats. After a restart."],
     ["npc", "GM NPCs", "Place extra NPCs and write their dialogue windows. After a restart."],
     ["quests", "Quest rewards", "Change what a quest pays: EXP, talent points, Silver, Gold and reward items. After a restart."],
-    ["instances", "Dungeon entries", "Daily entries of Atlantis, Wonderland, Harbor Attack and Medusa. At the next entry."],
+    ["instances", "Dungeon entries", "Daily entries of every instance: Atlantis, Wonderland, Bay Under Attack, the training grounds, the Titans, Hemlock and Medusa. A change applies at the next entry."],
     ["events", "EXP events", "Double EXP weekends and other EXP boosts with a start and an end."],
-    ["gifts", "Event gifts", "Give every player (or a group) an item, Silver or Gold. Online players get it at once with the round-2 server."],
-    ["bosses", "World bosses", "The 19 field bosses and the camp that holds each area bonus (read-only)."],
-    ["server", "Server settings", "Edit server-list names and view service status."],
-    ["calendar", "Calendar", "The realm calendar and reset times; save time-zone changes for the next game restart."],
+    ["gifts", "Event gifts", "Give every player (or a group) an item, Silver or Gold: online players at once when the game server can, everyone else at their next login."],
+    ["bosses", "World bosses", "The 19 world bosses: who holds each area bonus, which are up now and when the others return. GMs can respawn one or reset its timer."],
+    ["server", "Server settings", "The names players see in the server list."],
+    ["calendar", "Calendar", "The realm calendar and reset times; a time-zone change applies after the next server restart."],
     ["balances", "Crier & awards", "Faction Crier prices (read-only) and the Online Award items (edit on the Online award page)."],
     ["shops", "Shops & Mall", "Every NPC shop and the Mall with prices. Edit them (items, prices, slot order) on the NPCs page."],
   ];
-  const DIFF = { 1: "Normal", 2: "Hard", 3: "Hell" };
+  const DIFF = { 1: "Normal", 2: "Enhanced", 3: "Mythic" };   // the game's names (server MedusaIslandEncounterPolicy)
   const CAMPS = { 0: "Sparta", 1: "Athens" };
   const CLASSES = ["Warrior", "Champion", "Priest", "Mage"];
   const QN = () => GW.QUALITY_NAMES || [];
@@ -38,7 +38,19 @@
   function sub(title, ...kids) { return h("div", { class: "gw-frame-simplewindow gw-w-sub" }, title ? h("div", { class: "gw-w-subt" }, title) : null, ...kids); }
   function lab(text, field, help) { return h("span", { class: "gw-label gw-w-lab", "data-field": field || null, "data-help": help || null }, text); }
   function note(...kids) { return h("p", { class: "gw-dim gw-w-note" }, ...kids); }
+  // B2: every instance and timed event is one system in the Map hub (static/modules/hub-parts/instances.js)
+  function hubLink(what, map) {
+    return h("p", { class: "gw-w-note", "data-help": "The Map hub shows every instance and event the same way: schedule, entry rules, monsters, rewards and timers, with the settings you can change." },
+      h("b", null, "Instances & events: "), what + " ", h("a", { class: "gw-btnx small", href: "#/hub" + (map != null ? "?map=" + map : "") }, map != null ? "Open its map in the Map hub" : "Open the Map hub"),
+      map != null ? " (click the badge on the map)" : " (table tab Instances & events)");
+  }
   function bad(msg) { return h("div", { class: "gw-online warn gw-w-bad", role: "alert" }, msg); }
+  // start-up problems: one plain line, the list folded away (review: a red wall of rows was the first thing on the page)
+  function problemsBox(list) {
+    if (!list || !list.length) return null;
+    return h("details", { class: "gw-w-problems" }, h("summary", { class: "tt-bad" }, list.length + " problem" + (list.length === 1 ? "" : "s") +
+      " the server would refuse to start with. Fix or undo them before the next restart. Show"), h("ul", null, list.map(x => h("li", { class: "tt-bad" }, x))));
+  }
   function readOnly(why) { return h("div", { class: "gw-w-ro", "data-help": why || "" }, h("span", { class: "gw-chip never" }, "read-only"), " ", why || ""); }
   function btn(text, onclick, o) {
     o = o || {};
@@ -67,7 +79,16 @@
     if (o.onchange) c.addEventListener("change", () => o.onchange(c.checked));
     return h("label", { class: "gw-w-check", "data-field": o.field || null, "data-help": o.help || null }, c, " " + text);
   }
-  function nf(o) { return GW.numberField(Object.assign({ slider: true }, o)); }
+  // the monster's picture (static/monster-thumbs via the monster index); the letter tile only when there is none
+  function monThumb(key, name) {
+    const box = h("span", { class: "gw-w-thumb" }, GW.icon(null, { name: name || key }));
+    if (GW.monsterIndex) GW.monsterIndex().then(ix => {
+      const e = ix && ix.byKey && ix.byKey[String(key).split("@")[0]];
+      if (e && e.thumb) { const img = h("img", { src: e.thumb, alt: "", width: 40, height: 40, style: "border-radius:4px;object-fit:cover" }); img.onerror = () => img.remove(); GW.clear(box).append(img); }
+    }).catch(() => null);
+    return box;
+  }
+  function nf(o) { return GW.numberField(Object.assign({ slider: true, noChip: true }, o)); }   // each section shows "applies ..." once
   function chipFor(applies) { return GW.appliesChip(applies); }
   function itemRow(id) { return GW.catalog.loadedRow("item", id); }
   function itemCell(id, inst, onclick, o) {
@@ -83,6 +104,14 @@
       r && /noclient/.test(r.flags || "") ? h("span", { class: "tt-bad" }, " (not in your client)") : null);
   }
   function monsterName(key) { const r = GW.catalog.loadedRow("monster", key); return r ? r.name : key; }
+  // The game's English name; the internal key only on hover (lead 25 Nov: "show the game's English names, key on hover only").
+  function nameOnly(key, name, map) {
+    if (!GW.monsterLabel) return h("span", { title: key }, name || monsterName(key));
+    const el = GW.monsterLabel(key, { name, map, compact: true });
+    const k = el.querySelector(".gw-mon-key"); if (k) k.hidden = true;
+    if (!el.title) el.title = (name || monsterName(key)) + " (" + key + ")";
+    return el;
+  }
   function mapName(id) { const r = GW.catalog.loadedRow("map", id); return r ? r.name : "map " + id; }
   async function api(sub, body) { return GW.api("/api/m/world/" + sub, body); }
 
@@ -144,11 +173,9 @@
   // ------------------------------------------------------------ module
   GW.module("world", {
     async mount(el, ctx) {
-      S = { el, ctx, bar: h("div", { class: "gw-w-bar" }), body: h("div", { class: "gw-w-body" }), nav: h("nav", { class: "gw-w-nav", "aria-label": "World sections" }), pendingFlag: false };
-      for (const [k, t, d] of SECTIONS) {
-        put(S.nav, h("a", { class: "gw-w-navi", href: "#/world/" + k, "data-sec": k, "data-help": d }, t));
-      }
-      put(el, S.bar, h("div", { class: "gw-w-cols" }, S.nav, S.body));
+      // editor overhaul P2: the sidebar reaches every section, so the page shows only the open one under a small breadcrumb
+      S = { el, ctx, bar: h("div", { class: "gw-w-bar" }), body: h("div", { class: "gw-w-body" }), nav: h("nav", { class: "gw-w-crumb", "aria-label": "Breadcrumb" }), pendingFlag: false };
+      put(el, S.bar, S.nav, S.body);
       // the catalogues every section uses (cached by GW.catalog)
       await Promise.all(["item", "monster", "map"].map(t => GW.catalog.load(t).catch(() => null)));
       try { const o = await api("overview"); S.overview = o; S.pendingFlag = (o.pending || []).length > 0; restartBar(false); } catch (e) { /* shown by the section */ }
@@ -162,7 +189,15 @@
     if (!S) return;
     const r = (location.hash.split("?")[0].split("/")[2]) || "overview";
     const sec = SECTIONS.find(x => x[0] === r) ? r : "overview";
-    for (const a of S.nav.querySelectorAll(".gw-w-navi")) a.classList.toggle("on", a.dataset.sec === sec);
+    const t = SECTIONS.find(x => x[0] === sec);
+    // the shell's heading names the open section, not the whole World page (editor overhaul P2)
+    const ph = document.querySelector(".gw-pagehead");
+    if (ph) { const h1 = ph.querySelector("h1"), d = ph.querySelector(".gw-dim"); if (h1) h1.textContent = sec === "overview" ? "World overview" : t[1]; if (d) d.textContent = sec === "overview" ? "The start-up check, what waits for a server restart, and every World section with its counts." : t[2]; }
+    const GROUP = { loot: "Loot & drops", medusa: "Monsters", gm: "Monsters", bosses: "Monsters", quests: "Quests & rewards",
+      gifts: "Quests & rewards", balances: "Quests & rewards", server: "Server" };   // the sidebar group each section sits in
+    GW.clear(S.nav);
+    if (sec !== "overview") put(S.nav, h("span", { class: "gw-dim" }, GROUP[sec] || "World"), h("span", { class: "gw-dim" }, " › "), h("span", { "data-help": t[2] }, t[1]),
+      GROUP[sec] ? null : h("span", { class: "gw-dim" }, " · "), GROUP[sec] ? null : h("a", { href: "#/world", "data-help": "The start-up check and every section with its counts." }, "World overview"));
     put(GW.clear(S.body), h("p", { class: "gw-dim" }, "loading ..."));
     const fn = { overview: secOverview, loot: secLoot, medusa: secMedusa, gm: secGm, npc: secNpc, quests: secQuests, instances: secInstances,
       events: secEvents, gifts: secGifts, bosses: secBosses, calendar: secCalendar, server: secServer, balances: secBalances, shops: secShops }[sec];
@@ -174,28 +209,33 @@
     const o = await api("overview");
     S.overview = o;
     const c = o.counts;
-    const tile = (sec, title, value, applies) => h("a", { class: "gw-w-tile", href: "#/world/" + sec, "data-help": (SECTIONS.find(x => x[0] === sec) || [])[2] },
-      h("b", null, title), h("span", { class: "gw-value" }, value), applies ? chipFor(applies) : null);
+    const FAM = { loot: "loot", medusa: "medusa", gm: "gm_monsters", npc: "gm_npcs", quests: "quests" };
+    const tile = (sec, title, value, applies) => { const n = (o.problems || {})[FAM[sec]] || 0;
+      return h("a", { class: "gw-w-tile", href: "#/world/" + sec, "data-help": (SECTIONS.find(x => x[0] === sec) || [])[2] },
+        h("b", null, title), h("span", { class: "gw-value" }, value), applies ? chipFor(applies) : null,
+        n ? h("span", { class: "tt-bad" }, n + " start-up problem" + (n === 1 ? "" : "s")) : null); };
     const pre = h("div");
     put(GW.clear(body), 
       win("World & content",
         h("p", null, "Database ", h("b", null, o.database), o.live ? h("span", { class: "gw-chip restart" }, " LIVE") : null, o.writable ? "" : " (read-only)",
-          " · game server: ", h("b", null, o.server.state), o.capabilities.available ? " · round-2 live edits on" : ""),
-        note("Changes here reach the game at three different moments. The chip on every part says which: ",
-          chipFor("now"), " the next time a player uses it, ", chipFor("next_login"), " when the character next logs in, ",
-          chipFor("after_restart"), " after the game server restarts (it reads that content once at start-up)."),
+          " · ", h("b", null, ({ ready: "game server running", "no port": "game server not connected", down: "game server not answering" })[o.server.state] || "game server: " + o.server.state), o.capabilities.available ? " · live edits on" : ""),
+        note("Each card says when its changes reach the game: for example ", chipFor("now"), " the next time a player uses it, ",
+          chipFor("next_login"), " when the character next logs in, or ", chipFor("after_restart"), " after the game server restarts."),
         h("div", { class: "gw-w-tiles" },
-          tile("loot", "Monster loot", c.loot_tables + " custom tables · browse all monsters", "after_restart"),
+          tile("loot", "Monster loot", c.loot_tables + " monsters with a loot table", "after_restart"),
           tile("medusa", "Medusa Island", c.medusa_monsters + " monster rules, " + c.medusa_loot + " drops", "after_restart"),
-          tile("gm", "GM monsters", c.gm_monster_spawns + " added, " + c.gm_monster_edits + " edited, " + c.gm_monster_attributes + " stat sets", "after_restart"),
+          tile("gm", "GM monsters", c.gm_monster_spawns + " added, " + c.gm_monster_edits + " edited, " + c.gm_monster_attributes + " monster types with changed stats", "after_restart"),
           tile("npc", "GM NPCs", c.gm_npc_spawns + " NPCs, " + c.gm_dialogues + " dialogues", "after_restart"),
-          tile("quests", "Quest rewards", c.quest_values + " payouts, " + c.quest_slots + " item menus", "after_restart"),
-          tile("instances", "Dungeon entries", "Atlantis, Wonderland, Harbor, Medusa", "now"),
+          tile("quests", "Quest rewards", c.quest_values + " quests with changed payouts, " + c.quest_slots + " with changed items", "after_restart"),
+          tile("instances", "Dungeon entries", "Atlantis, Wonderland, Harbor Attack, Training Ground, Medusa", "now"),
           tile("events", "EXP events", c.exp_events + " running", "next_login"),
-          tile("gifts", "Event gifts", c.characters + " characters", "live"),
+          tile("gifts", "Event gifts", c.characters + " characters", "next_login"),
           tile("bosses", "World bosses", c.world_bosses + " bosses", "not_editable"),
           tile("calendar", "Calendar", "time zone and resets", "after_restart"),
-          tile("balances", "Crier & awards", "prices and items", "after_restart"),
+          h("a", { class: "gw-w-tile", href: "#/npcs" }, h("b", null, "NPCs: shops & teleports"), h("span", { class: "gw-value" }, "every NPC's shop and teleport buttons")),
+          h("a", { class: "gw-w-tile", href: "#/npc_dialogue" }, h("b", null, "NPC greetings"), h("span", { class: "gw-value" }, "what each NPC says")),
+          h("a", { class: "gw-w-tile", href: "#/gates" }, h("b", null, "Times & gates"), h("span", { class: "gw-value" }, "who may enter where, and when")),
+          tile("balances", "Crier & awards", "prices and items (view)", "not_editable"),
           tile("shops", "Shops & Mall", "every shop", "hot_reload"))),
       win("Waiting for a restart",
         o.pending.length ? h("ul", { class: "gw-w-pend" }, o.pending.map(x => h("li", null, h("span", { class: "gw-dim" }, fmtT(x.time) + " "), x.action || x.id)))
@@ -210,7 +250,7 @@
     const list = h("div", { class: "gw-w-list", role: "list" });
     const right = h("div", { class: "gw-w-right" });
     put(GW.clear(body), 
-      d.problems.length ? bad("Start-up problems: " + d.problems.join("; ")) : null,
+      problemsBox(d.problems),
       h("div", { class: "gw-w-split" },
         win("Loot tables", h("div", { class: "gw-w-line" }, btn("+ New loot table", async () => {
           const k = await GW.pick("monster", { title: "Which monster gets a loot table? (every monster of the game)" });
@@ -218,11 +258,11 @@
         }, { help: "Pick any monster; its loot table opens empty." }), chipFor("after_restart")),
           note("Each monster can drop up to 8 items per kill (the loot window of the client shows 8). Every drop rolls its own chance."), list),
         right));
-    const area=h("select",{"aria-label":"World or instance maps"},h("option",{value:"all"},"All maps"),h("option",{value:"world"},"World maps"),h("option",{value:"instance"},"Instance maps"));
+    const area=h("select",{"aria-label":"World or instance maps"},h("option",{value:"all"},"world and instance maps"),h("option",{value:"world"},"world maps"),h("option",{value:"instance"},"instance maps"));
     const map=h("select",{"aria-label":"Monster map"});
-    const search=h("input",{type:"search",placeholder:"Search monster name or key","aria-label":"Search monsters"});
+    const search=h("input",{type:"search",placeholder:"Search monster name","aria-label":"Search monsters"});
     const summary=h("p",{class:"gw-dim"});
-    list.before(h("div",{class:"gw-w-line"},area,map,search),summary);
+    list.before(h("div",{class:"gw-w-line"},h("label",{class:"gw-dim"},"Kind ",area)," ",h("label",{class:"gw-dim"},"Map ",map),search),summary);
     function maps(){
       const previous=map.value;GW.clear(map).append(h("option",{value:"all"},"Every map"),h("option",{value:"none"},"No mapped spawn"));
       for(const m of d.maps||[])if(area.value==="all"||m.kind===area.value)map.append(h("option",{value:String(m.id)},m.name+" (#"+m.id+")"));
@@ -240,8 +280,8 @@
         const t=d.tables.find(t=>t.template_key===m.template_key),n=d.rules.filter(r=>r.template_key===m.template_key).length;
         const names=m.map_ids.map(id=>(d.maps.find(x=>x.id===id)||{}).name||"Map "+id).join(", ");
         put(list,h("button",{class:"gw-w-row",type:"button",role:"listitem",onclick:()=>openLoot(right,m.template_key,d)},
-          h("span",{class:"gw-dot "+(t&&t.enabled?"on":"off")}),h("span",{class:"nm"},GW.monsterLabel?GW.monsterLabel(m.template_key,{name:m.name,compact:true}):(m.name||m.template_key)),
-          h("span",{class:"sub"},m.template_key+" · "+(names||"no mapped spawn")+" · "+(t?n+" configured drops":"no custom loot table"))));
+          h("span",{class:"gw-dot "+(t&&t.enabled?"on":"off")}),h("span",{class:"nm"},GW.monsterLabel?GW.monsterLabel(m.template_key,{name:m.name,compact:true,noKey:true}):(m.name||m.template_key)),
+          h("span",{class:"sub","data-help":"Internal name: "+m.template_key},(names||"no mapped spawn")+" · "+(t?n+" configured drops":"no custom loot table"))));
         visible++;
       }
       summary.textContent=visible+" monsters shown · "+(d.monsters||[]).length+" total · "+d.tables.length+" configured loot tables";
@@ -278,19 +318,20 @@
     }
     const where = (m.spawns || []).map(s => h("a", { href: "#/world/gm?map=" + s.map, class: "gw-w-link", "data-help": "Open this map in GM monsters" }, mapName(s.map) + " (" + s.count + ")"));
     put(GW.clear(right), win("Loot of " + (m.name || monsterName(key)),
-      h("div", { class: "gw-w-head" }, h("span", { class: "gw-w-mon", "data-tip-type": "monster", "data-tip-id": key }, GW.icon(null, { name: m.name || key })),
-        h("div", null, h("b", { class: "gw-w-monname" }, m.name || monsterName(key)), h("div", { class: "gw-dim" }, key + " · " + (m.rank || "") + (m.known ? "" : " · NOT a monster of this server")),
-          h("div", { class: "gw-dim" }, "Lives on: ", where.length ? where.reduce((a, x, i) => (i ? a.concat([", ", x]) : [x]), []) : "no published spawn (Medusa / event monster or unused)"))),
+      h("div", { class: "gw-w-head" }, h("span", { class: "gw-w-mon", "data-tip-type": "monster", "data-tip-id": key }, monThumb(key, m.name)),
+        h("div", null, h("b", { class: "gw-w-monname" }, m.name || monsterName(key)), h("div", { class: "gw-dim", "data-help": "Internal name: " + key }, [m.rank || "", key.includes("@") ? "drops on map " + key.split("@")[1] + " only (an area table)" : "", m.known ? "" : "NOT a monster of this server"].filter(Boolean).join(" · ")),
+          h("div", { class: "gw-dim" }, "Lives on: ", where.length ? where.reduce((a, x, i) => (i ? a.concat([", ", x]) : [x]), []) : "does not appear on any map (a Medusa or event monster, or unused)"))),
       h("div", { class: "gw-w-line" }, mdField, check(st.en, "Table on", { field: "monster_loot_tables.enabled", onchange: v => { st.en = v; summary(); } }), chipFor("after_restart")),
       summ, rows,
       h("div", { class: "gw-w-line" },
         btn("+ Add drop", async () => {
-          const id = await GW.pick("item", { title: "Item to drop", itemUse: "loot" });
-          if (!id) return;
-          st.rules.push({ item_id: Number(id), chance_basis_points: 1000, minimum_quantity: 1, maximum_quantity: 1, enabled: true, bound_on_pickup: null,
+          // PET-MAX multi-select (shared GW.pickMany): tick several items, one drop rule each
+          const picked = await GW.pickMany("item", { title: "Items to drop (tick several)", itemUse: "loot", max: 60, okLabel: "Add drops" });
+          if (!picked || !picked.length) return;
+          for (const r of picked) st.rules.push({ item_id: Number(r.id), chance_basis_points: 1000, minimum_quantity: 1, maximum_quantity: 1, enabled: true, bound_on_pickup: null,
             item_quality: null, item_grade: null, attributes: [] });
           draw();
-        }, { help: "Pick an item from the full item grid" }),
+        }, { help: "Tick one or more items in the full item grid; each becomes a drop rule (10% chance, 1 each) to adjust before saving" }),
         btn("Save loot", async () => {
           const body = { template_key: key, version: m.version, table: { maximum_drops: st.md, enabled: st.en }, rules: st.rules.map(r => ({
             loot_index: r.loot_index, item_id: r.item_id, chance_basis_points: r.chance_basis_points, minimum_quantity: r.minimum_quantity,
@@ -384,29 +425,37 @@
       GW.clear(page);
       if (cur.tab === "monsters") {
         const rows = d.monsters.filter(m => m.difficulty === cur.dif);
-        const t = h("table", { class: "gw-w-table" }, h("tr", null, ["Monster", "Level", "Max HP", "Score", "Speed %", "Corpse (no loot) ms", "Corpse (loot) ms", "Pet EXP", ""].map((x, i) =>
+        const t = h("table", { class: "gw-w-table" }, h("tr", null, ["Monster", "Level", "Max HP", "Score", "Speed %", "Body stays, no loot (s)", "Body stays, with loot (s)", "Pet EXP", ""].map((x, i) =>
           h("th", { "data-field": [null, "medusa_monster_rules.monster_level", "medusa_monster_rules.maximum_health", "medusa_monster_rules.score", "medusa_monster_rules.movement_speed_basis_points", "medusa_monster_rules.corpse_without_loot_ms", "medusa_monster_rules.corpse_with_loot_ms", "medusa_monster_rules.pet_experience"][i] || null }, x))));
+        const seen = {}, total = {}; for (const m of rows) { const n = m.name || m.template_alias; total[n] = (total[n] || 0) + 1; }
         for (const m of rows) {
+          const nm = m.name || m.template_alias.replace(/-/g, " "); seen[nm] = (seen[nm] || 0) + 1;
           const v = { monster_level: m.monster_level, maximum_health: m.maximum_health, score: m.score, movement_speed_basis_points: m.movement_speed_basis_points,
             corpse_without_loot_ms: m.corpse_without_loot_ms, corpse_with_loot_ms: m.corpse_with_loot_ms, pet_experience: m.pet_experience };
-          const cell = k => h("td", null, inp(k === "movement_speed_basis_points" ? v[k] / 100 : v[k], { type: "number", width: "92px", label: k, field: "medusa_monster_rules." + k,
-            oninput: x => { v[k] = x === "" ? null : (k === "movement_speed_basis_points" ? Math.round(Number(x) * 100) : Number(x)); } }));
-          put(t, h("tr", null, h("td", null, h("b", null, m.template_alias.replace(/-/g, " ")), h("div", { class: "gw-dim" }, m.template_alias)),
+          // shown in the units on screen: speed in %, body times in seconds (stored as basis points and milliseconds)
+          const DIV = { movement_speed_basis_points: 100, corpse_without_loot_ms: 1000, corpse_with_loot_ms: 1000 };
+          const cell = k => h("td", null, inp(DIV[k] ? v[k] / DIV[k] : v[k], { type: "number", width: "92px", label: k, field: "medusa_monster_rules." + k, step: DIV[k] === 1000 ? "0.1" : null,
+            oninput: x => { v[k] = x === "" ? null : (DIV[k] ? Math.round(Number(x) * DIV[k]) : Number(x)); } }));
+          put(t, h("tr", null, h("td", { title: m.template_alias + (m.template ? " · " + m.template : "") }, h("b", null, nm), total[nm] > 1 ? h("span", { class: "gw-dim" }, " (" + seen[nm] + " of " + total[nm] + ")") : null),
             ...Object.keys(v).map(cell),
             h("td", null, btn("Save", async () => {
               const ch = Object.keys(v).filter(k => v[k] !== m[k]);
               if (!ch.length) { GW.status("nothing changed"); return; }
-              if (!await confirmSave("Save Medusa " + DIFF[m.difficulty] + " " + m.template_alias + "?", ch.map(k => [k.replace(/_/g, " "), GW.fmt(v[k])]), "after_restart")) return;
+              if (!await confirmSave("Save Medusa " + DIFF[m.difficulty] + " " + (m.name || m.template_alias) + "?", ch.map(k => [k.replace(/_/g, " "), GW.fmt(v[k])]), "after_restart")) return;
               const vals = {}; ch.forEach(k => { vals[k] = v[k]; });
-              if (await save("medusa/monster", { difficulty: m.difficulty, template_alias: m.template_alias, version: m.version, values: vals }, "Medusa " + m.template_alias)) secMedusa(S.body);
+              if (await save("medusa/monster", { difficulty: m.difficulty, template_alias: m.template_alias, version: m.version, values: vals }, "Medusa " + (m.name || m.template_alias))) secMedusa(S.body);
             }, { small: true }))));
         }
         put(page, win("Medusa monsters", h("div", { class: "gw-w-line" }, difSel(), chipFor("after_restart")),
-          note("Every monster of the Medusa roster on every difficulty must stay in this list (the server checks it at start-up), so monsters are edited, not added or removed."), h("div", { class: "gw-w-scroll" }, t)));
+          note("Every monster of the Medusa roster on every difficulty must stay in this list (the server checks it at start-up), so monsters are edited, not added or removed."),
+          (() => { const when = (d.hp_curves || {})[cur.dif === 1 ? "204" : "200"];
+            return note(when ? "Max HP here follows the HP curve saved on Monster stats & curve on " + when + " (stock HP x the curve). A change here lasts until that curve is saved again." :
+              "Max HP can also be set by an HP curve on Monster stats & curve; this map has none, so the values here are the ones the game uses."); })(),
+          h("div", { class: "gw-w-scroll" }, t)));
       } else if (cur.tab === "loot") {
         const mons = d.monsters.filter(m => m.difficulty === cur.dif);
         const box = h("div");
-        const pick = sel(mons.map(m => [m.template_alias, m.template_alias.replace(/-/g, " ")]), cur.alias || (mons[0] && mons[0].template_alias), { label: "Medusa monster", onchange: v => { cur.alias = v; drawLoot(); } });
+        const pick = sel(mons.map(m => [m.template_alias, m.name || m.template_alias.replace(/-/g, " ")]), cur.alias || (mons[0] && mons[0].template_alias), { label: "Medusa monster", onchange: v => { cur.alias = v; drawLoot(); } });
         function drawLoot() {
           const alias = pick.value;
           const m = mons.find(x => x.template_alias === alias);
@@ -415,9 +464,9 @@
           const draw = () => { GW.clear(rows); st.forEach((r, i) => put(rows, dropRow(r, i, { table: "medusa_monster_loot_rules", onRemove: () => { st.splice(i, 1); draw(); } }))); if (!st.length) put(rows, note("This monster drops nothing on this difficulty.")); };
           draw();
           put(GW.clear(box), rows, h("div", { class: "gw-w-line" },
-            btn("+ Add drop", async () => { const id = await GW.pick("item", { title: "Item to drop", itemUse: "loot" }); if (id) { st.push({ item_id: Number(id), chance_basis_points: 1000, minimum_quantity: 1, maximum_quantity: 1, enabled: true }); draw(); } }),
+            btn("+ Add drop", async () => { const picked = await GW.pickMany("item", { title: "Items to drop (tick several)", itemUse: "loot", max: 60, okLabel: "Add drops" }); if (picked && picked.length) { for (const r of picked) st.push({ item_id: Number(r.id), chance_basis_points: 1000, minimum_quantity: 1, maximum_quantity: 1, enabled: true }); draw(); } }),
             btn("Save drops", async () => {
-              if (!await confirmSave("Save the drops of " + alias + " (" + DIFF[cur.dif] + ")?", st.map(r => [(itemRow(r.item_id) || {}).name || "#" + r.item_id, pct(r.chance_basis_points) + " · " + r.minimum_quantity + "-" + r.maximum_quantity]), "after_restart")) return;
+              if (!await confirmSave("Save the drops of " + ((d.names || {})[alias] || alias) + " (" + DIFF[cur.dif] + ")?", st.map(r => [(itemRow(r.item_id) || {}).name || "#" + r.item_id, pct(r.chance_basis_points) + " · " + r.minimum_quantity + "-" + r.maximum_quantity]), "after_restart")) return;
               if (await save("medusa/loot", { difficulty: cur.dif, template_alias: alias, version: m.loot_version, rules: st.map(r => ({ loot_index: r.loot_index, item_id: r.item_id,
                 chance_basis_points: r.chance_basis_points, minimum_quantity: r.minimum_quantity, maximum_quantity: r.maximum_quantity, enabled: r.enabled })) }, "Medusa drops")) secMedusa(S.body);
             })));
@@ -468,7 +517,8 @@
         put(page, win("Medusa titles", h("div", { class: "gw-w-line" }, chipFor("after_restart")), note("Players who own a title keep it; the client title id stays the same."), g));
       }
     }
-    put(GW.clear(body), d.problems.length ? bad("Start-up problems: " + d.problems.join("; ")) : null, tabs, page,
+    put(GW.clear(body), hubLink("Medusa's schedule, entry rules, monsters, rewards and corpse and respawn timers, beside the other instances.", 204),
+      problemsBox(d.problems), tabs, page,
       note("Medusa entries per day: see ", h("a", { href: "#/world/instances" }, "Dungeon entries"), "."));
     drawTabs(); show();
   }
@@ -521,7 +571,19 @@
         c.strokeStyle = "#16303d"; c.lineWidth = 1;
         for (let i = 0; i <= 10; i++) { c.beginPath(); c.moveTo(pad + i * (W - 2 * pad) / 10, pad); c.lineTo(pad + i * (W - 2 * pad) / 10, H - pad); c.stroke(); c.beginPath(); c.moveTo(pad, pad + i * (H - 2 * pad) / 10); c.lineTo(W - pad, pad + i * (H - 2 * pad) / 10); c.stroke(); }
         c.font = "10px Consolas, monospace";
-        for (const r of d.map.regions || []) { const [x, y] = toS(r.x, r.z); c.fillStyle = "#6bccfe88"; c.fillText(r.name, x + 3, y - 3); c.fillRect(x - 1, y - 1, 3, 3); }
+        // place names: readable (dark outline), and a name that would overlap one already drawn is left out (its dot stays)
+        c.font = "bold 11px Consolas, monospace"; c.lineJoin = "round";
+        const drawn = [];
+        for (const r of d.map.regions || []) {
+          const [x, y] = toS(r.x, r.z);
+          c.fillStyle = "#6bccfe"; c.fillRect(x - 1, y - 1, 3, 3);
+          const w = c.measureText(r.name).width, box = [x + 3, y - 14, x + 3 + w, y - 1];
+          if (drawn.some(b => !(box[2] < b[0] || box[0] > b[2] || box[3] < b[1] || box[1] > b[3]))) continue;
+          drawn.push(box);
+          c.strokeStyle = "#04121a"; c.lineWidth = 3; c.strokeText(r.name, x + 3, y - 3);
+          c.fillStyle = "#cfeeff"; c.fillText(r.name, x + 3, y - 3);
+        }
+        c.font = "10px Consolas, monospace";
         for (const n of d.npcs) { const [x, y] = toS(n.x, n.z); c.fillStyle = "#c8c800"; c.fillRect(x - 2, y - 2, 4, 4); }
         for (const p of d.published) {
           const e = editBy.get(Number(p.object_id));
@@ -558,7 +620,7 @@
       for (const t of Array.from(types.values()).sort((a, b) => a.level - b.level)) {
         const a = attrBy.get(t.key);
         put(typeList, h("button", { class: "gw-w-row", type: "button", "data-tip-type": "monster", "data-tip-id": t.key, onclick: () => { st.selType = t.key; paint(); typeForm(t); } },
-          h("span", { class: "gw-dot " + (a ? "warn" : "on") }), h("span", { class: "nm" }, GW.monsterLabel ? GW.monsterLabel(t.key, { name: t.name, map: mid, compact: true }) : t.name), h("span", { class: "sub" }, "Lv " + t.level + " · HP " + (t.hpMin === t.hpMax ? GW.fmt(t.hpMin) : GW.fmt(t.hpMin) + "–" + GW.fmt(t.hpMax)) + " · " + t.n + " here" + (a ? " · stats changed" : ""))));
+          h("span", { class: "gw-dot " + (a ? "warn" : "on") }), h("span", { class: "nm" }, nameOnly(t.key, t.name, mid)), h("span", { class: "sub" }, "Lv " + t.level + " · HP " + (t.hpMin === t.hpMax ? GW.fmt(t.hpMin) : GW.fmt(t.hpMin) + "–" + GW.fmt(t.hpMax)) + " · " + t.n + " here" + (a ? " · stats changed" : ""))));
       }
       put(GW.clear(holder), h("div", { class: "gw-w-mapcols" }, h("div", null, canvas, legend), h("div", null, sub("Monster types on " + d.map.name, typeList), side)));
       paint();
@@ -576,7 +638,7 @@
         const px = inp(v.pos_x, { type: "number", width: "80px", label: "X", field: "gm_monster_spawn_edits.pos_x", placeholder: String(p.x), oninput: x => { v.pos_x = x === "" ? null : Number(x); } });
         const pz = inp(v.pos_z, { type: "number", width: "80px", label: "Z", field: "gm_monster_spawn_edits.pos_z", placeholder: String(p.z), oninput: x => { v.pos_z = x === "" ? null : Number(x); } });
         put(GW.clear(side), sub("Spawn " + p.object_id + ": " + p.name,
-          h("div", { class: "gw-dim" }, monsterName(p.template_key) + " · " + p.template_key + " · Lv " + p.level + " · HP " + GW.fmt(p.maximum_health) + " · at " + p.x + ", " + p.z),
+          h("div", { class: "gw-dim", title: p.template_key }, monsterName(p.template_key) + " · Lv " + p.level + " · HP " + GW.fmt(p.maximum_health) + " · at " + p.x + ", " + p.z),
           h("div", { class: "gw-w-line" }, check(v.enabled, "spawns (untick to remove it from the map)", { field: "gm_monster_spawn_edits.enabled", onchange: x => { v.enabled = x; } })),
           h("div", { class: "gw-w-line" }, lab("Move to", "gm_monster_spawn_edits.pos_x"), px, pz, btn("Pick on map", () => pickPlace(pl => { px.value = pl.x; pz.value = pl.z; v.pos_x = pl.x; v.pos_z = pl.z; st.mode = null; canvas.classList.remove("placing"); }), { small: true }), h("span", { class: "gw-dim" }, "empty = where the game puts it")),
           statFields(vals, p, "gm_monster_spawn_edits"),
@@ -638,7 +700,7 @@
         const v = { name: g.name, display_name: g.display_name || "", enabled: g.enabled, x: g.pos_x, z: g.pos_z, facing: g.facing || 0, level: g.level, maximum_health: g.maximum_health, note: g.note || "" };
         const px = inp(v.x, { type: "number", width: "80px", label: "X", oninput: x => { v.x = Number(x); } }), pz = inp(v.z, { type: "number", width: "80px", label: "Z", oninput: x => { v.z = Number(x); } });
         put(GW.clear(side), sub("GM spawn " + g.name,
-          h("div", { class: "gw-dim" }, monsterName(g.template_key) + " · object " + g.object_id + " · #" + g.id),
+          h("div", { class: "gw-dim", title: g.template_key }, monsterName(g.template_key) + " · object " + g.object_id + " · #" + g.id),
           h("div", { class: "gw-w-grid" },
             lab("Name", "gm_monster_spawns.name"), inp(v.name, { label: "name", oninput: x => { v.name = x; } }),
             lab("Shown name", "gm_monster_spawns.display_name"), inp(v.display_name, { label: "display name", oninput: x => { v.display_name = x; } }),
@@ -666,7 +728,7 @@
     const drawTabs = () => put(GW.clear(tabs), ...[["spawns", "NPC placements"], ["dialogues", "Dialogue windows"]].map(([k, t]) =>
       h("button", { class: "gw-tabx" + (KEEP.npcTab === k ? " on" : ""), type: "button", onclick: () => { KEEP.npcTab = k; drawTabs(); show(); } }, t)));
     function show() { GW.clear(page); if (KEEP.npcTab === "spawns") spawnPage(); else dialoguePage(); }
-    put(GW.clear(body), d.problems.length ? bad("Start-up problems: " + d.problems.join("; ")) : null, tabs, page);
+    put(GW.clear(body), problemsBox(d.problems), tabs, page);
     drawTabs(); show();
 
     function spawnPage() {
@@ -674,10 +736,18 @@
       const form = h("div");
       for (const s of d.spawns) put(list, h("button", { class: "gw-w-row", type: "button", onclick: () => spawnEdit(s) },
         h("span", { class: "gw-dot " + (s.enabled ? (d.skipped.includes(s.id) ? "warn" : "on") : "off") }), h("span", { class: "nm" }, s.name),
-        h("span", { class: "sub" }, s.map_name + " · " + s.pos_x + ", " + s.pos_z + (s.dialogue_key ? " · talks: " + s.dialogue_key : " · no dialogue") + (d.skipped.includes(s.id) ? " · model not on this map: skipped" : ""))));
+        h("span", { class: "sub" }, s.map_name + " · " + s.pos_x + ", " + s.pos_z + (s.dialogue_key ? " · talks: " + s.dialogue_key : " · no dialogue") + (d.skipped.includes(s.id) ? " · not placed: its model is not used on this map (pick a model of an NPC on that map)" : ""))));
       if (!d.spawns.length) put(list, note("No GM NPCs yet."));
+      // find by name or map (review: a 62-entry list had no search)
+      const maps = [...new Set(d.spawns.map(s => s.map_name))].sort();
+      const fq = h("input", { type: "search", placeholder: "Find a name", "aria-label": "Find a GM NPC" });
+      const fm = h("select", { "aria-label": "Map" }, [h("option", { value: "" }, "every map")].concat(maps.map(m => h("option", { value: m }, m))));
+      const filt = () => { const t = fq.value.trim().toLowerCase(); [...list.children].forEach((row, i) => { const s = d.spawns[i]; if (!s) return;
+        row.hidden = !!((t && !s.name.toLowerCase().includes(t)) || (fm.value && s.map_name !== fm.value)); }); };
+      fq.oninput = filt; fm.onchange = filt;
       put(page, h("div", { class: "gw-w-split" }, win("GM NPCs", h("div", { class: "gw-w-line" }, btn("+ New NPC", () => spawnEdit(null)), chipFor("after_restart")),
-        note("The server places a GM NPC only with a model another NPC already uses on that map, and only a dialogue makes it clickable."), list), form));
+        note("The server places a GM NPC only with a model another NPC already uses on that map, and only a dialogue makes it clickable."),
+        h("div", { class: "gw-w-line" }, fq, fm), list), form));
       async function spawnEdit(s) {
         const v = s ? { id: s.id, name: s.name, map_id: s.map_id, template_key: s.template_key, npc_key: s.npc_key, dialogue_key: s.dialogue_key, x: s.pos_x, z: s.pos_z, facing: s.facing, enabled: s.enabled, note: s.note, appearance_type: s.appearance_type }
           : { id: null, name: "", map_id: 0, template_key: null, npc_key: "", dialogue_key: null, x: null, z: null, facing: 0, enabled: true, note: "", appearance_type: null };
@@ -820,16 +890,14 @@
 
   // ============================================================ quest rewards
   async function secQuests(body) {
+    const wantQ = Number((location.hash.split("?")[1] || "").match(/(?:^|&)q=(\d+)/)?.[1]);
+    if (!wantQ) { location.replace("#/quest_rewards"); return; }    // the list of every quest lives on Quests & rewards > Quest rewards
     const d = await api("quests");
     const changed = new Set(d.values.map(v => v.quest_id).concat(d.slots.map(s => s.quest_id)).map(String));
     const right = h("div", { class: "gw-w-right" });
     let only = false;
-    const grid = GW.grid({ type: "quest", height: "calc(100vh - 330px)", filter: r => !only || changed.has(String(r.id)), onSelect: r => openQuest(right, r.id, changed) });
-    put(GW.clear(body), h("div", { class: "gw-w-split wide" },
-      win("Quests", h("div", { class: "gw-w-line" }, check(false, "only quests with changed rewards (" + changed.size + ")", { onchange: x => { only = x; grid.setType("quest", true); } }), chipFor("after_restart")),
-        note("Every quest of the game. Click one to change what it pays."), grid.el),
-      right));
-    put(right, win("Quest rewards", note("Pick a quest on the left.")));
+    put(GW.clear(body), h("p", null, h("a", { href: "#/quest_rewards" }, "‹ Back to every quest")), right);
+    openQuest(right, wantQ, changed);
   }
   async function openQuest(right, qid, changed) {
     put(GW.clear(right), h("p", { class: "gw-dim" }, "loading quest " + qid + " ..."));
@@ -893,7 +961,8 @@
   async function secInstances(body) {
     const d = await api("instances");
     const cards = h("div", { class: "gw-w-cards" });
-    const ICON = { 1: "Atlantis", 2: "Wonderland", 3: "Harbor Attack" };
+    const ICON = { 1: "Atlantis", 2: "Wonderland", 3: "Bay Under Attack", 10: "Trials of Hercules (Training Ground)", 21: "Warriors' Training Ground 1", 22: "Warriors' Training Ground 2",
+      23: "Warriors' Training Ground 3", 24: "Warriors' Training Ground 4", 25: "Isles of the Titans: Trial", 26: "Isles of the Titans: Ordeal", 27: "Isles of the Titans: Apotheosis", 28: "Hemlock Island" };
     for (const r of d.legacy) {
       const v = { free: r.free_entry_limit, paid: r.paid_retry_limit, unlimited: r.paid_retry_limit === null };
       const paidF = nf({ field: "legacy_instance_settings.paid_retry_limit", label: "Paid retries (1 Opal each)", value: v.paid === null ? 0 : v.paid, min: 0, max: 99, onChange: (x, ok) => { if (ok) v.paid = x; }, disabled: v.unlimited });
@@ -902,9 +971,10 @@
         paidF, check(v.unlimited, "unlimited paid retries", { field: "legacy_instance_settings.paid_retry_limit", onchange: x => { v.unlimited = x; } }),
         h("div", { class: "gw-w-line" }, chipFor("now"), btn("Save", async () => {
           const paid = v.unlimited ? null : v.paid;
-          if (!await confirmSave("Save " + r.name + "?", [["Free entries per day", v.free], ["Paid retries", paid === null ? "unlimited" : paid]], "now",
+          if (!await confirmSave("Save " + (ICON[r.instance_kind] || r.name) + "?", [["Free entries per day", v.free], ["Paid retries", paid === null ? "unlimited" : paid]], "now",
             h("p", { class: "tt-bad" }, "An 'advanced' table: the next entry of every player uses the new numbers at once."))) return;
-          if (await save("instances/save", { which: "legacy", instance_kind: r.instance_kind, free_entry_limit: v.free, paid_retry_limit: paid, version: r.version, advanced: true }, r.name + " entries")) secInstances(S.body);
+          // the hub route saves every kind in the table (this module's own route takes 1-3 only)
+          if (await hubSave({ which: "legacy", instance_kind: r.instance_kind, free_entry_limit: v.free, paid_retry_limit: paid, version: r.version }, (ICON[r.instance_kind] || r.name) + " entries")) secInstances(S.body);
         }, { small: true }))));
     }
     if (d.medusa) {
@@ -913,12 +983,17 @@
         nf({ field: "medusa_instance_settings.daily_entry_limit", label: "Entries per day (all difficulties)", value: v.n, min: 1, max: 99, onChange: (x, ok) => { if (ok) v.n = x; } }),
         h("div", { class: "gw-w-line" }, chipFor("now"), btn("Save", async () => {
           if (!await confirmSave("Save Medusa Island?", [["Entries per day", v.n]], "now")) return;
-          if (await save("instances/save", { which: "medusa", daily_entry_limit: v.n, version: d.medusa.version, advanced: true }, "Medusa entries")) secInstances(S.body);
+          if (await hubSave({ which: "medusa", daily_entry_limit: v.n, version: d.medusa.version }, "Medusa entries")) secInstances(S.body);
         }, { small: true }))));
     }
-    put(GW.clear(body), win("Dungeon entries", note("Read every time a player enters, so a change works at once (no restart). A realm day starts at midnight in the realm's time zone (see Calendar)."), cards,
+    put(GW.clear(body), hubLink("Each instance's schedule, level, party size, monsters, rewards and timers, with these entries."), win("Dungeon entries", note("Read every time a player enters, so a change works at once (no restart). A realm day starts at midnight in the realm's time zone (see Calendar)."), cards,
       d.rates.length ? sub("Related server rates (edit them on the Server rates page)", h("div", { class: "gw-kv" }, d.rates.map(r => [h("span", { class: "gw-label" }, r.key), h("span", { class: "gw-value" }, String(r.value))]).flat()),
         h("a", { href: "#/rates" }, "Open Server rates")) : null));
+  }
+
+  async function hubSave(body, label) {
+    try { const r = await GW.api("/api/m/hub/instances/entries", body); GW.writeDone(r, label); return r; }
+    catch (e) { const k = await GW.writeError(e); if (k === "conflict") route(); return null; }
   }
 
   // ============================================================ EXP events
@@ -932,7 +1007,7 @@
       catch (e) { count.textContent = e.message; } }, 250); };
     const el = h("div", { class: "gw-w-target" },
       lab("Who", null, "Every active character, or a group. Online characters are handled as each part explains."),
-      sel([[null, "both camps"], [0, "Sparta"], [1, "Athens"]], null, { label: "camp", onchange: v => { t.camp = v; refresh(); } }),
+      sel([[null, "both factions"], [0, "Sparta"], [1, "Athens"]], null, { label: "faction", onchange: v => { t.camp = v; refresh(); } }),
       sel([[null, "every class"]].concat(CLASSES.map((c, i) => [i, c])), null, { label: "class", onchange: v => { t.class = v; refresh(); } }),
       lab("Level"), inp("", { type: "number", width: "60px", label: "lowest level", placeholder: "1", oninput: v => { t.minlv = v || null; refresh(); } }), "–",
       inp("", { type: "number", width: "60px", label: "highest level", placeholder: "200", oninput: v => { t.maxlv = v || null; refresh(); } }), count);
@@ -972,7 +1047,7 @@
       if (t.start === "today_18") { st = new Date(); st.setHours(18, 0, 0, 0); }
       f.start = st; f.end = new Date(st.getTime() + t.hours * 3600000); startIn.value = localInput(f.start); endIn.value = localInput(f.end);
     }, { small: true, help: "Fill the form with this example" })));
-    put(GW.clear(body), 
+    put(GW.clear(body), hubLink("EXP events are listed with every instance and timed event, so you can see what runs when."),
       win("EXP events", h("div", { class: "gw-w-line" }, chipFor("next_login")), running),
       win("New EXP event",
         h("div", { class: "gw-w-line" }, lab("Examples"), tmpl),
@@ -1032,7 +1107,7 @@
     put(GW.clear(body), win("Event gifts",
       h("div", { class: "gw-online " + (caps.available ? "on" : "warn") }, caps.available
         ? h("span", null, h("b", { class: "gw-good" }, "Live gifts on: "), "players who are online get the gift at once through the game server (they see it in their bag / wallet); offline players get it at their next login.")
-        : h("span", null, "Offline players get the gift at their next login. Online players are skipped: live gifts arrive with the round-2 server update (this server does not offer them).")),
+        : h("span", null, "Offline players get the gift at their next login. Online players are skipped, because this game server cannot hand gifts to a player who is online.")),
       tp.el, form,
       h("div", { class: "gw-w-line" }, chipFor(caps.available ? "live" : "next_login"), btn("Send gift", async () => {
         if (g.what === "item" && !g.item_id) { GW.alert("Pick the item first."); return; }
@@ -1052,17 +1127,84 @@
   }
 
   // ============================================================ read-only views
+  // IG3 (the admin 25 Nov): live boss timers from the running server, plus Respawn now / Reset timer for GMs.
+  let bossTimer = null;          // one ticking countdown for the World bosses section (cleared when it is left)
+  const waitText = ms => { if (ms < 60000) return "under a minute"; const m = Math.floor(ms / 60000), hh = Math.floor(m / 60); return hh ? hh + " h " + (m % 60) + " min" : m + " min"; };
   async function secBosses(body) {
     const d = await api("bosses");
-    const t = h("table", { class: "gw-w-table" }, h("tr", null, ["Map", "Boss", "Area bonus", "Respawn", "Held by"].map((x, i) => h("th", { "data-field": [null, "gameplay_world_boss_definitions.template_key", "gameplay_world_boss_definitions.bonus_basis_points", "gameplay_world_boss_definitions.respawn_interval_seconds", "faction_area_experience_control.controlling_camp"][i] || null }, x))));
+    let live = null;
+    try { live = await api("bosses/live"); } catch (e) { live = { connected: false, why: e.message }; }
+    const L = live && live.connected ? Object.fromEntries(live.bosses.map(b => [b.map, b])) : {};
+    const skew = live && live.connected ? Date.now() - new Date(live.now).getTime() : 0;
+    const t = h("table", { class: "gw-w-table" }, h("tr", null, ["Map", "Boss", "Area bonus", "Respawn", "Held by", "Now", ""].map((x, i) => h("th", { "data-field": [null, "gameplay_world_boss_definitions.template_key", "gameplay_world_boss_definitions.bonus_basis_points", "gameplay_world_boss_definitions.respawn_interval_seconds", "faction_area_experience_control.controlling_camp", null, null][i] }, x))));
+    const clocks = [];
     for (const b of d.bosses) {
       const c = d.control.find(x => x.map_id === b.map_id && x.boss_template_key === b.template_key && new Date(x.expires_at) > new Date(d.now));
-      put(t, h("tr", null, h("td", null, b.map_name), h("td", { "data-tip-type": "monster", "data-tip-id": b.template_key }, GW.monsterLabel ? GW.monsterLabel(b.template_key, { name: b.display_name, map: b.map_id }) : [h("b", { style: "color:var(--gw-monster-textcolor,#f6b596)" }, b.display_name), h("div", { class: "gw-dim" }, b.template_key)]),
-        h("td", null, "+" + pct(b.bonus_basis_points) + " EXP"), h("td", null, (b.respawn_interval_seconds / 3600) + " h"),
-        h("td", null, c ? h("span", null, h("span", { class: "gw-sprite " + (c.controlling_camp ? "gw-camp-athens" : "gw-camp-sparta") }), " " + CAMPS[c.controlling_camp] + " until " + fmtT(c.expires_at)) : h("span", { class: "gw-dim" }, "nobody"))));
+      const lb = L[b.map_id];
+      const now = h("td", { class: "gw-boss-now" }), act = h("td", { class: "gw-boss-act" });
+      if (lb) {
+        const up = (lb.copies || []).find(x => x.alive);
+        // IG3B: a stored row can outlive the boss's return (its area bonus still runs), so its time counts only while ahead
+        const timerBack = lb.timer ? new Date(lb.timer.returnsAt).getTime() : 0, waiting = timerBack > Date.now() - skew;
+        const back = waiting ? timerBack : Math.max(0, ...(lb.copies || []).filter(x => x.respawnAt).map(x => new Date(x.respawnAt).getTime()));
+        if (lb.placed === false) now.append(h("span", { class: "gw-dim" }, "Never appears: the map has no spawn point for it"));
+        else if (up) now.append(h("span", { class: up.inCombat ? "tt-bad" : "tt-good" }, (up.inCombat ? "Fighting players" : "Up") + " at (" + up.x + ", " + up.z + "), HP " + Math.round(100 * up.hp / Math.max(1, up.maxHp)) + "%"));
+        else if (back > Date.now() - skew) { const s = h("span"); clocks.push(() => { s.textContent = "Back in " + waitText(back - (Date.now() - skew)); }); now.append(s); }
+        else if (!lb.loaded) now.append(h("span", { class: "gw-dim" }, "Up (nobody has been on the map since the server started)"));
+        else now.append("Returning now");
+        const more = (lb.copies || []).length > 1 ? (lb.copies || []).length + " copies of the map are open; the buttons act on all of them. " : "";
+        if (more) now.append(h("div", { class: "gw-dim" }, more));
+        if (lb.placed !== false && (lb.loaded || waiting)) {   // an unopened map with no countdown: the boss is up, nothing to do
+          const go = async (action, force) => {
+            const what = action === "respawn" ? (up ? "Retire " + b.display_name + " and bring it back fresh at full health" : "Bring " + b.display_name + " back now") : "Start " + b.display_name + "'s countdown again from now (" + waitText(1000 * (lb.intervalSeconds || b.respawn_interval_seconds)) + ")";
+            // IG3B (the admin 25 Nov: "keep the bonus's original end time"): only the boss's return moves, never the bonus.
+            const held = lb.timer && lb.timer.bonusUntil && new Date(lb.timer.bonusUntil).getTime() > Date.now() - skew;
+            const oldServer = lb.timer && !("bonusUntil" in lb.timer);   // a game server from before IG3B still moves the bonus with the boss
+            if (!force && !await GW.confirm({ title: action === "respawn" ? "Respawn now?" : "Reset the timer?", ok: action === "respawn" ? "Respawn" : "Reset",
+              message: what + "." + (oldServer ? (action === "respawn" ? " This game server ends the faction's area bonus on " + b.map_name + " now." : " This game server moves the faction's area bonus to the new time.")
+                : !held ? "" : " The faction's area bonus on " + b.map_name + " keeps its original end (" + fmtT(lb.timer.bonusUntil) + ").") + " Players see the usual notice when it appears. Logged with your name." })) return;
+            try { const r = await api("bosses/control", { action, map: b.map_id, force: !!force });
+              GW.status(r.boss + ": " + (action === "respawn" ? "coming back now" : "back at " + fmtT(r.returnsAt)) + (r.failed ? " (" + r.failed + " copy of the map did not answer)" : "") + (r.timerFailed ? " (the stored timer was not changed: try again)" : ""), r.failed || r.timerFailed ? "warn" : "ok"); await secBosses(body); }
+            catch (e) {
+              if (e.status === 409) {       // a refusal from the game server, not a data conflict
+                if (action === "respawn" && !force && /fighting/.test(e.message)) {
+                  if (await GW.confirm({ title: "It is fighting players", message: b.display_name + " is fighting players now. Retire it anyway? They lose the fight in progress.", ok: "Retire anyway" })) return go(action, true);
+                  return;
+                }
+                await GW.alert(e.message, "Not done");
+                await secBosses(body);
+                return;
+              }
+              await GW.writeError(e);
+            }
+          };
+          act.append(h("button", { class: "gw-btnx small", type: "button", "data-help": "Dead: it comes back now. Up: it is retired and comes back fresh at full health (refused while it fights players unless you confirm). The area bonus keeps its own end.", onclick: () => go("respawn") }, "Respawn now"),
+            up ? null : h("button", { class: "gw-btnx small", type: "button", "data-help": "Start this boss's countdown again from now (its full interval). The area bonus keeps its own end.", onclick: () => go("reset") }, "Reset timer"));
+        }
+      } else now.append(h("span", { class: "gw-dim" }, "-"));
+      put(t, h("tr", null, h("td", null, b.map_name), h("td", { "data-tip-type": "monster", "data-tip-id": b.template_key }, nameOnly(b.template_key, b.display_name, b.map_id),
+          b.note ? h("div", { class: "gw-dim" }, b.note) : null),
+        h("td", null, "+" + pct(b.bonus_basis_points) + " EXP"), h("td", { "data-help": lb && lb.intervalSeconds && lb.intervalSeconds !== b.respawn_interval_seconds ? "The running server's own interval (a Server rates setting for this map overrides the game data's " + waitText(1000 * b.respawn_interval_seconds) + ")." : "" },
+          waitText(1000 * ((lb && lb.intervalSeconds) || (b.respawn_setting_minutes ? b.respawn_setting_minutes * 60 : b.respawn_interval_seconds))),
+          b.respawn_setting_minutes ? h("div", { class: "gw-dim" }, "Server rates: " + waitText(b.respawn_setting_minutes * 60000)) : null),
+        h("td", null, c ? h("span", null, h("span", { class: "gw-sprite " + (c.controlling_camp ? "gw-camp-athens" : "gw-camp-sparta") }), " " + CAMPS[c.controlling_camp] + " until " + fmtT(c.expires_at)) : h("span", { class: "gw-dim" }, "nobody")),
+        now, act));
     }
-    put(GW.clear(body), win("World bosses", readOnly(d.why || "published gameplay content"), note("Kill a boss and the killer's camp gets the area EXP bonus (status 1504) on that map until the time shown."), h("div", { class: "gw-w-scroll" }, t),
-      d.pending.length ? note("Waiting to be published: " + d.pending.map(p => p.map_name || p.map_id).join(", ")) : null));
+    let reloaded = false;
+    const tick = () => clocks.forEach(f => f());
+    tick();
+    if (bossTimer) { clearInterval(bossTimer); bossTimer = null; }
+    if (clocks.length) bossTimer = setInterval(() => {
+      if (!t.isConnected) { clearInterval(bossTimer); bossTimer = null; return; }      // the section was left
+      tick();
+      if (!reloaded && t.textContent.includes("under a minute")) { reloaded = true; setTimeout(() => { if (t.isConnected) secBosses(body); }, 65000); }
+    }, 1000);
+    put(GW.clear(body), win("World bosses", note(d.why || "Published gameplay content."),
+      note("Kill a boss and the killer's faction gets the area EXP bonus on that map for the boss's respawn time. Respawn now and Reset timer move only when the boss returns; the bonus keeps its original end."),
+      live && live.connected ? note("Live from the running game server. GMs can type /bosses in chat for the same list; for players it is ordinary chat.") : note(live ? live.why : "Game server not connected."),
+      h("div", { class: "gw-w-scroll" }, t),
+      d.pending.length ? note("Not in the game data yet, so no boss appears there: " + d.pending.map(p => p.map_name || p.map_id).join(", ")) : null,
+      h("button", { class: "gw-btnx small", type: "button", onclick: () => secBosses(body) }, "Refresh")));
   }
 
   async function secServer(body) {
@@ -1133,7 +1275,8 @@
     backupBtn.onclick=()=>run("backup",backupBtn);
     const tools=h("div",{class:"gw-w-line"},checkBtn,logsBtn,lines,backupBtn);
     const history=h("div",null,(d.jobs||[]).map(j=>h("p",null,fmtT(j.started_at)+" · "+j.action+" · "+j.state+(j.error?" · "+j.error:""))));
-    put(GW.clear(body),win("Server settings",note("Names appear on the next server-list login. Up to 35 printable ASCII characters; addresses, ports and realm IDs stay managed by server configuration."),note("Game service: "+d.status.state),h("div",{class:"gw-w-cards"},cards),sub("Game service controls",playersLine,controls,tools,operation,out,note("A restart also activates staged calendar and startup-content edits. The editor stays available while the game restarts. Passwords and keys are hidden from the log view; every use is recorded in the change history with who ran it and how many players were online. Releases still need zero players and a fresh backup."),history)));
+    put(GW.clear(body),win("Server settings",note("Names appear in the server list at the next login. Up to 35 letters, digits and simple punctuation; addresses and ports are set by the server admin."),h("div",{class:"gw-w-cards"},cards),
+      h("p",null,"Start, stop, restart, back up and the server log: ",h("a",{href:"#/operations"},"Server › Operations"),".")));
 
   }
 
@@ -1148,7 +1291,7 @@
         save.disabled = true;
         try {
           const result = await api("calendar", {realm:r.id, time_zone:select.value, expected_revision:r.time_zone_revision});
-          GW.writeDone(result, "Calendar saved; coordinate a game restart to apply it");
+          GW.writeDone(result, "Calendar saved; it applies after the next server restart");
           await secCalendar(body);
         } catch (e) { await GW.writeError(e); save.disabled = false; }
       }}, "Save for next restart");
@@ -1157,15 +1300,15 @@
           h("span", {class:"gw-label"}, "Configured time zone"), h("span", {class:"gw-value"}, r.time_zone + " (UTC" + (r.utc_offset[0] === "-" ? "" : "+") + r.utc_offset + ")"),
           h("span", {class:"gw-label"}, "Time in this calendar"), h("span", {class:"gw-value"}, r.local_dow + " " + r.local_now),
           h("span", {class:"gw-label"}, "Next reset in this calendar"), h("span", {class:"gw-value"}, fmtT(r.next_reset_utc) + " (your time)"),
-          h("span", {class:"gw-label"}, "Calendar revision"), h("span", {class:"gw-value"}, r.time_zone_revision + " · " + fmtT(r.time_zone_updated_at) + " by " + r.time_zone_updated_by)),
+          h("span", {class:"gw-label"}, "Last changed"), h("span", {class:"gw-value", "data-help": "Change " + r.time_zone_revision + " by " + r.time_zone_updated_by}, fmtT(r.time_zone_updated_at))),
         select, save);
     });
-    put(GW.clear(body), win("Calendar", note(d.why),
-      note("Australia/Brisbane is GMT+10 all year. Changing the calendar moves daily resets and weekend boundaries after restart. The VPS clock remains UTC. The times below describe the saved configuration; they do not confirm that a running worker has reloaded it."),
+    put(GW.clear(body), hubLink("The opening times of every instance, battlefield and timed event are in one table there, in realm time."), win("Calendar", note(d.why),
+      note("Australia/Brisbane is GMT+10 all year. A changed time zone moves the daily resets and weekends after the next server restart. The times below are the saved setting; the game picks it up when it restarts."),
       h("div", {class:"gw-w-cards"}, cards),
       sub("Time zone history", h("table", {class:"gw-w-table"},
         h("tr", null, h("th", null, "When"), h("th", null, "Realm"), h("th", null, "Zone"), h("th", null, "By")),
-        d.audit.map(a => h("tr", null, h("td", null, fmtT(a.changed_at)), h("td", null, a.realm_id), h("td", null, (a.previous_time_zone_id ? a.previous_time_zone_id + " → " : "") + a.time_zone_id), h("td", null, a.changed_by)))))));
+        d.audit.map(a => h("tr", null, h("td", null, fmtT(a.changed_at)), h("td", null, a.realm_id), h("td", null, (a.previous_time_zone_id ? a.previous_time_zone_id + " → " : "") + a.time_zone_id), h("td", { "data-help": a.changed_by }, /^web:|gwadmin/.test(a.changed_by || "") ? "the editor" : /migration/.test(a.changed_by || "") ? "the game's set-up" : a.changed_by)))))));
   }
 
   async function secBalances(body) {
@@ -1174,10 +1317,10 @@
     const tiers = h("table", { class: "gw-w-table" }, h("tr", null, ["Levels", "EXP", "Talent points", "3 rewards (Silver)", "All 6 (Silver)"].map(x => h("th", null, x))),
       (c.tiers || []).map(t => h("tr", null, h("td", null, t.minimum_level + "-" + t.maximum_level), h("td", null, GW.fmt(t.base_experience)), h("td", null, t.base_talent_points), h("td", null, GW.fmt(t.triple_silver_cost)), h("td", null, GW.fmt(t.all_six_silver_cost)))));
     const opts = h("table", { class: "gw-w-table" }, h("tr", null, ["Choice", "Pays with", "Cost", "Multiplier", "Gives"].map(x => h("th", null, x))),
-      (c.options || []).map(o => h("tr", null, h("td", null, o.sub_id), h("td", null, h("span", { class: "gw-sprite " + (o.currency_code === "silver" ? "gw-coin-silver" : "gw-coin-gold") }), " " + o.currency_code.replace("_", "-")), h("td", null, GW.fmt(o.cost)), h("td", null, "x" + o.multiplier), h("td", null, o.reward_kind.replace("_", " ")))));
+      (c.options || []).map(o => h("tr", null, h("td", null, o.sub_id), h("td", null, h("span", { class: "gw-sprite " + (o.currency_code === "silver" ? "gw-coin-silver" : "gw-coin-gold") }), " " + ({ silver: "Silver", gold: "Gold", binding_gold: "B-Gold" }[o.currency_code] || o.currency_code.replace(/_/g, " "))), h("td", null, GW.fmt(o.cost)), h("td", null, "x" + o.multiplier), h("td", null, o.reward_kind.replace(/_/g, " ")))));
     const aw = h("div", { class: "gw-w-slots" }, (d.award.entries || []).map(e => h("div", { class: "gw-w-slot" }, itemCell(e.item_id, { item_quality: e.item_quality, bound: e.bound }, null, { count: e.quantity }),
       h("div", { class: "gw-dim" }, "#" + e.reward_order + " · x" + e.quantity))));
-    put(GW.clear(body), win("Faction Crier", readOnly(d.why), note("Balance revision " + c.revision + (c.meta ? " · from level " + c.meta.minimum_level + " · weekly reclaim " + c.meta.weekly_reclaim_gold_cost + " Gold · renewal " + c.meta.renewal_gold_cost + " Gold" : "")),
+    put(GW.clear(body), win("Faction Crier", readOnly(d.why), note("Crier rules" + (c.meta ? ": from level " + c.meta.minimum_level + " · weekly reclaim " + c.meta.weekly_reclaim_gold_cost + " Gold · renewal " + c.meta.renewal_gold_cost + " Gold" : "")),
       sub("Rewards by level", tiers), sub("Payment choices", opts)),
       win("Online Award", h("div", { class: "gw-w-line" }, h("a", { class: "gw-btnx", href: "#/awards" }, "Edit the Online Award"), " ", GW.appliesChip("after_restart")), note("Publication " + (d.award.publication ? d.award.publication.revision + " (" + d.award.publication.updated_by + ")" : "-") + ". Items in the order the server hands them out."), aw));
   }
@@ -1197,12 +1340,12 @@
         return words.every(word => text.includes(word));
       });
       put(GW.clear(right), win(cat.label, h("div", { class: "gw-w-line" }, h("a", { class: "gw-btnx", href: "#/npcs?shop=" + encodeURIComponent(cat.name) }, "Edit this shop"), " ", GW.appliesChip("hot_reload"),
-        h("span", { class: "gw-dim" }, " Items, prices and slot order are edited on the NPCs page; the list below is the shop as compiled into the server (an edited shop replaces it).")), note(ents.length + " of " + cat.entries.length + " items · pays with " + cat.currency),
+        h("span", { class: "gw-dim" }, " Items, prices and slot order are edited on the NPCs page; the list below is the shop as the game ships it (an edited shop replaces it).")), note(ents.length + " of " + cat.entries.length + " items · pays with " + cat.currency),
         h("div", { class: "gw-w-mall" }, ents.map(e => h("div", { class: "gw-w-mallcell" + (e.in_client === false ? " noclient" : "") }, itemCell(e.item, null, null),
           h("div", { class: "gw-w-mallname" }, e.name || ("#" + e.item)),
           h("div", { class: "gw-w-price" }, h("span", { class: "gw-sprite " + (/gold/.test(e.currency || cat.currency) ? "gw-coin-gold" : "gw-coin-silver") }), " " + GW.fmt(e.price) + (/(bind|binding)/.test(e.currency || "") ? " B-Gold" : /gold/.test(e.currency || cat.currency) ? " Gold" : /silver/.test(e.currency || cat.currency) ? "" : " " + (e.currency || cat.currency))))))));
     }
-    for (const c of d.catalogues) put(list, h("button", { class: "gw-w-row", type: "button", "data-k": c.name, onclick: () => open(c) }, h("span", { class: "nm" }, c.label), h("span", { class: "sub" }, c.entries.length + " items · " + c.currency)));
+    for (const c of d.catalogues) put(list, h("button", { class: "gw-w-row", type: "button", "data-k": c.name, onclick: () => open(c) }, h("span", { class: "nm" }, c.label), h("span", { class: "sub" }, c.entries.length + " items · paid in " + ({ silver: "Silver", gold: "Gold", binding_gold: "B-Gold", "binding-gold": "B-Gold", honor: "Honor" }[c.currency] || String(c.currency || "").replace(/_/g, " ")))));
     put(GW.clear(body), h("div", { class: "gw-w-split" }, win("Shops", h("div", { class: "gw-w-line" }, q), note(d.catalogues.length + " server shops; the client lists " + d.client_items + " shop items."), list), right));
     open(KEEP.shop && d.catalogues.find(c => c.name === KEEP.shop.name) || d.catalogues[0]);
   }

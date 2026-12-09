@@ -46,6 +46,8 @@ internal sealed partial class PostgresDeveloperItemGrantCommandExecutor
         DeveloperGrantItemDefinition grantItem,
         CancellationToken cancellationToken)
     {
+        // BAGS-RETAIL: read before the bag rows (one command at a time on this connection).
+        var openSlotsForBag = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
         var occupied = new bool[KitBagItemGrantPlanner.SlotCount];
         var fillable = new List<LockedKitBagItem>();
         await using var command = CreateCommand(
@@ -90,7 +92,8 @@ internal sealed partial class PostgresDeveloperItemGrantCommandExecutor
             }
         }
 
-        var empty = Enumerable.Range(0, occupied.Length)
+        // BAGS-RETAIL: the GM grant also lands only on open bag pages.
+        var empty = Enumerable.Range(0, Math.Min(openSlotsForBag, occupied.Length))
             .Where(slot => !occupied[slot])
             .Select(static slot => checked((short)slot))
             .ToArray();

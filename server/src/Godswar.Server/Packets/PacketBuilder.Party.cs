@@ -91,8 +91,22 @@ internal static partial class PacketBuilder
             BinaryPrimitives.WriteInt32LittleEndian(
                 record.Slice(12, sizeof(int)),
                 member.Level);
-            record[16] = member.Profession;
-            PacketText.WriteFixedAscii(record.Slice(17, 65), member.Name);
+            // PARTY-FIXES: the stock MSG_TEAM_REFLASH has two record layouts and the
+            // Origin reader (0x4B8A20) follows them: the leader (record 0) is
+            // class +16, name +17; each teammate (records 1-4) is name +16..79,
+            // class +80. Writing the leader layout for teammates made the client
+            // read their class from the name's last byte (always 0 = Warrior icon)
+            // and their name from the class byte.
+            if (index == 0)
+            {
+                record[16] = member.Profession;
+                PacketText.WriteFixedAscii(record.Slice(17, 65), member.Name);
+            }
+            else
+            {
+                PacketText.WriteFixedAscii(record.Slice(16, 64), member.Name);
+                record[80] = member.Profession;
+            }
             BinaryPrimitives.WriteInt16LittleEndian(
                 record.Slice(82, sizeof(short)),
                 member.MapId);

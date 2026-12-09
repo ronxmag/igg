@@ -27,7 +27,8 @@ internal static class MonsterIncomingCombatPolicy
             PhysicalAttack = monster.PhysicalAttack,
             MagicAttack = monster.MagicAttack,
             Hit = monster.Hit,
-            Critical = monster.Critical
+            Critical = monster.Critical,
+            MagicDamageBonusBasisPoints = monster.MagicDamageAppendBasisPoints   // MR5 (0 unless its switch is on)
         };
         var targetStats = ResolveTargetStats(
             target,

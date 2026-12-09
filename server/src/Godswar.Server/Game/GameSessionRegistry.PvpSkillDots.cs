@@ -8,8 +8,10 @@ internal sealed partial class GameSessionRegistry
 {
     /// <summary>
     /// W3 PvP: starts a skill damage-over-time status on a player. The ticks run in the player Burn pump
-    /// (CommitDuePlayerElementalBurns), which re-checks the PvP admission of the source on every tick and
-    /// handles death, persistence and publication exactly like an elemental Burn.
+    /// (CommitDuePlayerElementalBurns), which handles death, persistence and publication exactly like an
+    /// elemental Burn. PVP-FACTION (K, 8 Dec 2026): that pump admits every tick again through
+    /// <see cref="EvaluatePlayerPvpAdmission"/> (ring, faction, safe zones, peace items, pvp switches); a source
+    /// that is gone or refused loses the tick and the rest of its DoTs on this player.
     /// </summary>
     internal bool TryApplyPlayerSkillDot(
         ClientSession targetSession,

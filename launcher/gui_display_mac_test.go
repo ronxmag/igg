@@ -1,0 +1,21 @@
+//go:build !windows
+
+package main
+
+import "testing"
+
+func TestFitSize(t *testing.T) {
+	old := screenPoints
+	defer func() { screenPoints = old }()
+	screenPoints = func() (int, int) { return 1440, 812 }
+	a := newGUIApp(&Config{DataDir: t.TempDir(), Platform: "mac", Version: Version, Engine: EngineWine})
+	if a.fitSize("1600x1200") != "1024x768" || a.fitSize("full") != "full" || a.fitSize("800x600") != "800x600" {
+		t.Fatal("mac fit")
+	}
+	b := newGUIApp(&Config{DataDir: t.TempDir(), Platform: "mac", Version: Version, Engine: EngineNative})
+	for _, d := range b.windowSizes() {
+		if d.ID == "800x600" {
+			t.Fatal("Native offers 800x600")
+		}
+	}
+}

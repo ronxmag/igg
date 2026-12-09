@@ -43,6 +43,10 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 await ExecuteGenderChangeAsync(
                     connection, transaction, envelope, character,
                     cancellationToken),
+            PetManagerUtilityOperation.TradeWardrobeJade => // WARDROBE-JADES
+                await ExecuteWardrobeJadeTradeAsync(
+                    connection, transaction, envelope, character,
+                    cancellationToken),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(envelope.Command.Operation))
         };

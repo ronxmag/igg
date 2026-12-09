@@ -115,12 +115,12 @@ class GameRuleTests(unittest.TestCase):
     def test_place_items_tops_up_then_free_cells_then_chest_never_above_99(self):
         grant = {"item": 4232, "qty": 150, "bound": 1, "quality": 1, "grade": 1, "attrs": [], "quest": 1, "name": "x"}
         rows = [bag_row(1, 0, 4232, stack=90)] + [bag_row(10 + s, s, 3876) for s in range(1, 95)]
-        out = MX.place_items(rows, [grant], policy)
+        out = MX.place_items(rows, [grant], policy, 96)
         self.assertEqual([(u[1], u[2]) for u in out["updates"]], [(99, 9)])
         self.assertEqual([(s, n) for s, _g, n in out["inserts"]], [(95, 99)])
         self.assertEqual([n for _g, n in out["chest"]], [42])
         full = [bag_row(100 + s, s, 3876) for s in range(96)]
-        out = MX.place_items(full, [dict(grant, qty=250)], policy)
+        out = MX.place_items(full, [dict(grant, qty=250)], policy, 96)
         self.assertEqual([n for _g, n in out["chest"]], [99, 99, 52])
 
 

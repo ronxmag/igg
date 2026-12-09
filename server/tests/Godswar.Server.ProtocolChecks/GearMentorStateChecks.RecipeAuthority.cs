@@ -42,7 +42,7 @@ internal static partial class GearMentorStateChecks
             revised,
             crystalBag,
             200,
-            crystalRequest);
+            crystalRequest, openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             crystal.Committed &&
             crystal.Outputs.Single() == new GearMentorOutput(4233, 3, 1),
@@ -55,7 +55,7 @@ internal static partial class GearMentorStateChecks
             revised,
             shortBag,
             200,
-            shortRequest);
+            shortRequest, openSlots: KitBagCapacity.TotalSlots);
         AssertRejected(
             shortResult,
             shortBag,
@@ -74,7 +74,7 @@ internal static partial class GearMentorStateChecks
             revised,
             piecesBag,
             200,
-            piecesRequest);
+            piecesRequest, openSlots: KitBagCapacity.TotalSlots);
         Check.True(
             pieces.Committed &&
             pieces.Outputs.Single() == new GearMentorOutput(4213, 2, 1),

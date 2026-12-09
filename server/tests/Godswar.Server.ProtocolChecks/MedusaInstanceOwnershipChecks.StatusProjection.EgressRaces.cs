@@ -377,17 +377,6 @@ internal static partial class MedusaInstanceOwnershipChecks
             "physical-failure correctness belongs to the egress terminalizer, not a discarded diagnostic observer task");
     }
 
-    private static byte[] MedusaTestPacket(ushort opcode)
-    {
-        var packet = new byte[4];
-        BinaryPrimitives.WriteUInt16LittleEndian(
-            packet,
-            (ushort)packet.Length);
-        BinaryPrimitives.WriteUInt16LittleEndian(
-            packet.AsSpan(2),
-            opcode);
-        return packet;
-    }
 
     private static IReadOnlyList<ushort> DecryptMedusaOpcodes(
         byte[] encrypted)
@@ -423,4 +412,17 @@ internal static partial class MedusaInstanceOwnershipChecks
     }
 
 #endif
+
+    // O52: used by the O48 busy-gate check, which now runs in Release too.
+    private static byte[] MedusaTestPacket(ushort opcode)
+    {
+        var packet = new byte[4];
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            packet,
+            (ushort)packet.Length);
+        BinaryPrimitives.WriteUInt16LittleEndian(
+            packet.AsSpan(2),
+            opcode);
+        return packet;
+    }
 }

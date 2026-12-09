@@ -93,7 +93,7 @@ internal sealed partial class PostgresCapitalShopPurchaseStore
         var stackCap = Math.Clamp(
             policy.Value.StackCap,
             (short)1,
-            (short)byte.MaxValue);
+            ItemStackRule.MaximumStack); // ITEM-STACKS: never above 99
         var bag = await LockCapitalShopBagAsync(
             connection,
             transaction,

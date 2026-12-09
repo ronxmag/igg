@@ -44,7 +44,7 @@ internal sealed partial class PostgresHolySuitCommandExecutor
                 )
             FROM public.character_base cb
             LEFT JOIN public.holy_suit_daily_exp_storage usage
-              ON usage.account_id = cb.account_id
+              ON usage.character_id = cb.id -- MULTICHAR mc3: per character
              AND usage.realm_id = cb.server_id
              AND usage.usage_day = @usageDay
             WHERE cb.account_id = @accountId

@@ -128,10 +128,12 @@ internal sealed partial class GameClientHandler
             {
                 if (StatusItemPolicy.TryResolve(RequireItemContent().Templates, evidence.ItemTemplateId, out var statusItem))
                 {
-                    await _registry.ApplyRuntimeStatusAndPublishAsync(_session, statusItem, DateTimeOffset.UtcNow,
+                    var appliedAt = DateTimeOffset.UtcNow;
+                    var applied = await _registry.ApplyRuntimeStatusAndPublishAsync(_session, statusItem, appliedAt,
                         "status-item", token);
-                    if (StatusItemPolicy.IsPeace(evidence.ItemTemplateId))
-                        _character.PeaceUntil = DateTimeOffset.UtcNow + statusItem.Duration;
+                    // TIMED-ITEMS: peace only when the status really went on, stored on wall-clock time.
+                    if (applied && StatusItemPolicy.IsPeace(evidence.ItemTemplateId))
+                        await StorePeaceAsync(evidence.ItemTemplateId, statusItem, appliedAt + statusItem.Duration, token);
                 }
             }
             else if (firstCommit && evidence.Kind == ProgressItemKind.Sigil)

@@ -192,7 +192,8 @@ internal sealed partial class GameClientHandler
                 ? -1
                 : GetFactionCrierAcquisitionScratchSlot(
                     bagBefore,
-                    _character.KitBag);
+                    _character.KitBag,
+                    KitBagCapacity.OpenSlots(_character)); // BAGS-RETAIL
             if (scratchSlot >= 0)
             {
                 foreach (var acquisition in acquisitions)

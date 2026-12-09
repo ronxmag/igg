@@ -111,6 +111,7 @@ internal sealed partial class GameSessionRegistry
             !MayEnterWorldInstance(
                 target,
                 existing.CharacterId) ||
+            !MayEnterRunForAccount(existing, target) || // MULTILOGIN D1
             existing.Character.CurrentMap != existing.MapId ||
             !existing.WorldReady ||
             existing.Ownership.IsValid &&

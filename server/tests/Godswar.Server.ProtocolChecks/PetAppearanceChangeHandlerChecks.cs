@@ -92,9 +92,13 @@ internal static class PetAppearanceChangeHandlerChecks
         expected.Add(PacketBuilder.PetOperationResult(
             checked((uint)updatedPet.PetId),
             PetOperationResultCode.RecallSucceeded));
-        expected.Add(PacketBuilder.PetAppearanceRefresh(
+        // PET-UNBOUND: the recalled pet's list record carries the new species
+        // so the following Call Out draws the new model at once; no 10286
+        // (the client prints a false level-up line for it).
+        expected.Add(PacketBuilder.OwnedPetList(
             PetContentTestCatalog.Instance,
-            updatedPet));
+            [updatedPet],
+            PetShedCapacityPolicy.DefaultOpenedCellCount));
         expected.Add(PacketBuilder.PetOperationResult(
             checked((uint)updatedPet.PetId),
             PetOperationResultCode.CallOutSucceeded));
@@ -115,20 +119,10 @@ internal static class PetAppearanceChangeHandlerChecks
                 expected[index].SequenceEqual(packets[index]),
                 $"appearance projection frame {index} is canonical");
         }
-        var appearanceRefresh = packets.Single(packet =>
-            ReadOpcode(packet) == Opcodes.PetLevelUpgrade);
-        Check.Equal(
-            (ushort)72,
-            BinaryPrimitives.ReadUInt16LittleEndian(appearanceRefresh),
-            "appearance uses the non-destructive extended 10286 refresh");
-        Check.Equal(
-            (byte)updatedPet.SpeciesId,
-            appearanceRefresh[68],
-            "opcode 10286 projects the committed appearance species");
-        Check.Equal(
-            (byte)1,
-            appearanceRefresh[69],
-            "opcode 10286 projects the committed bound flag");
+        Check.True(
+            !packets.Any(packet =>
+                ReadOpcode(packet) == Opcodes.PetLevelUpgrade),
+            "a summoned appearance change sends no 10286 level frame");
     }
 
     private static async Task CheckDelayedReplayUsesCurrentReceiptPetAsync()

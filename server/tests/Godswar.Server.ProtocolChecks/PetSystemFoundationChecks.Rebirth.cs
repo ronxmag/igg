@@ -209,20 +209,22 @@ internal static partial class PetSystemFoundationChecks
             rejection == PetPlanRejection.SoulContractRequired,
             "missing Soul Contract has a specific rejection");
 
+        // PET-UNBOUND (the admin 26 Nov): the restricted variant no longer needs
+        // a bound pet.
         Check.True(
-            !PetManagerPlanner.TryPlanRebirth(
+            PetManagerPlanner.TryPlanRebirth(
                 PetContentTestCatalog.Instance,
-                pet,
+                pet with { IsBound = false },
                 pet.OwnerCharacterId,
                 new PetRebirthMaterials(0, 1),
                 outcome,
-                out _,
+                out var unboundPlan,
                 out rejection),
-            "restricted Reborn Harpyia cannot be used on an unbound pet");
-        Check.True(
-            rejection ==
-                PetPlanRejection.RestrictedMaterialRequiresBoundPet,
-            "restricted rebirth material has a specific rejection");
+            "an unbound pet may use the restricted Reborn Harpyia variant");
+        Check.Equal(
+            1,
+            unboundPlan!.Materials.RebornHarpyiaCount,
+            "restricted rebirth material stays in the unbound pet's plan");
 
         Check.True(
             PetManagerPlanner.TryPlanRebirth(

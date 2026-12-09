@@ -7,6 +7,9 @@ downloads and updates a client.
 > The game client and its art belong to their owners and are **not** included. You supply
 > your own copy of the client. See [docs/CLIENT.md](docs/CLIENT.md).
 
+**New to this? Read [START-HERE.md](START-HERE.md)**: a step-by-step guide from an empty server to players logging in
+(VPS or your own computer, admin logins, pointing the client and the launcher at your server).
+
 ## Quick start (one-click setup)
 
 ```bash

@@ -89,7 +89,7 @@ def _scope(activity):
 def _content(ctx):
     port = common.mgmt_port(ctx.app)
     if not port:
-        raise Bad("no game server management port is configured for this database")
+        raise Bad("Game server not connected: this needs the running game server.")
     st, doc = common._http("GET", port, "/event-content", timeout=8.0)
     if st != 200 or not isinstance(doc, dict):
         raise Bad("the running game server does not offer event editing yet (HTTP %s)" % st)
@@ -291,7 +291,7 @@ def board_post(ctx):
     text = check_notice_text(ctx.body.get("text"), "the board message")
     port = common.mgmt_port(ctx.app)
     if not port:
-        raise Bad("no game server management port is configured for this database")
+        raise Bad("Game server not connected: this needs the running game server.")
     actor = (getattr(common.ACTOR, "name", None) or "editor")[:64]
     st, doc = common._http("POST", port, "/admin/board/post", {"actor": "web:" + actor, "text": text}, timeout=8.0)
     if st != 200 or not isinstance(doc, dict) or not doc.get("ok"):

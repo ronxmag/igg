@@ -14,7 +14,7 @@ internal sealed partial class PostgresHolyStoneCommandExecutor
     {
         await using var command = CreateCommand(
             """
-            SELECT "Stone", wallet_revision, inventory_revision
+            SELECT "Stone", wallet_revision, inventory_revision, bag_num
             FROM public.character_base
             WHERE account_id = @accountId
               AND id = @characterId
@@ -35,7 +35,8 @@ internal sealed partial class PostgresHolyStoneCommandExecutor
         var character = new LockedCharacter(
             reader.GetInt32(0),
             reader.GetInt64(1),
-            reader.GetInt64(2));
+            reader.GetInt64(2),
+            Godswar.Server.State.KitBagCapacity.OpenSlots(reader.GetInt32(3))); // BAGS-RETAIL
         if (character.Gold < 0 ||
             character.WalletRevision < 0 ||
             character.InventoryRevision < 0)

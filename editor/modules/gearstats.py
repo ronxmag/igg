@@ -25,8 +25,10 @@ attributes): an online character answers 423 with the Kick hint.
 from . import common, inventory as INV
 from .common import Bad, NotFound
 
+MAX_STATS = 4
+
 M = common.module(
-    "gearstats", "Gear: 4 legal stats",
+    "gearstats", "Gear stats",
     icon={"sprite": 811},
     order=21,
     status="ready",
@@ -85,8 +87,77 @@ GUIDE = {
     "Amulet": ["Dodge Rating+", "Crit Resistance", "Damage Absorption", "Dodge Rating Buff+", "Max MP+", "Healing Done", "Increases Healing"],
     "Ring": ["Attack Power", "Magical Attack+", "Crit Bonus", "Physical Damage+", "Magical Damage", "Hit Rating Buff+", "Max HP+", "Increases Healing"],
 }
+# "Quick: best 4" follows the class (the admin 25 Nov: "best gear must follow the selected character's class: magic stats
+# for Priests and Mages"). The other side's attack and damage are never picked; the rest go in this order.
+BEST_ORDER = {
+    "physical": ["patk", "pdmg", "crit", "hit", "hitbuff", "maxhp", "pdef", "absorb", "hpregen", "mdef", "dodge", "critres",
+                 "dodgebuff", "maxmp", "mpregen", "heal", "healdone"],
+    "magic": ["matk", "mdmg", "crit", "hit", "hitbuff", "maxmp", "maxhp", "mdef", "pdef", "absorb", "mpregen", "hpregen", "dodge",
+              "critres", "dodgebuff", "heal", "healdone"],
+}
+
+
+def stat_set(profession):
+    """'magic' for a Priest or Mage (2, 3), else 'physical' (Warrior, Champion)."""
+    return "magic" if int(profession) in (2, 3) else "physical"
+
+
+def best_keys(opts, profession, n=None):
+    """The class's best n stat families among an item's legal options (keys, in BEST_ORDER)."""
+    order = BEST_ORDER[stat_set(profession)]
+    have = {o["key"] for o in opts}
+    return [k for k in order if k in have][:n or MAX_STATS]
+
+
+def class_best(opts, profession, allowed=None, n=None):
+    """THE shared "Best for class" rule (26 Nov, the admin: "quick add the best stats for the class" on every page that sets
+    item attributes). The class's best n legal families (best_keys, W32) among the item's legal options, leaving out a
+    family the client data says this item can never roll (append_attributes, the Item legality rule), each at its top
+    level. Returns [option + {"pick": the chosen level row}] in BEST_ORDER."""
+    from . import _attribute_families as AF
+    allowed = [int(x) for x in allowed or []]
+    usable = [o for o in opts if not allowed or AF.rolls_on(o["levels"][-1]["id"], allowed)]
+    by = {o["key"]: o for o in usable}
+    return [dict(by[k], pick=by[k]["levels"][-1]) for k in best_keys(usable, profession, n)]
+
+
+def best_for_item(ctx, item_id, profession, grade=1, count=MAX_STATS):
+    """{item, name, kind, set, stats: [{key, name, id, level, value, percent}], fields: {attributeN, attribute_levelN}}
+    for one item and class, or {why} when the item takes no ordinary stats. Ordinary gear follows class_best; mount gear
+    (Coronet ... Tassels) follows the Mount gear adder's class stats at each piece's top allowed tier. Only the five
+    attribute columns are filled: stack, quality, grade, sockets and the class stone are never touched. count: how many
+    ordinary stats (4, as in game; 5 keeps a fifth stat an item already has, as the Boundless preset makes)."""
+    from . import mount_gear as MG
+    e = _item(ctx, item_id)
+    prof = int(profession)
+    out = {"item": int(item_id), "name": e.get("name") or "item %s" % item_id, "set": stat_set(prof), "stats": []}
+    if e.get("slot") in MG.GEAR_LINES:
+        rb = ctx.need_rb()
+        allowed = MG.allowed_attributes(rb, [int(item_id)])[int(item_id)]
+        keys = MG.CLASS_STATS.get(prof, MG.CLASS_STATS[0])
+        ids = MG.best_ids(allowed, [MG.KIND_OF[k] for k in keys])
+        out["kind"] = "mount"
+        out["stats"] = [{"key": k, "name": MG._stat_name(a), "id": a, "level": None, "value": None, "percent": False} for k, a in zip(keys, ids)]
+    else:
+        t, why, opts = options(ctx, e, grade or 1)
+        if not t:
+            return dict(out, kind=None, why=why)
+        out["kind"] = "gear"
+        for o in class_best(opts, prof, e.get("append_attributes"), int(count)):
+            lv = o["pick"]
+            out["stats"].append({"key": o["key"], "name": o["label"], "id": lv["id"], "level": lv["level"] if len(o["levels"]) > 1 else None,
+                                 "value": lv.get("value"), "percent": lv.get("percent")})
+    if not out["stats"]:
+        return dict(out, why="no legal stat for a %s on %s" % (common.CLASS_NAMES.get(prof, prof), out["name"]))
+    out["fields"] = {}
+    for n in range(1, 6):
+        st = out["stats"][n - 1] if n <= len(out["stats"]) else {}
+        out["fields"]["attribute%d" % n] = st.get("id")
+        out["fields"]["attribute_level%d" % n] = st.get("level")
+    return out
+
+
 SOURCE = "IGG Enhancement guide, guide.php?acid=229 (2011), section IV table"
-MAX_STATS = 4
 
 
 def _item(ctx, item_id):
@@ -166,7 +237,8 @@ def _wearables(ctx, d):
 def gear(ctx, cid):
     rb, cid, d = INV._cid_check(ctx, cid)
     b = d["character_base"][0]
-    return {"character": {"id": cid, "name": b["name"], "level": b["fighter_job_lv"], "class": common.CLASS_NAMES.get(b["profession"])},
+    return {"character": {"id": cid, "name": b["name"], "level": b["fighter_job_lv"], "class": common.CLASS_NAMES.get(b["profession"]),
+                          "profession": int(b["profession"] or 0)},
             "items": _wearables(ctx, d), "online": common.online_info(ctx.app, cid), "source": SOURCE, "writable": bool(rb.writable)}
 
 
@@ -176,7 +248,15 @@ def opts(ctx, item):
     if not e:
         raise NotFound("no item %s in the catalogue" % item)
     t, why, out = options(ctx, e, ctx.qint("grade", 1, 0, 25))
-    return {"item": int(item), "name": e.get("name"), "guide_type": t, "why_not": why, "options": out, "source": SOURCE, "max": MAX_STATS}
+    prof = ctx.qint("profession", 0, 0, 3)
+    return {"item": int(item), "name": e.get("name"), "guide_type": t, "why_not": why, "options": out, "source": SOURCE, "max": MAX_STATS,
+            "best": [o["key"] for o in class_best(out, prof, e.get("append_attributes"))], "set": stat_set(prof)}
+
+
+@M.get(r"best/(\d+)")
+def best(ctx, item):
+    """GET /api/m/gearstats/best/<item>?profession=&grade= - the shared "Best for class" stats for one item (no write)."""
+    return best_for_item(ctx, int(item), ctx.qint("profession", 0, 0, 3), ctx.qint("grade", 1, 0, 25), ctx.qint("count", MAX_STATS, 1, 5))
 
 
 @M.post(r"apply/(\d+)")

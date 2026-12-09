@@ -35,8 +35,9 @@ internal sealed partial class MonsterMapRuntime
             BinaryPrimitives.ReadSingleLittleEndian(packet.AsSpan(32, 4)),
             definition.AppearanceZ,
             BinaryPrimitives.ReadSingleLittleEndian(packet.AsSpan(40, 4)),
-            BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(20, 4)),
-            BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(24, 4)),
+            // MONSTER-CURVES: the map's HP curve on the packet HP (runtime only; the stored packet is untouched).
+            MonsterCurveHealth.Current(definition),
+            MonsterCurveHealth.Maximum(definition),
             CreateSeed(mapId, definition.ObjectId),
             spawnGeneration: 1,
             runtimeInstanceId,
@@ -147,8 +148,9 @@ internal sealed partial class MonsterMapRuntime
             retired.CurrentY,
             retired.HomeZ,
             retired.HomeFacing,
-            retired.MaximumHealth,
-            retired.MaximumHealth,
+            // MONSTER-CURVES: a respawn takes the HP curve as it is now (decision eo5: HP at the next respawn).
+            MonsterCurveHealth.Maximum(retired.Definition),
+            MonsterCurveHealth.Maximum(retired.Definition),
             retired.RandomState,
             checked(retired.SpawnGeneration + 1),
             retired.RuntimeInstanceId,
@@ -203,7 +205,13 @@ internal sealed partial class MonsterMapRuntime
             monster.StunnedUntil,
             monster.SpawnGeneration,
             monster.HealthRevision,
-            monster.RuntimeInstanceId);
+            monster.RuntimeInstanceId)
+        {
+            // MONSTER-CONTROLS (8 Dec 2026): the applied Freeze/Silence/Shackle
+            // state was stored but never projected, so publication and the
+            // Silence/NonAttack gates never saw it.
+            Controls = monster.Controls
+        };
     }
 
     private static TimeSpan NextIdleDelay(MonsterRuntimeState monster)

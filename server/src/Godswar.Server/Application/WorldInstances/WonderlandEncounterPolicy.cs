@@ -11,7 +11,13 @@ internal static class WonderlandEncounterPolicy
     public const string SceneKey = "Fane";
     public const int IslandCount = 8;
     public static readonly MapId ContentMapId = new(Map);
-    public static readonly TimeSpan TimeLimit = TimeSpan.FromMinutes(40);
+    /// <summary>40 minutes. TEST-ONLY: the rig may shorten it with GODSWAR_RIG_WONDERLAND_TIME_LIMIT_SECONDS (60-2400)
+    /// to run the timeout path; unset (live) it is always 40 minutes.</summary>
+    public static readonly TimeSpan TimeLimit =
+        int.TryParse(Environment.GetEnvironmentVariable("GODSWAR_RIG_WONDERLAND_TIME_LIMIT_SECONDS"), out var seconds) &&
+        seconds is >= 60 and <= 2400
+            ? TimeSpan.FromSeconds(seconds)
+            : TimeSpan.FromMinutes(40);
     public static bool IsWonderlandInstance(WorldInstanceDescriptor descriptor) =>
         descriptor.Kind == InstanceKind.Dungeon && descriptor.MapId == ContentMapId;
 

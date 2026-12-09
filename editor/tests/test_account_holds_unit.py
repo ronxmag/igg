@@ -54,13 +54,14 @@ step("lookup of nothing is an empty array", AH.hold_lookup_sql([]) == "'[]'::jso
 
 # ---- soft delete / restore
 st = AH.soft_delete_sql(12, "player12", 0)
-step("soft delete: deletion row with a 30-day purge date", "interval '30 days'" in st[0] and "(12, 'player12', 0," in st[0], st[0])
+step("soft delete: deletion row kept until deleted by hand (NODELETE: purge_after infinity)",
+     "'infinity'" in st[0] and "interval" not in st[0] and "(12, 'player12', 0," in st[0], st[0])
 step("soft delete: status 2 only from the shown status", st[1] == "UPDATE accounts SET status = 2 WHERE id = 12 AND status = 0", st[1])
 step("soft delete: aborts if the status moved", "RAISE EXCEPTION" in st[2])
 step("soft delete: holds the name", "'deleted'" in st[3] and "'player12'" in st[3])
 step("soft delete of a banned account remembers the ban", "status = 2 WHERE id = 5 AND status = 1" in AH.soft_delete_sql(5, "x1234", 1)[1])
 step("soft delete of a deleted account refused", raises(AH.soft_delete_sql, 5, "x1234", 2) is not None)
-step("restore window bounded", raises(AH.soft_delete_sql, 5, "x1234", 0, "w", 0) is not None)
+step("NODELETE: the same 'infinity' with released names", "'infinity'" in AH.soft_delete_sql(5, "x1234", 0, "w", True)[0])
 rs = AH.restore_sql(12, "player12", 1)
 step("restore puts the previous status back (a banned account stays banned)", rs[1] == "UPDATE accounts SET status = 1 WHERE id = 12 AND status = 2", rs)
 step("restore removes the deletion row and only its own 'deleted' hold",

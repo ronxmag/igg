@@ -20,6 +20,15 @@ internal interface ICharacterSnapshotReader
             ? ReadAsync(accountId, cancellationToken)
             : throw new NotSupportedException(
                 "This character snapshot provider is Tempest-only.");
+
+    // MULTICHAR: the snapshot of one chosen character of the account (an account may hold several). Providers that
+    // only ever hold one character per account (test fixtures) answer with the account snapshot.
+    Task<CharacterAccountSnapshot> ReadCharacterAsync(
+        int accountId,
+        RealmId realmId,
+        int characterId,
+        CancellationToken cancellationToken = default) =>
+        ReadAsync(accountId, realmId, cancellationToken);
 }
 internal enum CharacterSlotPolicy : byte
 {

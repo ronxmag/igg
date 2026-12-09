@@ -314,7 +314,9 @@ internal sealed partial class PostgresGearMentorDecomposeCommandExecutor :
             lockedBag.CompactProjection,
             character.Value.PlayerLevel,
             CreatePlannerRequest(context),
-            _randomSource.NextIndex);
+            _randomSource.NextIndex,
+            openSlots: await KitBagCapacity.ReadOpenSlotsAsync(
+                connection, transaction, context.Subject.CharacterId, cancellationToken)); // BAGS-RETAIL
         var status = MapStatus(plan.Status);
         if (!plan.Committed)
         {

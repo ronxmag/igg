@@ -23,11 +23,11 @@ internal static partial class PostgresPetLevelMigrationIntegrationChecks
             connection,
             transaction,
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 name
             )
-            VALUES (@accountId, @name)
+            VALUES (4, @accountId, @name)
             RETURNING id;
             """,
             ("accountId", accountId),

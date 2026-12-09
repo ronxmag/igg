@@ -88,6 +88,7 @@ internal sealed partial class GameClientHandler
             cancellationToken);
         await RecordQuestExplorationAsync(cancellationToken);
         await UpdateNorthSafeZoneLineAsync(cancellationToken); // FINALISE2 F-08
+        await UpdateFactionPvpProjectionAsync(cancellationToken); // FACTION-PVP: PK byte at safe-area edges
         if (!RevalidateCurrentWorldEffectOwnership(
                 "realtime_effect_creation"))
         {

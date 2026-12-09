@@ -38,10 +38,11 @@ internal static partial class InstanceCallerHandlerChecks
             var members = request.FrozenMembers.Select(member =>
             {
                 var character = _characters[member.CharacterId];
+                var balance = request.Award.Currency == AtlantisRewardCurrency.Point
+                    ? character.ExchangePoint : character.MedusaHonorPoints;
                 return new AtlantisCompletionRewardMember(member.AccountId, member.CharacterId,
-                    character.Camp, character.MedusaHonorPoints,
-                    checked(character.MedusaHonorPoints + request.Award.HardPoints),
-                    checked(character.MedusaRewardRevision + 1), request.Award.TitleId);
+                    character.Camp, balance, checked(balance + request.Award.HardPoints),
+                    checked(character.MedusaRewardRevision + 1), request.Award.TitleId, request.Award.Currency);
             }).ToArray();
             var receipt = new AtlantisCompletionRewardReceipt(AtlantisCompletionRewardStatus.Applied,
                 request.WorldInstanceId, request.Award, members);

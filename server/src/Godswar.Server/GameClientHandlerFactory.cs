@@ -57,6 +57,7 @@ internal sealed class GameClientHandlerFactory(
         registry.ConfigureWonderlandChests(postgresRuntime?.WonderlandChests);
         registry.ConfigureWonderlandMedals(postgresRuntime?.WonderlandMedals); // ECONOMY r10
         registry.ConfigureWonderlandBlackmarket(postgresRuntime?.WonderlandBlackmarket);
+        registry.ConfigureTitanFerry(postgresRuntime?.TitanFerry); // TITAN-FERRY
         return new(
             session,
             store,

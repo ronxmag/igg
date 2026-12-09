@@ -72,7 +72,7 @@ internal sealed partial class PostgresCapitalShopPurchaseStore
             return new(CapitalShopPurchaseStatus.InsufficientCurrency, Character: null, silver);
         }
 
-        var stackCap = Math.Clamp(policy.Value.StackCap, (short)1, (short)byte.MaxValue);
+        var stackCap = Math.Clamp(policy.Value.StackCap, (short)1, ItemStackRule.MaximumStack); // ITEM-STACKS: never above 99
         var bag = await LockCapitalShopBagAsync(
             connection, transaction, characterId, item, stackCap, cancellationToken);
         var plan = PlanCapitalShopMutation(bag, quantity, stackCap);

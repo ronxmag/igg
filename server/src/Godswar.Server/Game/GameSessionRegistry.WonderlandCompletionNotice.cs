@@ -49,6 +49,12 @@ internal sealed partial class GameSessionRegistry
     private async Task PublishExitedWonderlandNoticeAsync(WorldInstanceId instanceId)
     {
         var writes = new List<(ClientSession Session, Task Write)>();
+        // IG2: the admin's row for this alert (null = today's path below, untouched).
+        Godswar.Server.Application.SystemAlerts.SystemAlertOverride? alert =
+            Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.WonderlandClear, out var stored) ? stored : null;
+        List<GameSessionContext>? alertTargets = null;
+        string? alertText = null;
         lock (_gate)
         {
             if (!_wonderlandCompletionNotices.TryGetValue(instanceId, out var notice) ||
@@ -71,11 +77,19 @@ internal sealed partial class GameSessionRegistry
                          notice.Camps.Contains(current.Character.Camp) &&
                          IsCurrentAccountSession(current.AccountId, current.Session, current.Ownership)))
             {
+                if (alert is not null) // IG2: delivered after the lock in the admin's channels
+                {
+                    (alertTargets ??= []).Add(current);
+                    alertText = notice.Text;
+                    continue;
+                }
                 if (current.Session.TryAdmitExact(packet, out var write)) writes.Add((current.Session, write));
                 else current.Session.Disconnect();
             }
             if (!_wonderlandAdmissions.ContainsKey(instanceId)) _wonderlandCompletionNotices.Remove(instanceId);
         }
+        if (alert is not null && alertTargets is not null && alertText is not null) // IG2
+            await DeliverSystemAlertAsync(alert, alertTargets, _ => alertText, "WonderlandCompletionNotice", CancellationToken.None);
         foreach (var entry in writes)
         {
             try { await entry.Write; }

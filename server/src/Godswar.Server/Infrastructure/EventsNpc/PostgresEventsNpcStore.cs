@@ -153,6 +153,16 @@ internal sealed class PostgresEventsNpcStore
             expires_at timestamptz NOT NULL
         );
 
+        -- TIMED-ITEMS (2026-12-08): Olive Branch peace until, per character and status kind (80-82), so the peace
+        -- runs on wall-clock time across logouts, realm handoffs and restarts. Not a registered migration.
+        CREATE TABLE IF NOT EXISTS public.peace_state (
+            character_id integer NOT NULL,
+            kind integer NOT NULL,
+            item_id integer NOT NULL,
+            expires_at timestamptz NOT NULL,
+            PRIMARY KEY (character_id, kind)
+        );
+
         -- W3 autoloot (2026-11-08): Plump Wheat / Golden Leaf autoloot until. Not a registered migration.
         CREATE TABLE IF NOT EXISTS public.autoloot_state (
             character_id integer PRIMARY KEY,
