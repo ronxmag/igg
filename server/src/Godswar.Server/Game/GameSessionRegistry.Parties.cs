@@ -6,8 +6,10 @@ namespace Godswar.Server.Game;
 
 internal sealed partial class GameSessionRegistry
 {
+    // PARTY-INVITE pi1 (the admin 6 Dec, o1): two minutes to answer (was one). The stock client only shows a blinking
+    // envelope under the minimap for an invite, so the invitee also gets a game-log line pointing at it.
     private static readonly TimeSpan PartyInvitationLifetime =
-        TimeSpan.FromMinutes(1);
+        TimeSpan.FromMinutes(2);
     private readonly Dictionary<int, PartyState> _partiesByCharacter = [];
     private readonly Dictionary<PartyInvitationKey, DateTimeOffset>
         _partyInvitations = [];
@@ -36,8 +38,16 @@ internal sealed partial class GameSessionRegistry
                     actor.RealmId,
                     out var target))
             {
+                // O27: the inviter used to hear nothing when the name was offline.
                 return PartyOperationResult.Rejected(
-                    PartyOperationStatus.TargetUnavailable);
+                    PartyOperationStatus.TargetUnavailable,
+                    PartyNotice(
+                        actorSession,
+                        PartyNoticeText(
+                            targetName,
+                            "{0} is not online or cannot be reached.",
+                            "That player is not online or cannot be reached."),
+                        "PartyInviteUnavailable"));
             }
             if (target.CharacterId == actor.CharacterId)
             {
@@ -47,7 +57,14 @@ internal sealed partial class GameSessionRegistry
             if (_partiesByCharacter.ContainsKey(target.CharacterId))
             {
                 return PartyOperationResult.Rejected(
-                    PartyOperationStatus.AlreadyInParty);
+                    PartyOperationStatus.AlreadyInParty,
+                    PartyNotice(
+                        actorSession,
+                        PartyNoticeText(
+                            target.CharacterName,
+                            "{0} is already in a party.",
+                            "That player is already in a party."),
+                        "PartyInviteAlreadyInParty"));
             }
 
             if (_partiesByCharacter.TryGetValue(
@@ -64,19 +81,28 @@ internal sealed partial class GameSessionRegistry
                 else if (party.MemberCharacterIds[0] != actor.CharacterId)
                 {
                     return PartyOperationResult.Rejected(
-                        PartyOperationStatus.NotLeader);
+                        PartyOperationStatus.NotLeader,
+                        PartyNotice(
+                            actorSession,
+                            "Only the party leader can invite players.",
+                            "PartyInviteNotLeader"));
                 }
                 else if (party.MemberCharacterIds.Count >=
                          PartyProtocol.MaximumMembers)
                 {
                     return PartyOperationResult.Rejected(
-                        PartyOperationStatus.PartyFull);
+                        PartyOperationStatus.PartyFull,
+                        PartyNotice(
+                            actorSession,
+                            "Your party is full.",
+                            "PartyInviteFull"));
                 }
             }
 
+            var expiresAt = now + PartyInvitationLifetime;
             _partyInvitations[new PartyInvitationKey(
                 actor.CharacterId,
-                target.CharacterId)] = now + PartyInvitationLifetime;
+                target.CharacterId)] = expiresAt;
             return Applied(
                 new PartyDelivery(
                     target.Session,
@@ -85,7 +111,18 @@ internal sealed partial class GameSessionRegistry
                         actor.ObjectId,
                         actor.CharacterName,
                         target.CharacterName),
-                    "PartyInvite"));
+                    "PartyInvite"),
+                PartyNotice(
+                    target.Session,
+                    PartyInviteReceivedText(actor.CharacterName),
+                    "PartyInviteEnvelopeHint")) with // PARTY-INVITE pi1
+            {
+                Invitation = new PartyInvitationTicket(
+                    actor.CharacterId,
+                    target.CharacterId,
+                    target.CharacterName,
+                    expiresAt)
+            };
         }
     }
 
@@ -117,16 +154,29 @@ internal sealed partial class GameSessionRegistry
                     out var inviter))
             {
                 return PartyOperationResult.Rejected(
-                    PartyOperationStatus.TargetUnavailable);
+                    PartyOperationStatus.TargetUnavailable,
+                    PartyNotice(
+                        actorSession,
+                        PartyNoticeText(
+                            inviterName,
+                            "{0} is no longer online.",
+                            "The inviting player is no longer online."),
+                        "PartyAcceptInviterGone"));
             }
 
             var invitationKey = new PartyInvitationKey(
                 inviter.CharacterId,
                 actor.CharacterId);
-            if (!_partyInvitations.Remove(invitationKey))
+            // O27: an invitation past its deadline is left for the timeout to
+            // remove, so the inviter still gets the "did not answer" line.
+            if (!TryTakeLivePartyInvitationLocked(invitationKey, now))
             {
                 return PartyOperationResult.Rejected(
-                    PartyOperationStatus.InvitationMissing);
+                    PartyOperationStatus.InvitationMissing,
+                    PartyNotice(
+                        actorSession,
+                        "The party invitation has expired.",
+                        "PartyAcceptExpired"));
             }
 
             PartyState party;
@@ -151,7 +201,11 @@ internal sealed partial class GameSessionRegistry
                     PartyProtocol.MaximumMembers)
                 {
                     return PartyOperationResult.Rejected(
-                        PartyOperationStatus.PartyFull);
+                        PartyOperationStatus.PartyFull,
+                        PartyNotice(
+                            actorSession,
+                            "That party is full.",
+                            "PartyAcceptFull"));
                 }
             }
             else
@@ -190,9 +244,11 @@ internal sealed partial class GameSessionRegistry
                     inviterName,
                     actor.RealmId,
                     out var inviter) ||
-                !_partyInvitations.Remove(new PartyInvitationKey(
-                    inviter.CharacterId,
-                    actor.CharacterId)))
+                !TryTakeLivePartyInvitationLocked(
+                    new PartyInvitationKey(
+                        inviter.CharacterId,
+                        actor.CharacterId),
+                    now))
             {
                 return PartyOperationResult.Rejected(
                     PartyOperationStatus.InvitationMissing);
@@ -210,14 +266,96 @@ internal sealed partial class GameSessionRegistry
         }
     }
 
-    internal static string PartyInviteDeclinedText(string declinerName)
+    internal static string PartyInviteDeclinedText(string declinerName) =>
+        PartyNoticeText(
+            declinerName,
+            "{0} declined your party invitation.",
+            "Your party invitation was declined.");
+
+    // PARTY-INVITE pi1: the invitee's hint; the invite frame itself only lights the envelope.
+    internal static string PartyInviteReceivedText(string inviterName) =>
+        PartyNoticeText(
+            inviterName,
+            "{0} invited you to a party: click the blinking envelope under the minimap to answer (2 minutes).",
+            "You were invited to a party: click the blinking envelope under the minimap to answer (2 minutes).");
+
+    internal static string PartyInviteUnansweredText(string targetName) =>
+        PartyNoticeText(
+            targetName,
+            "{0} did not answer your party invitation.",
+            "Your party invitation was not answered.");
+
+    /// <summary>
+    /// O27: the invitee neither accepted nor refused before the invitation
+    /// lifetime ran out. Only the timer armed by the invite removes an expired
+    /// entry, and only when it is still the same invitation (a re-invite
+    /// replaces the deadline), so the inviter gets exactly one line.
+    /// </summary>
+    internal PartyDelivery? ExpirePartyInvitation(
+        PartyInvitationTicket ticket,
+        DateTimeOffset now)
     {
-        var name = declinerName?.Trim() ?? string.Empty;
-        return name.Length is > 0 and <= 32 &&
-               name.All(static character => character is >= ' ' and <= '~')
-            ? $"{name} declined your party invitation."
-            : "Your party invitation was declined.";
+        ArgumentNullException.ThrowIfNull(ticket);
+        lock (_gate)
+        {
+            var key = new PartyInvitationKey(
+                ticket.InviterCharacterId,
+                ticket.TargetCharacterId);
+            if (!_partyInvitations.TryGetValue(key, out var expiresAt) ||
+                expiresAt != ticket.ExpiresAt ||
+                expiresAt > now)
+            {
+                return null;
+            }
+
+            _partyInvitations.Remove(key);
+            if (!TryFindOnlinePartyMemberByIdLocked(
+                    ticket.InviterCharacterId,
+                    out var inviter))
+            {
+                return null;
+            }
+
+            return new PartyDelivery(
+                inviter.Session,
+                PacketBuilder.PersonalGameLog(
+                    PartyInviteUnansweredText(ticket.TargetName)),
+                "PartyInviteUnanswered");
+        }
     }
+
+    private bool TryTakeLivePartyInvitationLocked(
+        PartyInvitationKey key,
+        DateTimeOffset now) =>
+        _partyInvitations.TryGetValue(key, out var expiresAt) &&
+        expiresAt > now &&
+        _partyInvitations.Remove(key);
+
+    /// <summary>
+    /// O27: names come from the client frame, so only a short printable-ASCII
+    /// name is quoted; anything else gets the generic wording (the personal
+    /// game log refuses non-printable text).
+    /// </summary>
+    internal static string PartyNoticeText(
+        string? name,
+        string withName,
+        string generic)
+    {
+        var trimmed = name?.Trim() ?? string.Empty;
+        return trimmed.Length is > 0 and <= 32 &&
+               trimmed.All(static character => character is >= ' ' and <= '~')
+            ? string.Format(
+                System.Globalization.CultureInfo.InvariantCulture,
+                withName,
+                trimmed)
+            : generic;
+    }
+
+    private static PartyDelivery PartyNotice(
+        ClientSession recipient,
+        string text,
+        string label) =>
+        new(recipient, PacketBuilder.PersonalGameLog(text), label);
 
     internal PartyOperationResult RemovePartyMember(
         ClientSession actorSession,

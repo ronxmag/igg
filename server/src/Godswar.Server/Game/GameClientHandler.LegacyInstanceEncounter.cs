@@ -42,8 +42,8 @@ internal sealed partial class GameClientHandler
         InstanceCallerEntryKind.HarborAttack => _registry.TryStartHarborAttackEncounter(instanceId,
             dailyLimit, party.Members, DateTimeOffset.UtcNow, reservationId),
         var trainingKind when Godswar.Server.Application.WorldInstances.TrainingGroundPolicy.IsTrainingGroundKind(trainingKind) => // WARRIOR (F-51): all grounds
-            _registry.TryStartTrainingGroundEncounter(instanceId,
-            dailyLimit, party.Members, DateTimeOffset.UtcNow, reservationId), // TRAINING
+            _registry.TryStartTrainingGroundEncounter(instanceId, trainingKind,
+            dailyLimit, party.Members, DateTimeOffset.UtcNow, reservationId), // TRAINING, ENDGAME: kind
         _ => false
     };
 }

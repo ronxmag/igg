@@ -234,10 +234,10 @@ internal static partial class PostgresHolySpiritBalanceIntegrationChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
                          """
-                         INSERT INTO public.character_base (
+                         INSERT INTO public.character_base (bag_num,
                              account_id, server_id, name, camp, profession,
                              fighter_job_lv, "Money", "Stone")
-                         VALUES (@accountId, 1, @name, 1, 0, 80, 0, 0)
+                         VALUES (4, @accountId, 1, @name, 1, 0, 80, 0, 0)
                          RETURNING id;
                          """,
                          connection,

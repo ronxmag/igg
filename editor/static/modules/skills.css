@@ -40,6 +40,7 @@
 .gw-mod-skills .gw-sk-pip:hover:not([disabled]) { border-color: #6bccfe; }
 .gw-mod-skills .gw-sk-pip.on { background: linear-gradient(#f3e8c4, #c8b783); color: #111; border-color: #e9dcb0; }
 .gw-mod-skills .gw-sk-pip.over:not(.on) { color: #ffb36b; }
+.gw-mod-skills .gw-sk-pip.blocked:not(.on) { opacity: .35; text-decoration: line-through; cursor: not-allowed; }   /* MAXER-SKILLS */
 .gw-mod-skills .gw-sk-pip.none.on { background: #3a1d1a; color: #ffb3a8; border-color: #b4483d; }
 .gw-mod-skills .gw-sk-book-item { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; }
 .gw-mod-skills .gw-sk-book-item .gw-icon { transform: scale(.6); margin: -7px; }
@@ -112,3 +113,5 @@
   .gw-mod-skills .gw-sk-grids { grid-template-columns: 1fr; }
   .gw-mod-skills.gw-sk-gdlg { min-width: 0; }
 }
+.gw-mod-skills .gw-sk-autobar { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; margin: 6px 0; }   /* CLASS-AUTOSKILL */
+.gw-mod-skills .gw-sk-autobar .gw-sk-auto { flex: 1 1 320px; min-width: 0; }

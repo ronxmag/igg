@@ -165,11 +165,11 @@ internal static partial class PostgresClassSuitCommandIntegrationChecks
         int characterId;
         await using (var command = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession, fighter_job_lv,
                 "Money", "Stone", inventory_revision
             )
-            VALUES (@accountId, 1, @name, 1, 0, 160, 1000, 100, 0)
+            VALUES (4, @accountId, 1, @name, 1, 0, 160, 1000, 100, 0)
             RETURNING id;
             """,
             connection,

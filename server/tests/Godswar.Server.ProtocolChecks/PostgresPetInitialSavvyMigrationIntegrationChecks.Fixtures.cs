@@ -42,8 +42,8 @@ internal static partial class PostgresPetInitialSavvyMigrationIntegrationChecks
             connection,
             transaction,
             """
-            INSERT INTO public.character_base (account_id, name)
-            VALUES (@accountId, @name)
+            INSERT INTO public.character_base (bag_num, account_id, name)
+            VALUES (4, @accountId, @name)
             RETURNING id;
             """,
             ("accountId", accountId),

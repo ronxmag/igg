@@ -20,11 +20,11 @@ internal static partial class PostgresWonderlandTitleChecks
             account.Parameters.AddWithValue("name", "wonder_title_" + suffix);
             var accountId = Convert.ToInt32(await account.ExecuteScalarAsync());
             await using var character = new NpgsqlCommand("""
-                INSERT INTO public.character_base(account_id,server_id,name,gender,camp,profession,
+                INSERT INTO public.character_base(bag_num, account_id,server_id,name,gender,camp,profession,
                     fighter_job_lv,fighter_job_exp,"SkillExp","SkillPoint",belief,"Map","Pos_X","Pos_Z",
                     "MaxHP","curHP","MaxMP","curMP",medusa_honor_points,medusa_reward_revision,selected_title_id,
                     "Money","Stone","BindingGold")
-                VALUES(@account,1,@name,'male',0,0,120,0,0,10,1,0,136,-150,1500,1500,177,177,1234,7,@selected,
+                VALUES(4, @account,1,@name,'male',0,0,120,0,0,10,1,0,136,-150,1500,1500,177,177,1234,7,@selected,
                     10000,10,0) RETURNING id;
                 """, connection, transaction);
             character.Parameters.AddWithValue("account", accountId);

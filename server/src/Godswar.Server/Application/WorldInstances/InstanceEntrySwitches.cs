@@ -28,6 +28,8 @@ internal static class InstanceEntrySwitches
     public static bool IsOpen(Domain.World.Content.InstanceCallerEntryKind kind) =>
         kind == Domain.World.Content.InstanceCallerEntryKind.TrainingGround ? IsTrainingGroundOpen
         : WarriorTrainingGroundPolicy.IsWarriorKind(kind) ? IsWarriorTrainingOpen
+        : TitanIslesPolicy.IsTitanKind(kind) ? TitanIslesPolicy.IsOpen // ENDGAME
+        : HemlockIslePolicy.IsHemlockKind(kind) ? HemlockIslePolicy.IsOpen // HEMLOCK
         : true;
 
     /// <summary>Plain-English note sent with the refusal (personal log line).

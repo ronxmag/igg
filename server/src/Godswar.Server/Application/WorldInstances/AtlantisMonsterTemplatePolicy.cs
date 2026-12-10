@@ -74,6 +74,48 @@ internal static class AtlantisMonsterTemplatePolicy
         new(GetStage(stageIndex).Boss, AtlantisMonsterRank.Boss,
             -74f, 0f, 31f);
 
+    // ATLANTIS-TIMED (the admin 2026-11-26: "There are no mudskippers at the start when there should be. Monsters should come
+    // in timed intervals where all have spawned by 20 minutes in"). The players arrive at (171,24), 245 walk units from
+    // the central room, so a clear-gated run showed nothing at the start. Timed runs give every group its own spot along
+    // the walk: stage 1 in the arrival room (its first Mudskipper group ~10 units from the arrival), stage 5 and its boss
+    // in the central room. Picked from the same pinned block plane (TerrainSha256 / BlockTableByteOffset) by
+    // Development/medusa-atlantis-2026-11-26/tools/pick2.py: every member point keeps >= 3.4 units of clearance
+    // (MinimumBlockedCellClearance 3.2) and >= 4 units from every other group's points; bosses >= 6 units from all.
+    private static readonly ImmutableArray<ImmutableArray<(float X, float Z)>> TimedGroupAnchors =
+    [
+        [(160f, 27f), (175f, 14f), (148f, 34f), (132f, 43f)],
+        [(112f, 51f), (100f, 54f), (50f, 67f), (38f, 60f)],
+        [(24f, 54f), (26f, 70f), (12f, 55f), (0f, 56f)],
+        [(-22f, 53f), (-3f, 34f), (11f, 20f), (-8f, 77f)],
+        [(-41f, 32f), (-56f, 47f), (-62f, 63f), (-25f, 16f)]
+    ];
+
+    private static readonly ImmutableArray<(float X, float Z)> TimedBossPositions =
+    [
+        (133f, 55f), (36f, 73f), (4f, 88f), (-35f, 89f), (-74f, 31f)
+    ];
+
+    /// <summary>ATLANTIS-TIMED: the group's 3 x 4 pattern (4-unit spacing) centred on its own anchor.</summary>
+    public static AtlantisMonsterSpawnIdentity ResolveTimedGroupMember(int stageIndex, int groupIndex, int slotIndex)
+    {
+        var central = ResolveGroupMember(stageIndex, slotIndex);
+        if (groupIndex is < 0 or >= AtlantisWavePlan.GroupsPerStage - 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(groupIndex));
+        }
+        var anchor = TimedGroupAnchors[stageIndex][groupIndex];
+        // The central-room pattern is centred on (-74,31); keep its offsets.
+        return central with { X = anchor.X + (central.X + 74f), Z = anchor.Z + (central.Z - 31f) };
+    }
+
+    /// <summary>ATLANTIS-TIMED: the stage boss stands at the far end of its stage's stretch.</summary>
+    public static AtlantisMonsterSpawnIdentity ResolveTimedBoss(int stageIndex)
+    {
+        var boss = ResolveBoss(stageIndex);
+        var at = TimedBossPositions[stageIndex];
+        return boss with { X = at.X, Z = at.Z };
+    }
+
     private static StageTemplates GetStage(int stageIndex)
     {
         if (stageIndex is < 0 or >= StageCount)

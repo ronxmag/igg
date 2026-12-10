@@ -23,7 +23,7 @@
 
   // ------------------------------------------------------------ number field + slider
   // opts: {field: "table.col" (help, range, applies), value, min, max, step (1), label, unit, slider (true when the
-  //        range is known), onChange(value, valid), disabled, decimals (0), width}
+  //        range is known), onChange(value, valid), disabled, decimals (0), width, noChip (the panel shows "applies ..." once)}
   GW.numberField = function (opts) {
     const o = Object.assign({ step: 1, decimals: 0, slider: true }, opts);
     let min = o.min, max = o.max, value = o.value === undefined || o.value === null ? null : Number(o.value);
@@ -97,7 +97,7 @@
         if (o.label === undefined) { label.textContent = f.label || f.column; el.prepend(label); }
         else if (!o.label) label.textContent = f.label || f.column;
         setRange(o.min !== undefined ? o.min : f.min, o.max !== undefined ? o.max : f.max);
-        GW.clear(chip).append(GW.appliesChip(f.applies_rule, f.applies_text));
+        if (!o.noChip) GW.clear(chip).append(GW.appliesChip(f.applies_rule, f.applies_text));   // noChip: the panel shows it once
         if (!f.editable && !o.allowReadOnly) { input.disabled = true; slider.disabled = true; el.classList.add("disabled"); el.dataset.help = "Read-only: " + (f.why || ""); }
       }).catch(() => { /* field not in the glossary: plain box */ });
     }
@@ -133,7 +133,7 @@
   };
 
   // ------------------------------------------------------------ online banner
-  // GW.onlineBanner(cid, {onState(state)}) -> element, refreshed every 15 s while on the page; el.refresh()
+  // GW.onlineBanner(cid, {onState(state), offlineText}) -> element, refreshed every 15 s while on the page; el.refresh()
   GW.onlineBanner = function (cid, opts) {
     const o = opts || {};
     const el = h("div", { class: "gw-online loading", role: "status" }, "checking whether the character is online ...");
@@ -144,7 +144,7 @@
       GW.clear(el);
       el.className = "gw-online " + (st.online ? "on" : "off");
       if (!st.online) {
-        el.append(h("span", { class: "gw-dot off" }), h("b", null, st.name + " is offline"), " - safe to edit. Changes apply when the character next enters the world.");
+        el.append(h("span", { class: "gw-dot off" }), h("b", null, st.name + " is offline"), o.offlineText || " - safe to edit. Changes apply when the character next enters the world.");
       } else {
         const LABEL = { Money: "Silver", Stone: "Gold", BindingGold: "B-Gold", fighter_job_lv: "level", fighter_job_exp: "EXP",
           SkillPoint: "talent points", zodiac_energy: "zodiac energy", Map: "map", Pos_X: "position", Pos_Z: "position" };
@@ -198,6 +198,11 @@
   // GW.writeError(e): explains 423 (online), 409 (changed since), 403 (read-only); returns the error kind
   GW.writeError = async function (e) {
     const d = (e && e.data) || {};
+    if (e.status === 202 && e.staged) {           // kept back by "Next save" (staged changes): not an error
+      GW.status(e.message, "warn");
+      await GW.alert(e.message + "\n\nNothing in the game has changed yet. The page still shows the current values.", "Kept back, not applied");
+      return "staged";
+    }
     if (e.status === 423) {
       const st = d.online || {};
       await GW.alert("|cFFFFFF00" + (st.name || "The character") + " is online.|cFFFFFFFF\n\n" + e.message +

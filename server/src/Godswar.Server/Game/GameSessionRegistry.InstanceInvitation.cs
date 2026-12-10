@@ -306,7 +306,13 @@ internal sealed partial class GameSessionRegistry
                     inviter,
                     destination.Kind,
                     out var instanceId) ||
-                invitee.WorldInstanceId == instanceId)
+                invitee.WorldInstanceId == instanceId ||
+                // MULTILOGIN D1: another character of the invitee's account is already in this run.
+                HasOtherAccountCharacterInRunLocked(invitee.AccountId, invitee.CharacterId, instanceId) ||
+                // PARTY-FIXES: the client now allows invites up to the party cap (10232 +12), so the
+                // server holds the run to the same cap: members inside plus invitations still open.
+                CountInstanceMembersAndOpenInvitesLocked(instanceId, invitee.Session) >=
+                    PacketBuilder.RepetitionRosterCapacity)
             {
                 return false;
             }
@@ -383,6 +389,25 @@ internal sealed partial class GameSessionRegistry
             $"destination={destination.Kind} instances=" +
             $"{_memberEntryWindows.Count}");
         return true;
+    }
+
+    // PARTY-FIXES: players already inside the run plus open invitation windows into it (the invitee's own
+    // earlier window is replaced, so it does not count).
+    private int CountInstanceMembersAndOpenInvitesLocked(WorldInstanceId instanceId, ClientSession invitee)
+    {
+        var inside = _sessions.Values.Count(context =>
+            !context.Session.IsDisconnected && context.WorldInstanceId == instanceId);
+        var invited = _memberEntryWindows.Count(entry =>
+            !ReferenceEquals(entry.Key, invitee) && !entry.Value.Closed &&
+            entry.Value.TargetInstanceId == instanceId && entry.Value.ExpiresAt > DateTimeOffset.UtcNow &&
+            !(_sessions.TryGetValue(entry.Key, out var holder) && holder.WorldInstanceId == instanceId));
+        // A confirmed entry still queued for the world tick (its window may already have expired).
+        var joining = _memberEntryJoinsInFlight.Keys.Count(key => key.InstanceId == instanceId &&
+            !(TryFindCurrentContextLocked(key.CharacterId, out var joiner) &&
+              (joiner.WorldInstanceId == instanceId || ReferenceEquals(joiner.Session, invitee) ||
+               _memberEntryWindows.TryGetValue(joiner.Session, out var open) && !open.Closed &&
+               open.TargetInstanceId == instanceId && open.ExpiresAt > DateTimeOffset.UtcNow)));
+        return inside + invited + joining;
     }
 
     /// <summary>

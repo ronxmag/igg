@@ -17,7 +17,7 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor
         await using var command = CreateCommand(
             """
             SELECT warehouse_capacity, warehouse_revision,
-                   inventory_revision
+                   inventory_revision, bag_num
             FROM public.character_base
             WHERE account_id = @accountId
               AND id = @characterId
@@ -39,7 +39,8 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor
         var result = new LockedCharacter(
             reader.GetInt16(0),
             reader.GetInt64(1),
-            reader.GetInt64(2));
+            reader.GetInt64(2),
+            KitBagCapacity.OpenSlots(reader.GetInt32(3))); // BAGS-RETAIL
         if (!WarehouseCapacityPolicy.IsValidCapacity(result.Capacity) ||
             result.WarehouseRevision < 0 ||
             result.InventoryRevision < 0)
@@ -83,6 +84,17 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor
             return Rejected(
                 command,
                 WarehouseTransferResultStatus.CapacityExceeded,
+                endpoints,
+                null,
+                null);
+        }
+        // BAGS-RETAIL: a withdrawal never lands on a locked bag page.
+        if (endpoints.DestinationLocation == 1 &&
+            endpoints.DestinationSlot >= character.OpenKitBagSlots)
+        {
+            return Rejected(
+                command,
+                WarehouseTransferResultStatus.BagFull,
                 endpoints,
                 null,
                 null);
@@ -207,6 +219,14 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor
                 [mutation]);
         }
 
+        // ITEM-STACKS: a drop onto the same item (deposit, withdraw or a move inside the warehouse) merges as retail
+        // Bag::Move does: same item, same binding, no other item state (ItemStackRule); the target fills to the cap
+        // and the source keeps the rest. A bound and an unbound stack never merge (they swap, as before).
+        if (TryPlanExplicitStack(command, endpoints, source, destination) is { } stacked)
+        {
+            return stacked;
+        }
+
         var swapMutations = new[]
         {
             CreateMutation(
@@ -230,6 +250,63 @@ internal sealed partial class PostgresWarehouseTransferCommandExecutor
             source.Item.Stack,
             source.Item.Stack,
             swapMutations);
+    }
+
+    private TransferPlan? TryPlanExplicitStack(
+        WarehouseTransferCommand command,
+        TransferEndpoints endpoints,
+        LockedItem source,
+        LockedItem destination)
+    {
+        if (source.LinkedSealedPet || destination.LinkedSealedPet)
+        {
+            return null;
+        }
+
+        int stackCap;
+        try
+        {
+            stackCap = WarehousePinnedItemPolicy.ReadStackCap(
+                _itemTemplates,
+                checked((int)source.Item.Id));
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+
+        var decision = WarehouseExplicitStackDecision.Decide(
+            source.Item,
+            destination.Item,
+            stackCap);
+        if (decision is null)
+        {
+            return null;
+        }
+
+        var (moved, sourceAfter) = decision.Value;
+        var targetMutation = CreateMutation(
+            destination,
+            endpoints.DestinationLocation,
+            endpoints.DestinationSlot,
+            destination.Item.Stack + moved);
+        var sourceMutation = sourceAfter == 0
+            ? CreateMutation(source, null, null, null)
+            : CreateMutation(
+                source,
+                endpoints.SourceLocation,
+                endpoints.SourceSlot,
+                sourceAfter);
+        return CreatePlan(
+            command,
+            WarehouseTransferResultStatus.Stacked,
+            endpoints,
+            source,
+            null,
+            [destination],
+            moved,
+            sourceAfter,
+            [sourceMutation, targetMutation]);
     }
 
     private async Task<TransferPlan> PlanAutomaticAsync(

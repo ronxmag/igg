@@ -16,7 +16,12 @@ internal static partial class WonderlandCombatChecks
         foreach (var monsters in new[] { MonsterRuntimeMode.Legacy, MonsterRuntimeMode.Ecs })
         foreach (var players in new[] { PlayerRuntimeMode.Legacy, PlayerRuntimeMode.Ecs })
         {
-            foreach (var skill in new[] { 74, 354, 604, 794 })
+            // MONSTER-CONTROLS (8 Dec 2026): Warrior Stun (74) keeps its own
+            // monster-stun route (StunnedUntil), so it is checked through that
+            // route; the 2026-09-13 note planned to move it onto the control
+            // handler outside Medusa, which is still open.
+            await CheckBossStunHandlerAsync(monsters, players, 74);
+            foreach (var skill in new[] { 354, 604, 794 })
                 await CheckBossControlHandlerAsync(monsters, players, skill);
             await CheckQueuedBossControlAsync(monsters, players);
             await CheckMonsterControlProjectionAsync(monsters, players);
@@ -100,6 +105,46 @@ internal static partial class WonderlandCombatChecks
             Check.True(f.Registry.TryCapturePlayerMonsterTarget(f.Session, 207, boss.ObjectId, out _, out var authority),
                 "boss test captures current player membership and life");
             return authority;
+        }
+    }
+
+    private static async Task CheckBossStunHandlerAsync(MonsterRuntimeMode monsters, PlayerRuntimeMode players, int skill)
+    {
+        await using var f = await Fixture.CreateAsync(1, monsters, players);
+        Check.True(MonsterControlSkillPolicy.TryGet(skill, out var definition), "native boss stun is supported");
+        f.Character.Profession = definition.RequiredProfession; f.Character.Level = 140;
+        var boss = f.Monster("alpha"); f.MoveTo(boss);
+        await using (var view = await f.Registry.BeginMonsterVisibilityTransitionAsync(f.Session, 207,
+            f.Character.PositionX, f.Character.PositionZ, CancellationToken.None)) view!.Commit();
+        var store = new MonsterControlStore(skill);
+        var handler = CreateMonsterControlHandler(f, store);
+        var request = new byte[40];
+        BinaryPrimitives.WriteUInt16LittleEndian(request, 40);
+        BinaryPrimitives.WriteUInt16LittleEndian(request.AsSpan(2), Opcodes.SkillCast);
+        BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(4), 0x1448);
+        BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(8), (uint)skill);
+        BinaryPrimitives.WriteUInt32LittleEndian(request.AsSpan(16), boss.ObjectId);
+        BinaryPrimitives.WriteSingleLittleEndian(request.AsSpan(24), f.Character.PositionX);
+        BinaryPrimitives.WriteSingleLittleEndian(request.AsSpan(28), f.Character.PositionZ);
+        BinaryPrimitives.WriteSingleLittleEndian(request.AsSpan(32), boss.X);
+        BinaryPrimitives.WriteSingleLittleEndian(request.AsSpan(36), boss.Z);
+        try
+        {
+            await (Task)typeof(GameClientHandler).GetMethod("HandlePacketAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(handler, [new GamePacket(request), CancellationToken.None])!;
+            await store.Written.Task.WaitAsync(TimeSpan.FromSeconds(4));
+            await f.FlushAsync();
+            var current = f.Monster("alpha");
+            Check.True(current.StunnedUntil is { } until && until > boss.StunnedUntil.GetValueOrDefault(),
+                $"{monsters}/{players}: real Warrior Stun lands on the admitted Wonderland boss through the stun route");
+            Check.True(current.CurrentHealth == boss.CurrentHealth,
+                "Warrior Stun never falls through to damage on the boss");
+            Check.True(f.Character.CurrentMp < 1000, "Warrior Stun consumes mana");
+        }
+        finally
+        {
+            await (Task)typeof(GameClientHandler).GetMethod("StopPendingSkillCastsAsync", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .Invoke(handler, null)!;
         }
     }
 

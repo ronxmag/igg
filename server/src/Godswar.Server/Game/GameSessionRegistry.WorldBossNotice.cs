@@ -46,15 +46,16 @@ internal static class WorldBossNoticePolicy
         return trimmed.Replace('_', ' ');
     }
 
+    /// <summary>Printable ASCII, no '|' (IG3: shared with the /bosses lines).</summary>
+    public static string Clean(string value) =>
+        new string(value.Where(static c => c is >= ' ' and <= '~' and not '|').ToArray()).Trim();
+
     /// <summary>Printable ASCII only, no colour markup, short enough for the native frame.</summary>
     public static string Text(string bossName, string sceneKey) => Text(bossName, sceneKey, -1, float.NaN, float.NaN);
 
     /// <summary>FINALISE2 F-84: the notice names where the boss stands and whose lands those are.</summary>
     public static string Text(string bossName, string sceneKey, short mapId, float x, float z)
     {
-        static string Clean(string value) =>
-            new string(value.Where(static c => c is >= ' ' and <= '~' and not '|').ToArray()).Trim();
-
         var boss = Clean(bossName);
         if (boss.Length == 0) boss = "A world boss";
         var where = float.IsFinite(x) && float.IsFinite(z) ? $" at ({Math.Round(x):0}, {Math.Round(z):0})" : string.Empty; // FINALISE2
@@ -102,6 +103,15 @@ internal sealed partial class GameSessionRegistry
     {
         if (notices is null) return;
         if (ServerRates.Current.Absolute(ServerRateKeys.WorldBossNotice) != 1) return;
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.WorldBossRespawn, out var alert)) // IG2: the admin's row
+        {
+            foreach (var notice in notices)
+                await DeliverSystemAlertAsync(alert, notice.Text,
+                    context => WorldBossNoticePolicy.Reaches(notice.MapId, context.Character.Camp), "WorldBossNotice",
+                    cancellationToken, allSessions: true); // today's loop is over every session
+            return;
+        }
         foreach (var notice in notices)
         {
             byte[] packet;

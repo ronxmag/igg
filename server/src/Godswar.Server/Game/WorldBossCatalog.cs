@@ -115,7 +115,7 @@ internal sealed class WorldBossCatalog
             definition.TemplateKey,
             templateKey,
             StringComparison.Ordinal)
-            ? definition.RespawnInterval
+            ? WorldBossRespawn.Override(mapId) ?? definition.RespawnInterval   // MR4: per-boss hot setting
             : ordinaryRespawnInterval;
 
     public static WorldBossCatalog Create(

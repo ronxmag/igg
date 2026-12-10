@@ -31,7 +31,7 @@
       "hidden": "not shown"
     },
     "applies": {
-      "game_reload": "the compatible game server must reload the saved settings",
+      "game_reload": "the compatible game server must reload the saved settings", "alert_reload": "the game server picks it up within about 10 seconds",
       "now": "the server reads it at the next use",
       "next_login": "the character sees it at the next world entry (it must be offline to edit)",
       "after_restart": "gw251 restart needed",
@@ -168,7 +168,10 @@
         "GM": {
           "applies": "now",
           "editor": "edit_advanced",
-          "enum": [0, 1],
+          "enum": [
+            0,
+            1
+          ],
           "online": {
             "edit": "allowed",
             "why": "The game reads it again for every GM command and never writes it after the character is created."
@@ -352,9 +355,11 @@
           "why": "not read by this server (warehouse size is warehouse_capacity)"
         },
         "bag_num": {
-          "applies": "never",
-          "editor": "read_only",
-          "why": "not read by this server (the kit bag always projects 96 slots)"
+          "applies": "next_login",
+          "editor": "edit",
+          "min": 1,
+          "max": 4,
+          "why": "open bag pages, 24 cells each (BAGS-RETAIL 2026-11-25): new characters start with 1, each Parcel Stone opens one more; the server reads it at world entry. The database refuses lowering it while items sit on a page it would lock"
         },
         "hair_style": {
           "applies": "next_login",
@@ -556,6 +561,12 @@
           "why": "Part of the character deletion record; the database checks these dates together.",
           "evidence": "why (before the plain-language pass): lifecycle CHECK"
         },
+        "name_released_at": {
+          "applies": "not_editable",
+          "editor": "read_only",
+          "why": "Set and cleared by the account's Delete (restorable) and Restore, which also check the names.",
+          "evidence": "SOFTDEL-NAMES: server migration 20261125_252_soft_deleted_account_names"
+        },
         "progression_reward_revision": {
           "applies": "not_editable",
           "editor": "read_only",
@@ -636,7 +647,7 @@
       "reborn_py": {
         "status": "partly_wrong",
         "notes": [
-          "edits columns the server never reads (store_num, bag_num, prestige, earl_rank, scholar_*, GM, status, quest_current_id, mutetime): saved but have no effect",
+          "edits columns the server never reads (store_num, prestige, earl_rank, scholar_*, GM, status, quest_current_id, mutetime): saved but have no effect",
           "edits consortia / consortia_job / guild_duty alone (desyncs guild_members)",
           "zodiac_level 0..32767 and zodiac_energy unbounded; server range 1..30 and the storage cap",
           "fighter_level_sealed without fighter_level_seal_revision, pet_shed_capacity without pet_shed_revision, selected_title_id without ownership check or medusa_reward_revision",
@@ -1322,14 +1333,14 @@
     },
     "holy_suit_daily_exp_storage": {
       "group": "daily_limits",
-      "label": "Holy Box daily EXP (per account)",
+      "label": "Holy Box daily EXP (per character)",
       "editor": "edit_advanced",
       "server_reads": "per_use",
       "server_writes": "per_operation_locked",
       "applies": "now",
       "online": {
         "edit": "allowed_with_warning",
-        "why": "account-level counter read at the next Store"
+        "why": "per-character counter read at the next Store"
       },
       "rows_live": 0,
       "class": "character_state"
@@ -1465,6 +1476,11 @@
           "editor": "edit",
           "applies": "now",
           "rule": "Separate editor authorization; revoked sessions fail on their next request."
+        },
+        "editor_role": {
+          "editor": "edit",
+          "applies": "now",
+          "rule": "Editor role gm or controller (empty = controller); a changed role applies on the next request."
         }
       },
       "rows_live": 5,
@@ -4154,18 +4170,64 @@
         "S/Application/World/MonsterOverrideSnapshot.cs:78-90 (a malformed row fails the load)"
       ],
       "editor": "edit",
-      "server_reads": "startup (read once into an immutable snapshot)",
+      "server_reads": "start + 10 s poll + POST /monsters/reload (since W27)",
       "server_writes": "none",
-      "applies": "after_restart",
+      "applies": "hot_reload",
       "online": {
         "edit": "allowed",
-        "why": "nothing changes until the next restart"
+        "why": "the game server reloads monster stats within seconds (since W27)"
       },
-      "while_running": "safe to write; the running server keeps its snapshot",
+      "while_running": "safe to write; the server swaps the snapshot in whole or keeps the old one",
       "invariants": [
         "validate exactly like the snapshot reader/constructor before COMMIT: a malformed row makes the NEXT start-up throw and the server stays down",
         "after saving, rehearse: start the editor's test instance against a copy, or show 'restart needed' and offer 'restart and check readyz'",
         "at most 20,000 spawns (MonsterOverrideSnapshot.MaximumSpawns)"
+      ],
+      "rows_live": 0,
+      "class": "gm_override"
+    },
+    "monster_curves": {
+      "group": "content.gm_overrides",
+      "label": "Monster stat curves (HP, attack, defence, ratings by level per map)",
+      "evidence": [
+        "S/Infrastructure/WorldContent/MonsterCurveRuntime.cs (start, 10 s poll, POST /monsters/reload)",
+        "S/Application/World/MonsterCurves.cs (a bad row is refused; the last good curves stay)"
+      ],
+      "editor": "edit",
+      "server_reads": "start + 10 s poll + POST /monsters/reload (hot)",
+      "server_writes": "none",
+      "applies": "hot_reload",
+      "online": {
+        "edit": "allowed",
+        "why": "the game server reloads the curves within seconds"
+      },
+      "while_running": "safe to write; the server swaps the curves in whole or keeps the old ones",
+      "invariants": [
+        "1-16 points per curve, level 1-200, percent 10-500 (table CHECK and the loader)",
+        "group all/normal/elite/boss/island1-8, stat hp/attack/defence/ratings"
+      ],
+      "rows_live": 0,
+      "class": "gm_override"
+    },
+    "system_alert_settings": {
+      "group": "content.gm_overrides",
+      "label": "System alerts: which announcements go where (one row per alert you changed)",
+      "evidence": [
+        "S/Infrastructure/SystemAlerts/SystemAlertRuntime.cs (start, 10 s poll, POST /system-alerts/reload)",
+        "S/Application/SystemAlerts/SystemAlerts.cs (one bad row is skipped and logged, the other rows load; no row = today's behaviour)"
+      ],
+      "editor": "edit",
+      "server_reads": "start + 10 s poll + POST /system-alerts/reload (hot: within about 10 seconds)",
+      "server_writes": "none",
+      "applies": "alert_reload",
+      "online": {
+        "edit": "allowed",
+        "why": "the game server picks the settings up within about 10 seconds"
+      },
+      "while_running": "safe to write; the server swaps the settings in whole; a row it cannot use is skipped and logged (that alert stays as today) and the other rows load",
+      "invariants": [
+        "alert_id from the catalogue (data/system_alerts_catalog.json); channels centre/board/chat; colour yellow/red/green",
+        "text 1-100 plain characters, new alerts only; filters only those the alert offers"
       ],
       "rows_live": 0,
       "class": "gm_override"
@@ -4895,6 +4957,27 @@
         "item rows: quantity 1-99"
       ]
     },
+    "mail_letters": {
+      "group": "character.base",
+      "label": "Player letters (Mail page)",
+      "evidence": [
+        "S/Infrastructure/Mail/MailStore.cs",
+        "S/State/DatabaseMigrations/PostgresSchemaMigrationCatalog.MailLetters.cs"
+      ],
+      "editor": "edit",
+      "server_reads": "/mail and world entry",
+      "server_writes": "players send letters; reading sets read_at; a player delete or expiry sets deleted_at",
+      "applies": "now",
+      "online": {
+        "edit": "allowed",
+        "why": "the game reads letters each time the player opens the mailbox"
+      },
+      "while_running": "safe to add a GM letter or delete one; never re-insert a row",
+      "invariants": [
+        "deleted_at and deleted_by are both set or both empty",
+        "subject up to 40 and text up to 400 plain characters, no bar sign"
+      ]
+    },
     "pending_character_buffs": {
       "group": "character.base",
       "label": "Buffs queued for the next login (W4-B)",
@@ -4911,6 +4994,28 @@
       },
       "while_running": "safe to insert or cancel waiting rows",
       "invariants": []
+    },
+    "monster_template_percent": {
+      "group": "content.gm_overrides",
+      "label": "Monster hand-edit percents on Atlantis, Wonderland and Medusa (per monster: HP and attack)",
+      "evidence": [
+        "S/Application/World/MonsterTemplatePercent.cs (after the map curve; a bad row is refused, the last good set stays)",
+        "S/Infrastructure/WorldContent/MonsterCurveRuntime.cs (reloaded with the curves)"
+      ],
+      "editor": "edit",
+      "server_reads": "start + 10 s poll + POST /monsters/reload (hot)",
+      "server_writes": "none",
+      "applies": "hot_reload",
+      "online": {
+        "edit": "allowed",
+        "why": "the game server reloads them with the curves within seconds"
+      },
+      "while_running": "safe to write; the server swaps the curves in whole or keeps the old ones",
+      "invariants": [
+        "stat hp/attack, percent 10-500 (table CHECK and the loader)"
+      ],
+      "rows_live": 0,
+      "class": "gm_override"
     }
   }
 }

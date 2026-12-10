@@ -77,9 +77,9 @@ const SHEET = { character: { id: 5, name: 'Pethero', level: 100, class: 'Warrior
 const SKILLS = { skills: [
   { id: 400, name: 'Vital Boost I', type: 0, tier: 1, head: 400, is_head: true, family: 'Vital Boost', published: true, trait: [0, 0, 0, 0, 10, 0], restrict: [0, 5, 11], values: [600, 900, 1125] },
   { id: 405, name: 'Vital Boost II', type: 0, tier: 2, head: 405, is_head: true, family: 'Vital Boost', published: true, trait: [0, 0, 0, 0, 20, 0], restrict: [0, 2, 3], values: [900, 1200, 1500] },
-  { id: 808, name: 'Dark Vengeance I', type: 62, tier: 1, head: 808, is_head: true, family: 'Dark Vengeance', published: true, only: 'Ghost', species: [9], trait: null, restrict: [0], values: [40] }],
+  { id: 808, name: 'Dark Vengeance I', type: 62, tier: 1, head: 808, is_head: true, family: 'Dark Vengeance', published: true, only: 'Ghost', source: 'Ghost', species: [9], trait: null, restrict: [0], values: [40] }],
   families: [{ type: 0, name: 'Vital Boost', only: null, species: null, tiers: { 1: 400, 2: 405 }, books: { 1: [10200], 2: [] } },
-             { type: 62, name: 'Dark Vengeance', only: 'Ghost', species: [9], tiers: { 1: 808 }, books: { 1: [10210] } }],
+             { type: 62, name: 'Dark Vengeance', only: 'Ghost', source: 'Ghost', species: [9], tiers: { 1: 808 }, books: { 1: [10210] } }],
   species: [{ id: 4, name: 'Panda', starter: 405 }] };
 const CONTENT = { source: 'client snapshot', species: [{ id: 4, name: 'Panda', factor: '2.60' }, { id: 2, name: 'Flower Pixie', factor: '0.80' }], spirits: {}, rebirth_spirits: {},
   rebirth_levels: { 1: 30 }, waters: [], max_level: 120, max_rebirths: 100, max_rank: '655.35', ceiling: { savvy: '7.80', rank: '7.80' }, merge_min_level: 30, model_changes: [8, 20],
@@ -120,18 +120,32 @@ const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
 
   // ---- the skill picker: one row per family, then the level
   calls = []; modals = [];
-  await byText(root(), 'button', '+ Learn a skill').fire('click'); await tick();
+  await byText(root(), 'button', '+ Learn skills').fire('click'); await tick();
   assert.ok(calls.some(c => c.sub === 'skills'), 'the skill library is loaded');
   const dlg = modals.at(-1).content;
   const rows = find(dlg, n => n.classList.contains('pt-famrow'));
-  assert.equal(rows.length, 1, 'only the families a Panda can learn (Dark Vengeance is Ghost-only)');
-  assert.ok(text(rows[0]).includes('Vital Boost') && !text(rows[0]).includes('Vital Boost I '), 'the combined family name, no tier numeral');
+  // PET-ANY-SKILL: every family on every pet (Dark Vengeance is a Ghost family, still listed for a Panda)
+  assert.equal(rows.length, 2, 'every published family is listed for any pet');
+  assert.ok(text(rows[0]).includes('Vital Boost I'), 'the family name with the shown tier');
+  assert.ok(text(rows[1]).includes('Dark Vengeance') && text(rows[1]).includes('Ghost'), 'the source species is shown under the effect');
   assert.equal(find(rows[0], n => n.classList.contains('pt-tierpip')).length, 2, 'one pip per level');
   assert.ok(find(rows[0], n => n.classList.contains('nobook')).length === 1, 'tier II has no skill book: pip struck out');
-  await byText(dlg, 'button', 'Only skills a Panda').fire('click');
-  assert.equal(find(dlg, n => n.classList.contains('pt-famrow')).length, 2, 'the filter off shows every family');
-  await find(dlg, n => n.classList.contains('pt-famrow'))[0].fire('click'); await tick();
-  const detail = find(dlg, n => n.classList.contains('pt-libdetail'))[0];
+  // multi-select: tick Dark Vengeance (1 free cell) and add it with the ticked list
+  const tickDV = find(rows[1], n => n.tag === 'input' && n.attrs['aria-label'] === 'tick Dark Vengeance')[0];
+  tickDV.checked = true; await tickDV.fire('click');
+  const addBtn = find(dlg, n => n.tag === 'button' && /^Add 1 ticked/.test(text(n)))[0];
+  assert.ok(addBtn && !addBtn.disabled, 'one ticked family fits the one free cell');
+  calls = [];
+  await addBtn.fire('click'); await tick(10);
+  const many = calls.find(c => c.sub === 'pet/5/skill');
+  assert.ok(many && many.body.action === 'set' && JSON.stringify(many.body.skills) === '[808]', 'the ticked skills go in one write (skills: [ids])');
+  calls = []; modals = [];
+  await byText(root(), 'button', '+ Learn skills').fire('click'); await tick();
+  const dlg2 = modals.at(-1).content;
+  await byText(dlg2, 'button', 'Only published skills').fire('click');
+  assert.equal(find(dlg2, n => n.classList.contains('pt-famrow')).length, 2, 'the filter off still shows every family');
+  await find(dlg2, n => n.classList.contains('pt-famrow'))[0].fire('click'); await tick();
+  const detail = find(dlg2, n => n.classList.contains('pt-libdetail'))[0];
   assert.ok(text(detail).includes('Effect now'), 'the level panel shows the effect at the pet rank');
   assert.ok(text(detail).includes('600 (step 1 of 3, from rank 0)'), 'the pet has tier I: at rank 2.70 it resolves the rank-0 step, 600');
   const tierII = find(detail, n => n.tag === 'button' && text(n) === 'II')[0];

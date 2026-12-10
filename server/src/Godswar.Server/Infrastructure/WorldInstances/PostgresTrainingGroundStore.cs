@@ -112,6 +112,77 @@ internal sealed class PostgresTrainingGroundStore(NpgsqlDataSource dataSource)
         INSERT INTO public.legacy_instance_settings (instance_kind, free_entry_limit, paid_retry_limit)
         VALUES (21, 1, 0), (22, 1, 0), (23, 1, 0), (24, 1, 0)
         ON CONFLICT DO NOTHING;
+
+        -- ENDGAME (the admin 26 Nov): the Isles of the Titans, kinds 25-27 (Trial / Ordeal / Apotheosis), widened the
+        -- same way (only ever OR'ed onto the current expression; never narrowed).
+        DO $titan_isles_kind$
+        DECLARE
+            kind_check record;
+        BEGIN
+            FOR kind_check IN
+                SELECT relation.relname AS table_name,
+                       candidate.conname AS constraint_name,
+                       pg_catalog.pg_get_constraintdef(candidate.oid) AS definition
+                FROM pg_catalog.pg_constraint AS candidate
+                JOIN pg_catalog.pg_class AS relation ON relation.oid = candidate.conrelid
+                JOIN pg_catalog.pg_namespace AS schema_namespace
+                  ON schema_namespace.oid = relation.relnamespace
+                WHERE schema_namespace.nspname = 'public'
+                  AND candidate.contype = 'c'
+                  AND candidate.conname IN (
+                      'ck_legacy_instance_settings_instance_kind',
+                      'ck_legacy_instance_daily_entries_instance_kind')
+                  AND strpos(pg_catalog.pg_get_constraintdef(candidate.oid),
+                             'instance_kind >= 25') = 0
+            LOOP
+                EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I',
+                    kind_check.table_name, kind_check.constraint_name);
+                EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I CHECK ((%s) OR (instance_kind >= 25 AND instance_kind <= 27))',
+                    kind_check.table_name, kind_check.constraint_name,
+                    substring(kind_check.definition FROM 7));
+            END LOOP;
+        END
+        $titan_isles_kind$;
+
+        -- Each difficulty once a day, no paid retry.
+        INSERT INTO public.legacy_instance_settings (instance_kind, free_entry_limit, paid_retry_limit)
+        VALUES (25, 1, 0), (26, 1, 0), (27, 1, 0)
+        ON CONFLICT DO NOTHING;
+
+        -- HEMLOCK (the admin 28 Nov): Hemlock Island, kind 28 (widened the same way; never narrowed).
+        DO $hemlock_isle_kind$
+        DECLARE
+            kind_check record;
+        BEGIN
+            FOR kind_check IN
+                SELECT relation.relname AS table_name,
+                       candidate.conname AS constraint_name,
+                       pg_catalog.pg_get_constraintdef(candidate.oid) AS definition
+                FROM pg_catalog.pg_constraint AS candidate
+                JOIN pg_catalog.pg_class AS relation ON relation.oid = candidate.conrelid
+                JOIN pg_catalog.pg_namespace AS schema_namespace
+                  ON schema_namespace.oid = relation.relnamespace
+                WHERE schema_namespace.nspname = 'public'
+                  AND candidate.contype = 'c'
+                  AND candidate.conname IN (
+                      'ck_legacy_instance_settings_instance_kind',
+                      'ck_legacy_instance_daily_entries_instance_kind')
+                  AND strpos(pg_catalog.pg_get_constraintdef(candidate.oid),
+                             'instance_kind = 28') = 0
+            LOOP
+                EXECUTE format('ALTER TABLE public.%I DROP CONSTRAINT %I',
+                    kind_check.table_name, kind_check.constraint_name);
+                EXECUTE format('ALTER TABLE public.%I ADD CONSTRAINT %I CHECK ((%s) OR instance_kind = 28)',
+                    kind_check.table_name, kind_check.constraint_name,
+                    substring(kind_check.definition FROM 7));
+            END LOOP;
+        END
+        $hemlock_isle_kind$;
+
+        -- Once a day, no paid retry.
+        INSERT INTO public.legacy_instance_settings (instance_kind, free_entry_limit, paid_retry_limit)
+        VALUES (28, 1, 0)
+        ON CONFLICT DO NOTHING;
         """;
 
     private readonly NpgsqlDataSource _dataSource = dataSource ??

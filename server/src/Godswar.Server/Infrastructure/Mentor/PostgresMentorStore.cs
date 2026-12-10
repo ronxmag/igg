@@ -131,13 +131,14 @@ internal sealed class PostgresMentorStore(NpgsqlDataSource dataSource) : IMentor
         var rows = new List<MentorMember>();
         await using (var command = new NpgsqlCommand(
             """
-            SELECT c.id, c.name, c.fighter_job_lv, c."Map", false AS is_master
+            SELECT c.id, c.name, c.fighter_job_lv, c."Map", false AS is_master, c.name_released_at IS NOT NULL AS released
             FROM public.mentor_relations r JOIN public.character_base c ON c.id = r.apprentice_id
             WHERE r.master_id = @m AND c.lifecycle_state = 'active'
             UNION ALL
-            SELECT c.id, c.name, c.fighter_job_lv, c."Map", true
+            SELECT c.id, c.name, c.fighter_job_lv, c."Map", true, c.name_released_at IS NOT NULL
             FROM public.character_base c WHERE c.id = @m
-            ORDER BY 5 DESC, 1;
+            -- SOFTDEL-NAMES: a soft-deleted account's apprentice after a same-named one (expel by name)
+            ORDER BY 5 DESC, 6, 1;
             """, connection))
         {
             command.Parameters.AddWithValue("m", teacher);

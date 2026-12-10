@@ -169,11 +169,15 @@ internal sealed partial class GameClientHandler
         _npcCatalogRevision = 0;
     }
 
-    private static WorldSectorVisibilityTracker<NpcSpawnDefinition>
+    // MAIL-PARCEL: the map's catalog is shared, so the Parcel Clerk stays in it for everyone; a session below
+    // mail.parcel_clerk_min_build just never tracks (and so is never sent) his actor.
+    private WorldSectorVisibilityTracker<NpcSpawnDefinition>
         CreateNpcVisibilityTracker(
             IEnumerable<NpcSpawnDefinition> definitions) =>
         new(
-            definitions,
+            Godswar.Server.Application.Npc.ParcelClerk.ClientSees(_clientBuild)
+                ? definitions
+                : definitions.Where(static npc => !Godswar.Server.Application.Npc.ParcelClerk.IsClerk(npc.NpcKey)),
             static npc => npc.ObjectId,
             static npc => npc.X,
             static npc => npc.Z,

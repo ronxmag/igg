@@ -49,6 +49,10 @@ internal sealed record GameplayRuntimeCatalogs(
             return Empty with { MonsterRewards = rewardPolicy };
         }
 
+        // MONSTER-CURVES: template ranks (elite / boss / pet) for the per-rank curve groups.
+        Godswar.Server.Application.World.MonsterCurves.InstallRanks(content.MonsterTemplates);
+        // MR2: which spawns are world bosses, for the end-game attack step.
+        MonsterEndgameAttack.InstallWorldBosses(content.WorldBosses.Select(static b => (b.MapId, b.TemplateKey)));
         return new GameplayRuntimeCatalogs(
             content,
             rewardPolicy,

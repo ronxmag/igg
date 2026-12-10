@@ -7,10 +7,10 @@ namespace Godswar.Server.ProtocolChecks;
 internal static partial class PostgresAtlantisCompletionRewardChecks
 {
     private static async Task<CompletionFixture> CreateFixtureAsync(NpgsqlDataSource source, int count,
-        int? finisherCount = null)
+        int? finisherCount = null, TimeSpan? duration = null, int finalScore = 850)
     {
         var members = new List<AtlantisCompletionMember>();
-        var started = DateTimeOffset.UtcNow.AddMinutes(-20);
+        var started = DateTimeOffset.UtcNow - (duration is { } span && span > TimeSpan.FromMinutes(15) ? span + TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(20));
         var reservation = Guid.NewGuid();
         await using var connection = await source.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
@@ -28,10 +28,10 @@ internal static partial class PostgresAtlantisCompletionRewardChecks
             int characterId;
             await using (var character = new NpgsqlCommand(
                 """
-                INSERT INTO public.character_base(account_id,server_id,name,gender,camp,profession,
+                INSERT INTO public.character_base(bag_num, account_id,server_id,name,gender,camp,profession,
                     fighter_job_lv,fighter_job_exp,"SkillExp","SkillPoint",belief,"Map","Pos_X","Pos_Z",
                     "MaxHP","curHP","MaxMP","curMP",medusa_honor_points,medusa_reward_revision)
-                VALUES(@account,1,@name,'male',@camp,0,160,0,0,10,1,0,136,-150,1500,1500,177,177,@honor,7)
+                VALUES(4, @account,1,@name,'male',@camp,0,160,0,0,10,1,0,136,-150,1500,1500,177,177,@honor,7)
                 RETURNING id;
                 """, connection, transaction))
             {
@@ -57,7 +57,7 @@ internal static partial class PostgresAtlantisCompletionRewardChecks
         }
         await transaction.CommitAsync();
         var request = new AtlantisCompletionRewardRequest(WorldInstanceId.New(), RealmId.Tempest,
-            reservation, started, started.AddMinutes(10), 850, members,
+            reservation, started, started + (duration ?? TimeSpan.FromMinutes(10)), finalScore, members,
             members.Take(finisherCount ?? count).ToArray());
         return new(request);
     }

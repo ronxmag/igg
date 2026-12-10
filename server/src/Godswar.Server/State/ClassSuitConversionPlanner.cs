@@ -95,7 +95,8 @@ internal static partial class ClassSuitConversionPlanner
         string kitBag,
         byte profession,
         int playerLevel,
-        ClassSuitConversionRequest? request)
+        ClassSuitConversionRequest? request,
+        int openSlots) // BAGS-RETAIL: returned insignias land on open bag pages only (24 x bag_num)
     {
         ArgumentNullException.ThrowIfNull(templates);
         var originalKitBag = kitBag ?? string.Empty;
@@ -236,6 +237,7 @@ internal static partial class ClassSuitConversionPlanner
             ? TryPlanReverse(
                 templates,
                 working,
+                openSlots,
                 equipment,
                 sourceTemplate,
                 profession,

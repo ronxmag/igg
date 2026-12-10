@@ -16,6 +16,34 @@ internal static class DuelArenaServiceProtocol
     public static ImmutableArray<int> PhysicianInitialMenu { get; } = [1, 100, 101, 102];
     public static ImmutableArray<int> SilentInitialAction { get; } = [-1];
 
+    // DUEL-ARENA physician (26 Nov 2026, the admin: "Duel arena physician unavailable for healing"). The stock
+    // client draws this service itself (UI/XML/NpcFun/NpcFunHpmp.lua, NPC_FLAG_SYS_HPMP = 32): Index 1 buttons
+    // 100/101/102 = NF_L0_HM110-112 "Full HP (2500 Silver)" / "Full MP (1500 Silver)" / "Full HP and MP
+    // (3000 Silver)"; Index 2 results 110/111/112 = NF_L0_HM104/103/107 ("I have filled your HP, and it cost
+    // you 2500 Silver ...") and 118 = NF_L0_HM102 "Insufficient funds!". The prices are the client's own text.
+    public const int FullHpSubId = 100;
+    public const int FullMpSubId = 101;
+    public const int FullHpMpSubId = 102;
+    public const int FullHpResultSubId = 110;
+    public const int FullMpResultSubId = 111;
+    public const int FullHpMpResultSubId = 112;
+    public const int InsufficientFundsResultSubId = 118;
+
+    /// <summary>What a physician button restores, what it costs and which result line the client prints.</summary>
+    public readonly record struct Treatment(bool Hp, bool Mp, int Silver, int ResultSubId);
+
+    public static bool TryGetTreatment(int subId, out Treatment treatment)
+    {
+        treatment = subId switch
+        {
+            FullHpSubId => new(true, false, 2_500, FullHpResultSubId),
+            FullMpSubId => new(false, true, 1_500, FullMpResultSubId),
+            FullHpMpSubId => new(true, true, 3_000, FullHpMpResultSubId),
+            _ => default
+        };
+        return treatment.Silver > 0;
+    }
+
     public static bool IsCapturedRoute(NpcDialogueRouteDefinition route)
     {
         if (route.Behavior != NpcDialogueBehavior.DuelArenaServices ||

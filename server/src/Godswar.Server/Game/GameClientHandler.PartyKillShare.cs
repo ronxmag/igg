@@ -299,6 +299,13 @@ internal sealed partial class GameClientHandler
             Console.WriteLine(
                 $"[party] kill-share credit-only character={_character.Name} level={_character.Level} " +
                 $"monster={damageResult.ObjectId} from={fact.ClaimantName}");
+            // MAXLVL-MSG: a Lv200 member near the kill would have had a share below the cap. A member below 200 who is
+            // outside the level gap lands here too and gets nothing.
+            if (_character.Level >= PlayerExperienceCatalog.MaximumLevel &&
+                MonsterRewardCatalog.IsEligible(damageResult.Monster, _character.Level, _gameplayCatalogs.MonsterRewards))
+            {
+                await SendMaxLevelNoExperienceNoticeAsync("party-share", cancellationToken);
+            }
             return;
         }
 

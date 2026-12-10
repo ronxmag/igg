@@ -10,6 +10,7 @@ internal static partial class ElementalClassSuitAttributeChecks
 
     public static async Task RunAsync()
     {
+        using var factionPvp = PvpFactionTestRates.FactionPvpOn(); // PVP-FACTION (K, F1): live switches
         CheckLockedCatalog();
         CheckGradeValues();
         CheckSetThresholds();

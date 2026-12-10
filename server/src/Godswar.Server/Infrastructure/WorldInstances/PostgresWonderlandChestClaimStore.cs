@@ -41,11 +41,13 @@ internal sealed partial class PostgresWonderlandChestClaimStore(NpgsqlDataSource
             return Failure(WonderlandChestClaimStatus.OwnershipLost);
         var bag = await ReadBagAsync(connection, transaction, request.Subject.CharacterId, cancellationToken);
         // Reject before RNG if any possible four-gem mix cannot fit.
+        var openSlots = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction,
+            request.Subject.CharacterId, cancellationToken); // BAGS-RETAIL
         foreach (var possible in WonderlandChestGemRewardPolicy.PossibleRewards())
-            if (PlanRewards(bag, possible) is null) return Failure(WonderlandChestClaimStatus.InventoryFull);
+            if (PlanRewards(bag, possible, openSlots) is null) return Failure(WonderlandChestClaimStatus.InventoryFull);
         var gemRoll = _gemRollSource.NextRoll();
         var rewards = WonderlandChestGemRewardPolicy.Resolve(gemRoll);
-        var plan = PlanRewards(bag, rewards);
+        var plan = PlanRewards(bag, rewards, openSlots);
         if (plan is null) return Failure(WonderlandChestClaimStatus.InventoryFull);
         var mutations = await ApplyRewardsAsync(connection, transaction, request.Subject.CharacterId,
             bag, plan, cancellationToken);

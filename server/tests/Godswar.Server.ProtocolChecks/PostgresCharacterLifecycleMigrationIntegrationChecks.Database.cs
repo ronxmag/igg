@@ -120,14 +120,14 @@ internal static partial class
                   AND realm_id = 1
                 RETURNING character_lifecycle_version
             )
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name,
                 lifecycle_version
             )
             SELECT
-                @accountId,
+                4, @accountId,
                 1,
                 @name,
                 next_version.character_lifecycle_version
@@ -154,7 +154,7 @@ internal static partial class
                   AND realm_id = 1
                 RETURNING character_lifecycle_version
             )
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name,
@@ -165,7 +165,7 @@ internal static partial class
                 purge_after
             )
             SELECT
-                @accountId,
+                4, @accountId,
                 1,
                 @name,
                 next_version.character_lifecycle_version,
@@ -298,12 +298,12 @@ internal static partial class
         string description)
     {
         var sql = $"""
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 1,
                 @name

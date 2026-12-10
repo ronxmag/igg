@@ -21,8 +21,16 @@ internal static class DynamicDungeonContentMapPolicy
     public const byte WarriorTrainingGround3MapId = 203;
     public const byte WarriorTrainingGround4MapId = 206;
 
+    // ENDGAME: the Isles of the Titans (map 41, the reused Alcatraz_Island slot) run as exact instances.
+    public const byte TitanIslesMapId = 41;
+
+    // HEMLOCK: Hemlock Island (map 43, the reused Guardwa2 slot) runs as exact instances.
+    public const byte HemlockIsleMapId = 43;
+
     public static bool IsDynamicDungeonMap(int mapId) =>
         mapId is
+            TitanIslesMapId or
+            HemlockIsleMapId or
             MedusaIslandMapId or
             MedusaIslandAlternateMapId or
             AtlantisPortalMapId or

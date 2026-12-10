@@ -10,7 +10,15 @@ internal readonly record struct KitBagItemMoveCommand(
     int SourceKitBagSlot,
     int DestinationKitBagSlot,
     string ExpectedSourceCompactItemState,
-    string ExpectedDestinationCompactItemState);
+    string ExpectedDestinationCompactItemState)
+{
+    /// <summary>
+    /// ITEM-STACKS: the bag sort's own moves (a planned permutation) set this so they keep plain swaps; a player's drag
+    /// merges onto the same stack. Not part of the canonical request: sort moves use fresh one-off operation ids that
+    /// are never replayed, and every client-identified move merges.
+    /// </summary>
+    public bool KeepStacksApart { get; init; }
+}
 
 internal static class KitBagItemMoveCommandEnvelope
 {

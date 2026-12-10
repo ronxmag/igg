@@ -329,8 +329,39 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor :
             context.Command,
             sourceState,
             destinationState);
+        // ITEM-STACKS: a player's drag onto the same stack merges (the shared rule, as the legacy move and the
+        // warehouse do); the bag sort keeps plain swaps. A full target or a different stack swaps, as before.
+        if (status == KitBagItemMoveResultStatus.Swapped &&
+            !context.Command.KeepStacksApart &&
+            slots.Source is { } stackSource &&
+            slots.Destination is { } stackDestination &&
+            await PostgresKitBagStackMerge.MovableAsync(
+                connection,
+                transaction,
+                stackSource.ItemInstanceId,
+                stackDestination.ItemInstanceId,
+                cancellationToken) > 0)
+        {
+            status = KitBagItemMoveResultStatus.Stacked;
+        }
+        else if (status == KitBagItemMoveResultStatus.Swapped &&
+                 !context.Command.KeepStacksApart &&
+                 slots.Source is { } fullSource &&
+                 slots.Destination is { } fullDestination &&
+                 await PostgresKitBagStackMerge.IsFullTargetAsync(
+                     connection,
+                     transaction,
+                     fullSource.ItemInstanceId,
+                     fullDestination.ItemInstanceId,
+                     cancellationToken))
+        {
+            // ITEM-STACKS: the same stack, target already full: nothing moves (retail and the legacy move). Stored
+            // through the no-write path below (evidence only, no ledger, no outbox, no row change).
+            status = KitBagItemMoveResultStatus.TargetFull;
+        }
         if (status is not KitBagItemMoveResultStatus.Moved and
-            not KitBagItemMoveResultStatus.Swapped)
+            not KitBagItemMoveResultStatus.Swapped and
+            not KitBagItemMoveResultStatus.Stacked)
         {
             var evidence = await PersistResultEvidenceAsync(
                 connection,

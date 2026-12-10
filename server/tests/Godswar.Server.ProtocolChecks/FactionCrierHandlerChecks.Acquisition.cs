@@ -26,7 +26,7 @@ internal static partial class FactionCrierHandlerChecks
             0,
             GameClientHandler.GetFactionCrierAcquisitionScratchSlot(
                 GameDefaults.EmptyKitBag,
-                dailyAfter),
+                dailyAfter, openSlots: KitBagCapacity.TotalSlots),
             "new-slot claim predicts the first client-empty scratch slot");
 
         var stackedBefore = KitBagSlots.SetSlot(
@@ -47,7 +47,7 @@ internal static partial class FactionCrierHandlerChecks
             0,
             GameClientHandler.GetFactionCrierAcquisitionScratchSlot(
                 stackedBefore,
-                stackedAfter),
+                stackedAfter, openSlots: KitBagCapacity.TotalSlots),
             "stacked claim predicts an earlier client-empty scratch slot");
 
         var fullBefore = GameDefaults.EmptyKitBag;
@@ -70,7 +70,7 @@ internal static partial class FactionCrierHandlerChecks
             5,
             GameClientHandler.GetFactionCrierAcquisitionScratchSlot(
                 fullBefore,
-                fullAfter),
+                fullAfter, openSlots: KitBagCapacity.TotalSlots),
             "full-bag stack claim reuses its pre-cleared changed slot");
 
         var renewal = GameClientHandler.GetFactionCrierNameplateAcquisitions(
@@ -85,7 +85,7 @@ internal static partial class FactionCrierHandlerChecks
             0,
             GameClientHandler.GetFactionCrierAcquisitionScratchSlot(
                 BagWithRenewalSource(),
-                BagWithRenewalSource(target: true)),
+                BagWithRenewalSource(target: true), openSlots: KitBagCapacity.TotalSlots),
             "renewal predicts the first client-empty scratch slot");
         Check.Equal(
             0,

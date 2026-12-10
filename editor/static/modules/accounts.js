@@ -101,6 +101,20 @@
             GW.writeDone(r, "editor access updated"); await this.load(""); this.show(a.id); }
           catch (e) { await GW.writeError(e); }
         }}, "Save editor access"));
+      if (a.editor_admin) {
+        const cur = a.editor_role === "gm" ? "gm" : "controller";
+        const sel = h("select", {disabled: ro || null},
+          h("option", {value: "controller", selected: cur === "controller" || null}, "Server controller: everything"),
+          h("option", {value: "gm", selected: cur === "gm" || null}, "GM: lookups, item grants, bans, support"));
+        d.append(h("h3", null, "Editor role"),
+          h("p", {class: "gw-dim"}, "GM accounts can look things up, grant items, ban and fix characters. Rates, switches, game data, roles, account deletes, password resets and reading player mail need a server controller."),
+          h("div", {class: "gw-acc-line"}, sel,
+            h("button", {class: "gw-btnx", type: "button", disabled: ro || null, onclick: async () => {
+              try { const r = await this.ctx.api(a.id + "/editor-role", {role: sel.value, expected: a.editor_role ?? null});
+                GW.writeDone(r, "editor role updated"); await this.load(""); this.show(a.id); }
+              catch (e) { await GW.writeError(e); }
+            }}, "Save role")));
+      }
 
       // ---- password
       const pw = passwordBox("gw-acc-newpw");
@@ -148,7 +162,7 @@
             try { const r = await this.ctx.api(a.id + "/ban", { banned: on }); GW.writeDone(r); if (r.note) GW.status(r.note); await this.load(""); this.show(a.id); }
             catch (e) { await GW.writeError(e); }
           } }, a.banned ? "Unban" : "Ban this account"),
-          h("span", { class: "gw-dim" }, a.ban_effective ? "The game server refuses a banned login." : "Works with the round-2 server update (the server running now ignores it).")));
+          h("span", { class: "gw-dim" }, a.ban_effective ? "The game server refuses a banned login." : "This game server does not enforce bans yet (needs a server update).")));
     },
 
     create() {

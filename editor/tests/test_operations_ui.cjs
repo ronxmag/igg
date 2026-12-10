@@ -28,7 +28,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
  for(const t of ['server','monitor','realms','changes']){const el=node('div');calls.length=0;await def.mount(el,ctx(t));await tick();await tick();
   const s=strings(el);assert.ok(!all(el).some(x=>x.class==='tt-bad'&&/no fixture|is not|undefined/.test(strings(x))),t+': no render error');
   assert.ok(s.length>50,t+' rendered');def.unmount();
-  if(t==='monitor'){assert.match(s,/godswar251/);assert.match(s,/postgres/);assert.match(s,/no cgroup/);assert.match(s,/1d 1h 0m/);}
+  if(t==='monitor'){assert.match(s,/godswar251/);assert.match(s,/postgres/);assert.match(s,/not found/);assert.match(s,/1d 1h 0m/);}
   if(t==='realms'){assert.match(s,/Tempest/);const removes=all(el).filter(x=>x.tag==='button'&&strings(x)==='Delete');assert.equal(removes.length,1,'realm 1 (protected) offers no Delete');
    assert.equal(all(el).filter(x=>x.tag==='button'&&strings(x)==='Close').length,0,'nothing to close: realm 1 never, realm 3 is disabled without a process');
    assert.equal(all(el).filter(x=>x.tag==='button'&&strings(x)==='Set up').length,1,'the disabled realm offers Set up');

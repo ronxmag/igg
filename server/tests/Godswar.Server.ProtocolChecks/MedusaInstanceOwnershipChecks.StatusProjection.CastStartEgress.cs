@@ -149,9 +149,13 @@ internal static partial class MedusaInstanceOwnershipChecks
         }
     }
 
+#endif
+
+    // O48 (O52: compiled in every build; run by RunCastStartBusyGateAsync).
     private static async Task
-        CheckHeldViewerTransitionDoesNotDelayCastStartAsync()
+        CheckHeldViewerTransitionDoesNotDelayCastStartAsync(bool coalesceCosmetic)
     {
+        using var cosmeticSwitch = CosmeticEgressSwitch(coalesceCosmetic);
         await using var fixture =
             await MonsterPlayerHitFixture.CreateAsync("E1-Elite", 102);
         await using var observerSocket =
@@ -205,8 +209,14 @@ internal static partial class MedusaInstanceOwnershipChecks
                     await fixture.Socket.ReadPacketAsync()) ==
                     Opcodes.SkillCast &&
                 !fixture.Socket.Session.IsDisconnected &&
-                observerSocket.Session.IsDisconnected,
-                "busy captured observer visibility fails closed while the exact target cast start remains live");
+                observerSocket.Session.IsDisconnected != coalesceCosmetic,
+                coalesceCosmetic
+                    ? "O48 switch 1: a busy captured observer skips the cast start (no disconnect) while the exact target cast start remains live"
+                    : "busy captured observer visibility fails closed while the exact target cast start remains live");
+            if (coalesceCosmetic)
+            {
+                return;
+            }
 
             var remove = observerSocket.Session.TerminalCleanupCompletion;
             Check.True(
@@ -233,5 +243,4 @@ internal static partial class MedusaInstanceOwnershipChecks
             fixture.Registry.Remove(observerSocket.Session);
         }
     }
-#endif
 }

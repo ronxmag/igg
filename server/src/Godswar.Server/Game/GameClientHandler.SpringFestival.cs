@@ -359,7 +359,7 @@ internal sealed partial class GameClientHandler
             if (await tx.CountAsync(Rules.Firecracker) < 1) return new FirecrackerOutcome(Rules.SlayerNoFirecracker);
             var used = Convert.ToInt32(await tx.ScalarAsync(
                 "SELECT count(*) FROM public.character_items WHERE user_id = @c AND item_location = 1;"));
-            if (96 - used < Rules.FreeSlotsNeeded) return new FirecrackerOutcome(Rules.SlayerBagFull);
+            if (KitBagCapacity.OpenSlots(_character!) - used < Rules.FreeSlotsNeeded) return new FirecrackerOutcome(Rules.SlayerBagFull); // BAGS-RETAIL
             if (!await tx.ConsumeAsync(Rules.Firecracker, 1)) return new FirecrackerOutcome(Rules.SlayerNoFirecracker);
             var (bonus, item, count) = Rules.Bonus(roll);
             var bound = item is Rules.FlyingCarpet ? true : (bool?)null; // 2011: carpet bound, Yeti jade tradable
@@ -403,7 +403,11 @@ internal sealed partial class GameClientHandler
             var everyone = _registry.ResolveChatRecipients(_session, camp: null, characterIds: null);
             var text = $"{_character.Name} lit the {outcome.Lit:N0}th Spring Festival Firecracker and drove the Lunar " +
                        "Beast away! A Flying Carpet is the reward. Happy Spring Festival!";
-            if (ServerMessageRouting.ToTopBox) // the admin 2026-11-10: top box, not the chat box (shorter: 3 board lines)
+            if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                    Godswar.Server.Application.SystemAlerts.SystemAlertIds.SpringLunarBeast, out var alert)) // IG2: the admin's row
+                await _registry.DeliverSystemAlertAsync(alert, $"{_character.Name} lit the {outcome.Lit:N0}th Firecracker and " +
+                    "drove the Lunar Beast away! Reward: a Flying Carpet.", null, "SpringLunarBeast", cancellationToken);
+            else if (ServerMessageRouting.ToTopBox) // the admin 2026-11-10: top box, not the chat box (shorter: 3 board lines)
                 await _registry.PublishBoardMessageAsync($"{_character.Name} lit the {outcome.Lit:N0}th Firecracker and " +
                     "drove the Lunar Beast away! Reward: a Flying Carpet.", cancellationToken);
             else

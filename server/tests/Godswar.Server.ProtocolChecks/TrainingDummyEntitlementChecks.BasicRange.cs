@@ -71,12 +71,36 @@ internal static partial class TrainingDummyEntitlementChecks
             ordinaryAttacker,
             ordinaryTarget,
             Policy());
+        // FACTION-PVP (27 Nov): faction PvP now gets the same bounded stand-off allowance (a real client stops ~3
+        // units short of a player, so every field-map swing was OutOfRange), like the arena's MutualDuel.
         Check.True(
-            !ordinary.Accepted &&
-            ordinary.RejectionReason ==
+            ordinary.Accepted &&
+            ordinary.Eligibility.EntitlementKind ==
+                PvpEntitlementKind.OpposingFaction,
+            "faction PvP is admitted at the native player-collision stand-off");
+
+        var ordinaryBeyond = Player(
+            24,
+            24,
+            "OrdinaryWarriorBeyondAllowance",
+            7,
+            GameDefaults.SpartaCamp);
+        ordinaryBeyond.PositionX = warriorWeaponRange +
+            SkillCombatResolver.TargetCollisionAllowance + 0.01f;
+        ordinaryBeyond.PositionZ = 0f;
+        var ordinaryTarget2 = Player(25, 25, "OrdinaryAthenianTarget2", 7, GameDefaults.AthensCamp);
+        ordinaryTarget2.PositionX = 0f;
+        ordinaryTarget2.PositionZ = 0f;
+        var beyondOrdinary = await ResolveAsync(
+            ordinaryBeyond,
+            ordinaryTarget2,
+            Policy());
+        Check.True(
+            !beyondOrdinary.Accepted &&
+            beyondOrdinary.RejectionReason ==
                 PvpBasicAttackRejectionReason.OutOfRange &&
-            ordinary.Eligibility.EntitlementKind !=
-                PvpEntitlementKind.TrainingDummy,
-            "ordinary PvP receives no training-dummy collision allowance");
+            beyondOrdinary.Eligibility.EntitlementKind ==
+                PvpEntitlementKind.OpposingFaction,
+            "the faction PvP allowance remains bounded");
     }
 }

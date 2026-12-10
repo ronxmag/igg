@@ -76,8 +76,15 @@ internal static class GmPowerPolicy
         new("cmd.testrun", "travel", "/testrun ...", "Starts a private test run of an instance."),
         new("cmd.wlclear", "travel", "/wlclear", // WL-SLIDERS / EDITOR-SMOKE: the rig aid was missing from the catalogue
             "Test servers only (GODSWAR_RIG_TEST_RUNS=1): kills every enemy of the current Wonderland island."),
+        // GM-TELEPORT (the admin 26 Nov): the map list and click-to-teleport of the GM window's Maps tile.
+        new("cmd.maps", "travel", "/maps [group|text]", "Lists every map a GM can jump to, by group."),
+        new("cmd.tp", "travel", "/tp <map number or name>",
+            "Jumps to a map's own landing point; an instance map opens a private run for the GM (no daily entry)."),
         new("cmd.where", "travel", "/where [name]", "Shows a map number and position."),
         new("cmd.instances", "travel", "/instances", "Lists every running world instance and who is inside."),
+        // IG3A: GM only (the admin 25 Nov)
+        new("cmd.bosses", "travel", "/bosses",
+            "Lists every world boss: where it stands, or how long until it returns."),
 
         new("cmd.god", "self", "/god on|off", "Monsters and players cannot hurt the GM.", "high"),
         new("cmd.walls", "self", "/walls on|off", "Walk through walls."),
@@ -108,6 +115,10 @@ internal static class GmPowerPolicy
             "high"),
         new("cmd.zodiacenergy", "progression", "/zodiacenergy add <n> [@name] (also /zenergy)",
             "Adds zodiac energy.", "high"),
+        // AUTOSKILL-TALENTS (the admin 27 Nov as2): the editor's Auto-skill on a character in the world.
+        new("cmd.autoskill", "progression", "/autoskill [@name]",
+            "Best skills for the level and a best-for-class talent build from the character's own talent points " +
+            "by the editor's Auto-skill rule, for the GM or one online player.", "high"),
         new("cmd.medusatitle", "progression", "/medusatitle test",
             "Gives the Medusa title and honour and shows a fake Medusa banner to the faction."),
 

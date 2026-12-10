@@ -1,0 +1,11 @@
+# Every 5 minutes: editor changes to loot, rates, spawns and drop rules reach /drops within minutes.
+[Unit]
+Description=GodsWar site: refresh the public drop list every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=20s
+
+[Install]
+WantedBy=timers.target

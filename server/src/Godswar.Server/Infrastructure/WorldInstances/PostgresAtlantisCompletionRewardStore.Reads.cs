@@ -11,7 +11,7 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore
         await using var command = new NpgsqlCommand("""
             SELECT world_instance_id, admission_reservation_id, request_hash, realm_id,
                    policy_revision, started_at_ticks, completed_at_ticks, final_score,
-                   hard_points, title_id, admitted_character_ids, character_ids
+                   hard_points, title_id, admitted_character_ids, character_ids, currency
             FROM public.atlantis_completion_rewards
             WHERE world_instance_id = @instance OR admission_reservation_id = @reservation;
             """, connection, transaction);
@@ -28,7 +28,8 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore
                 reader.GetInt32(7) == request.FinalScore && reader.GetInt32(8) == request.Award.HardPoints &&
                 reader.GetInt32(9) == request.Award.TitleId &&
                 reader.GetFieldValue<int[]>(10).SequenceEqual(request.AdmittedCharacterIds) &&
-                reader.GetFieldValue<int[]>(11).SequenceEqual(request.CharacterIds);
+                reader.GetFieldValue<int[]>(11).SequenceEqual(request.CharacterIds) &&
+                reader.GetString(12) == request.Award.CurrencyCode;
             if (!matches || await reader.ReadAsync(token))
                 return Failed(request, AtlantisCompletionRewardStatus.RequestConflict);
         }
@@ -40,7 +41,8 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore
         NpgsqlTransaction transaction, AtlantisCompletionRewardRequest request, CancellationToken token)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT account_id, id, camp, medusa_honor_points, medusa_reward_revision, lifecycle_state = 'active'
+            SELECT account_id, id, camp, medusa_honor_points, COALESCE(exchange_point, 0), medusa_reward_revision,
+                   lifecycle_state = 'active'
             FROM public.character_base
             WHERE server_id = @realm AND id = ANY(@characters)
             ORDER BY id FOR UPDATE;
@@ -56,7 +58,7 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
             characters.Add(new(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt16(2),
-                reader.GetInt32(3), reader.GetInt64(4), reader.GetBoolean(5)));
+                reader.GetInt32(3), reader.GetInt32(4), reader.GetInt64(5), reader.GetBoolean(6)));
         return characters;
     }
 
@@ -93,7 +95,8 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore
         NpgsqlTransaction transaction, AtlantisCompletionRewardRequest request, CancellationToken token)
     {
         await using var command = new NpgsqlCommand("""
-            SELECT account_id, character_id, camp, honor_before, honor_after, reward_revision, awarded_title_id
+            SELECT account_id, character_id, camp, honor_before, honor_after, reward_revision, awarded_title_id,
+                   currency
             FROM public.atlantis_completion_reward_members
             WHERE world_instance_id = @instance ORDER BY character_id;
             """, connection, transaction);
@@ -101,12 +104,18 @@ internal sealed partial class PostgresAtlantisCompletionRewardStore
         var members = new List<AtlantisCompletionRewardMember>();
         await using var reader = await command.ExecuteReaderAsync(token);
         while (await reader.ReadAsync(token))
+        {
+            // ATLANTIS-POINTS (W64): honor_before / honor_after hold the balance named by currency.
+            if (reader.GetString(7) != request.Award.CurrencyCode)
+                throw new InvalidDataException("Atlantis durable reward member currency differs from its settlement.");
             members.Add(new(reader.GetInt32(0), reader.GetInt32(1), checked((byte)reader.GetInt16(2)),
-                reader.GetInt32(3), reader.GetInt32(4), reader.GetInt64(5), checked((uint)reader.GetInt32(6))));
+                reader.GetInt32(3), reader.GetInt32(4), reader.GetInt64(5), checked((uint)reader.GetInt32(6)),
+                request.Award.Currency));
+        }
         if (members.Count != request.FrozenMembers.Count || members.Where((member, index) =>
             member.AccountId != request.FrozenMembers[index].AccountId ||
             member.CharacterId != request.FrozenMembers[index].CharacterId ||
-            member.HonorBefore < 0 || (long)member.HonorAfter - member.HonorBefore != request.Award.HardPoints ||
+            member.BalanceBefore < 0 || (long)member.BalanceAfter - member.BalanceBefore != request.Award.HardPoints ||
             member.RewardRevision <= 0 || member.AwardedTitleId != request.Award.TitleId).Any())
             throw new InvalidDataException("Atlantis durable reward membership is incomplete or inconsistent.");
         return members.AsReadOnly();

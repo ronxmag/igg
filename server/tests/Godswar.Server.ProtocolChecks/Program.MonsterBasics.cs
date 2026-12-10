@@ -307,8 +307,8 @@ internal static partial class Program
                 killed.Killed,
                 $"{mode} published world boss can be killed");
             Check.True(
-                killed.Monster.RespawnAt == initializedAt.AddHours(12),
-                $"{mode} uses published world-boss respawn interval");
+                killed.Monster.RespawnAt == initializedAt.AddHours(3),
+                $"{mode} uses the map's world-boss respawn time (MR4: map 3 = 3 hours, 2008)");
         }
 
         var persisted = new WorldBossRespawnState(3, definition.TemplateKey, respawnAt);

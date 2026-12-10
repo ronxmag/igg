@@ -12,7 +12,10 @@ namespace Godswar.Server.Application.WorldInstances;
 /// </remarks>
 internal static class HarborAttackPolicy
 {
-    public static readonly TimeSpan TimeLimit = TimeSpan.FromMinutes(30);
+    /// <summary>30 minutes. TEST-ONLY: the rig may shorten it with GODSWAR_RIG_HARBOR_TIME_LIMIT_SECONDS (60-1800) to
+    /// run the timeout path; unset (live) it is always 30 minutes.</summary>
+    public static readonly TimeSpan TimeLimit = TrainingGroundPolicy.ResolveTimeLimit(
+        Environment.GetEnvironmentVariable("GODSWAR_RIG_HARBOR_TIME_LIMIT_SECONDS"));
 
     /// <summary>
     /// The largest remaining-time value the client's window may be told, so a

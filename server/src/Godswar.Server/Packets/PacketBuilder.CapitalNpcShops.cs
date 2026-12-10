@@ -297,7 +297,7 @@ internal static partial class PacketBuilder
             CapitalNpcServiceKind.BoundGoldVendor =>
                 BoundGoldVendorCatalog.Value,
             CapitalNpcServiceKind.BindingGoldShop =>
-                BindingGoldShopCatalog.Value,
+                BindingGoldShopCatalogWithParcelStone.Value, // GIFTCHAIN: + Parcel Stone, 2,999 B-Gold
             CapitalNpcServiceKind.PointExchanger =>
                 PointExchangerShopCatalog.Value,
             CapitalNpcServiceKind.AthensWarriorEquipmentVendor or

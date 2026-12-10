@@ -87,9 +87,9 @@ internal static partial class PacketBuilder
         return packet;
     }
 
-    public static IEnumerable<byte[]> QuickEquipWornIdentities(GameCharacter character)
+    public static IEnumerable<byte[]> QuickEquipWornIdentities(GameCharacter character, bool includeToolCell = false)
     {
-        var equipment = ParseEquipment(character);
+        var equipment = ParseEquipment(character, includeToolCell); // WARDROBE-JADES
         for (var slot = 0; slot < equipment.Length && slot <= EquipmentSlots.Mount; slot++)
         {
             if (equipment[slot].IsEmpty)
@@ -134,7 +134,11 @@ internal static partial class PacketBuilder
                 BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0, 2), KitBagDetailPacketLength);
                 BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(2, 2), KitBagDetailOpcode);
                 BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(4, 4), LocalPlayerObjectId);
-                BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8, 4), 4);
+                // BAGS-RETAIL: offset 8 is the open bag-page count (2008 MSG_KITBAG uiBagNum). The real 2.51
+                // client shows that many 24-cell pages plus a "New Bag" button; all 4 pages are still sent
+                // (locked pages are always empty) so packet counts stay fixed.
+                BinaryPrimitives.WriteUInt32LittleEndian(
+                    packet.AsSpan(8, 4), (uint)KitBagCapacity.ClampPages(character.BagPages));
                 BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(12, 4), 0);
                 packet[16] = (byte)page;
                 packet[17] = (byte)(half * KitBagDetailRecordsPerPacket);

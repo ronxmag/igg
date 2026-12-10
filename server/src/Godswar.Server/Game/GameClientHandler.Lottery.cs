@@ -97,8 +97,17 @@ internal sealed partial class GameClientHandler
         if (hint is not null)
         {
             var hintText = $"Rags to Riches: {entries} entries so far. {hint} holds the lowest unique number.";
-            await _registry.BroadcastSystemNoticeAsync(hintText, cancellationToken);
-            await _registry.MirrorToBoardAsync(Finalise2RateKeys.BoardLotteryHints, hintText, cancellationToken);
+            if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                    Godswar.Server.Application.SystemAlerts.SystemAlertIds.LotteryHint, out var alert)) // IG2: the admin's row
+            {
+                await _registry.DeliverSystemAlertAsync(alert, hintText, null, "SystemNotice", cancellationToken,
+                    allSessions: true); // the same sessions as BroadcastSystemNoticeAsync
+            }
+            else
+            {
+                await _registry.BroadcastSystemNoticeAsync(hintText, cancellationToken);
+                await _registry.MirrorToBoardAsync(Finalise2RateKeys.BoardLotteryHints, hintText, cancellationToken);
+            }
         }
         return true;
     }

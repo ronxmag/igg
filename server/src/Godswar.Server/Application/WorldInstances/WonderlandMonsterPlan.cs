@@ -24,10 +24,12 @@ internal static class WonderlandMonsterPlan
         {
             var allied = camp.HasValue && camp == partyCamp;
             // WL-SLIDERS: the island's HP % slider (100 = stock) scales enemies only; allied helpers keep stock HP.
-            if (!allied) hp = WonderlandIslandScale.ScaleHp(island, hp);
             // September 13 external 10020 fields +12/+24 pin levels and HP.
             // The user explicitly requires identical HP for every party size.
             var level = capturedLevel ?? (boss || stationary || role == WonderlandMonsterRole.ChestGuard ? 200 : 120);
+            // MONSTER-CURVES: then the island's HP curve at the monster's level (enemies only, like the slider).
+            if (!allied) hp = Godswar.Server.Application.World.MonsterTemplatePercent.ScaleHp(207, key,
+                WonderlandIslandScale.CurveHp(island, level, WonderlandIslandScale.ScaleHp(island, hp)));   // E4: then its own %
             var stats = new WonderlandCombatStats(hp,
                 level, pa, ma, pd, md, 3500, dodge, magic,
                 magic && !stationary ? 5f : range, TimeSpan.FromSeconds(interval));

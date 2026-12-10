@@ -15,7 +15,8 @@ internal sealed partial class GameSessionRegistry
         WorldInstanceRuntime runtime,
         IReadOnlyList<GameSessionContext> members,
         int targetCharacterId,
-        MonsterRuntimeUpdate attack)
+        MonsterRuntimeUpdate attack,
+        DateTimeOffset controlAt)
     {
         // ROUND2: a GM in god mode (/god on) is never a valid target, so the
         // hit is dropped exactly like a hit on a player who already left.
@@ -49,6 +50,14 @@ internal sealed partial class GameSessionRegistry
                  current.Session,
                  out var currentLifeRevision) ||
              currentLifeRevision != emittedLifeRevision))
+        {
+            return null;
+        }
+
+        // MONSTER-CONTROLS (8 Dec 2026): a control that landed after this
+        // attack was emitted cancels it (interruption revision), and an
+        // active Stun/Shackle blocks it. The guard existed but had no caller.
+        if (!IsMonsterBasicAttackControlAllowedLocked(runtime, attack, controlAt))
         {
             return null;
         }

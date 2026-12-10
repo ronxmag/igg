@@ -67,6 +67,27 @@ internal static class RookieGrowthChecks
                    !RookieGrowthCatalog.IsMet(24, RookieGrowthCatalog.SubRequestComplete, new GameCharacter { ZodiacLevel = 3 }),
             "zodiac level thresholds");
 
+        // REPUTATION-FEATURES (W59): the Reputation goals read Honor (switch 0) or the real Reputation (switch 1).
+        var honorOnly = new GameCharacter { MedusaHonorPoints = 100, Reputation = 0 };
+        var prestigeOnly = new GameCharacter { MedusaHonorPoints = 0, Reputation = 100 };
+        Check.True(RookieGrowthCatalog.IsMet(52, RookieGrowthCatalog.SubRequestComplete, honorOnly) &&
+                   !RookieGrowthCatalog.IsMet(52, RookieGrowthCatalog.SubRequestComplete, prestigeOnly),
+            "W59 switch 0: Reputation 100 goal reads Honor");
+        ServerRates.Install(ServerRatesSnapshot.Create(
+            [KeyValuePair.Create(Godswar.Server.Game.ReputationFeatures.UsePrestigeKey, 1m)], 2, DateTimeOffset.UtcNow,
+            "check", "test"));
+        Check.True(!RookieGrowthCatalog.IsMet(52, RookieGrowthCatalog.SubRequestComplete, honorOnly) &&
+                   RookieGrowthCatalog.IsMet(52, RookieGrowthCatalog.SubRequestComplete, prestigeOnly) &&
+                   !RookieGrowthCatalog.IsMet(53, RookieGrowthCatalog.SubRequestComplete, prestigeOnly),
+            "W59 switch 1: Reputation goals read prestige");
+        ServerRates.ResetToDefaults();
+        Check.True(!Godswar.Server.Game.ReputationFeatures.UsePrestige,
+            "W59: reputation.features_use_prestige is off by default");
+        Check.True(Godswar.Server.Game.ReputationFeatures.SpendSql(true).Contains("prestige - @n") &&
+                   Godswar.Server.Game.ReputationFeatures.SpendSql(true).Contains(">= @n") &&
+                   Godswar.Server.Game.ReputationFeatures.SpendSql(false).Contains("medusa_honor_points - @n"),
+            "W59: the spend is one guarded statement on the chosen balance");
+
         var offered = RookieGrowthCatalog.Offered(new HashSet<int> { 1, 130 });
         Check.True(!offered.Contains(1) && !offered.Contains(130) && offered.Contains(2) && offered.Count ==
             RookieGrowthCatalog.Rules.Count - 2, "claimed or deleted entries are not offered again");

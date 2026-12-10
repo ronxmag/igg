@@ -248,6 +248,8 @@ internal sealed partial class PostgresMonsterRewardExtrasStore
         short stackCap,
         CancellationToken cancellationToken)
     {
+        // BAGS-RETAIL: read before the bag rows (one command at a time on this connection).
+        var openSlotsForBag = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
         var occupied = new bool[KitBagProjectionSlots];
         var stacks = new List<LootStack>();
         await using var command = new NpgsqlCommand(
@@ -293,6 +295,8 @@ internal sealed partial class PostgresMonsterRewardExtrasStore
                 }
             }
         }
+        // BAGS-RETAIL: cells on locked bag pages are never free.
+        Godswar.Server.State.KitBagCapacity.MarkLockedCellsOccupied(occupied, openSlotsForBag);
         return new(stacks, occupied);
     }
 

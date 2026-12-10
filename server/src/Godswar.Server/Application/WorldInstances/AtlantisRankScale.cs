@@ -57,8 +57,17 @@ internal static class AtlantisRankScale
         return (uint)Math.Clamp(decimal.Round(value * percent / 100m, 0, MidpointRounding.AwayFromZero), 1m, uint.MaxValue);
     }
 
+    // MONSTER-CURVES: the map-205 HP curve for the rank (at the party-scaled level) on top of the slider.
     public static AtlantisSpawnStats ScaleHp(AtlantisSpawnStats stats, AtlantisMonsterRank rank) =>
-        ScaleHp(stats, HpPercent(rank));
+        CurveHp(ScaleHp(stats, HpPercent(rank)), rank);
+
+    internal static AtlantisSpawnStats CurveHp(AtlantisSpawnStats stats, AtlantisMonsterRank rank) =>
+        stats with
+        {
+            MaximumHealth = Godswar.Server.Application.World.MonsterCurves.Scale(stats.MaximumHealth,
+                Godswar.Server.Application.World.MonsterCurves.Percent(205, Name(rank),
+                    Godswar.Server.Application.World.MonsterCurves.Hp, (int)Math.Clamp(stats.Level, 1u, 10_000u)))
+        };
 
     internal static AtlantisSpawnStats ScaleHp(AtlantisSpawnStats stats, decimal percent) =>
         stats with { MaximumHealth = Scale(stats.MaximumHealth, percent) };
@@ -83,5 +92,14 @@ internal static class AtlantisRankScale
             !TryRankOf(templateKey, out var rank))
             return damage;
         return Scale(damage, DamagePercent(rank));
+    }
+
+    /// <summary>MONSTER-CURVES: the map-205 attack curve (damage of every hit) for the rank at the attacker's level.</summary>
+    public static uint CurveDamage(short mapId, uint objectId, string templateKey, int level, uint damage)
+    {
+        if (mapId != 205 || damage == 0 || AtlantisPetSpawnPolicy.Matches(objectId, templateKey) ||
+            !TryRankOf(templateKey, out var rank))
+            return damage;
+        return Godswar.Server.Application.World.MonsterCurves.ScaleHitDamage(205, Name(rank), level, damage, templateKey);
     }
 }

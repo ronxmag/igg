@@ -23,7 +23,7 @@
         (!q || [t.id, t.name, t.description, t.how, t.npc, t.sub, (t.quests || []).join(" "), (t.rules || []).join(" ")].join(" ").toLowerCase().includes(q)));
       function draw() {
         if (!V) return;
-        info.textContent = V.note + (V.support.available ? " Owned: " + V.titles.filter(t => t.owned).length + " · administrator copies: " + V.expected.length + (V.owned_limit ? " · limit " + V.owned_limit : "") : " " + V.support.reason);
+        info.textContent = V.note + (V.support.available ? " Owned: " + V.titles.filter(t => t.owned).length + " · given by an administrator: " + V.expected.length + (V.owned_limit ? " · limit " + V.owned_limit : "") : " " + V.support.reason);
         GW.clear(left);
         const catBtn = (id, label, n) => h("button", { type: "button", class: "gw-tg-cat" + (cat === id && !sub ? " on" : ""), onclick: () => { cat = id; sub = null; draw(); } }, label, h("span", { class: "gw-dim" }, " " + n));
         left.append(catBtn("all", "All titles", V.titles.length));
@@ -48,11 +48,11 @@
             box, h("div", null,
               h("div", null, h("b", null, t.name), h("span", { class: "gw-dim" }, " #" + t.id + " "), state, t.live ? null : h("span", { class: "gw-chip never" }, "no server award")),
               h("div", null, h("span", { class: "gw-tg-how" }, t.how)),
-              (t.rules && t.rules.length) ? h("div", { class: "gw-dim" }, "Live rule: " + t.rules.join("; ")) : null,
+              (t.rules && t.rules.length) ? h("div", { class: "gw-dim", "data-help": t.rules.join("\n") }, "How the server awards it: hover for the rule") : null,
               t.bonus ? h("div", { class: "gw-tg-bonus" }, "Bonus: " + t.bonus) : null,
               h("div", { class: "gw-dim" }, [t.npc ? "Awarder: " + t.npc : null, t.quests ? "Quests: " + t.quests.join(", ") : null,
                 t.items ? "Items: " + t.items.join(", ") : null, t.switch ? "Needs " + t.switch : null, t.note || null, t.grant_note || null,
-                !t.grantable ? "Not in the administrator-grant catalogue: cannot be granted here." : null, t.source ? "Source: " + t.source : null].filter(Boolean).join(" · ")),
+                !t.grantable && V.support.available ? "The game cannot grant this title from the editor." : null].filter(Boolean).join(" · ")),
               t.description ? h("div", { class: "gw-dim gw-tg-desc" }, t.description) : null)));
         }
         drawBar();
@@ -66,12 +66,12 @@
           h("button", { type: "button", class: "gw-btnx small", disabled: !rows.length || null, onclick: () => { rows.forEach(t => picked.add(t.id)); draw(); } }, "Tick all shown (" + rows.length + ")"),
           h("button", { type: "button", class: "gw-btnx small", disabled: !picked.size || null, onclick: () => { picked = new Set(); draw(); } }, "Clear"),
           h("button", { type: "button", class: "gw-btnx", disabled: busy || !add.length || null, onclick: () => write(add, []) }, "Grant " + add.length),
-          h("button", { type: "button", class: "gw-btnx danger", disabled: busy || !rem.length || null, onclick: () => write([], rem) }, "Revoke " + rem.length + " administrator copies"));
+          h("button", { type: "button", class: "gw-btnx danger", disabled: busy || !rem.length || null, onclick: () => write([], rem) }, "Take back " + rem.length + " given title" + (rem.length === 1 ? "" : "s")));
       }
       async function write(add, remove) {
         if (busy || !V) return;
         const names = ids => ids.map(id => (V.titles.find(t => t.id === id) || {}).name || "#" + id);
-        const ok = await GW.confirm({ title: add.length ? "Grant titles?" : "Revoke administrator copies?",
+        const ok = await GW.confirm({ title: add.length ? "Grant titles?" : "Take back the given titles?",
           message: (add.length ? "Grant " + add.length + ": " + names(add).join(", ") : "Revoke " + remove.length + ": " + names(remove).join(", ")) +
             "\n\nEarned titles stay owned. The character must be logged out; it applies at next login. A backup is kept (Undo in the change log).", ok: add.length ? "Grant" : "Revoke", danger: !add.length });
         if (!ok || active !== session) return;

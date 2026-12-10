@@ -195,7 +195,7 @@ internal sealed partial class PostgresCharacterLifecycleCommandExecutor
                 'active',
                 @lifecycleVersion
             )
-            ON CONFLICT (lower(name)) WHERE lifecycle_state = 'active' DO NOTHING
+            ON CONFLICT (lower(name)) WHERE lifecycle_state = 'active' AND name_released_at IS NULL DO NOTHING
             RETURNING id;
             """,
             connection,

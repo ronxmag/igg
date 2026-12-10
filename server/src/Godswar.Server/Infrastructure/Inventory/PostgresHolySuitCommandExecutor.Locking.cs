@@ -63,6 +63,8 @@ internal sealed partial class PostgresHolySuitCommandExecutor
         int characterId,
         CancellationToken cancellationToken)
     {
+        // BAGS-RETAIL: read before the bag rows (one command at a time on this connection).
+        var openSlotsForBag = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
         var occupied = new bool[96];
         var items = new Dictionary<short, LockedInventoryItem>();
         await using var command = CreateCommand(
@@ -116,6 +118,8 @@ internal sealed partial class PostgresHolySuitCommandExecutor
             occupied[slot] = true;
         }
 
+        // BAGS-RETAIL: cells on locked bag pages are never free.
+        Godswar.Server.State.KitBagCapacity.MarkLockedCellsOccupied(occupied, openSlotsForBag);
         var empty = Enumerable.Range(0, occupied.Length)
             .Where(slot => !occupied[slot])
             .Select(static slot => checked((short)slot))
@@ -127,14 +131,17 @@ internal sealed partial class PostgresHolySuitCommandExecutor
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
         int accountId,
+        int characterId,
         RealmId realmId,
         DateOnly usageDay,
         CancellationToken cancellationToken)
     {
+        // MULTICHAR mc3 (migration 256): one daily storage quota per character.
         await using (var create = CreateCommand(
             """
             INSERT INTO public.holy_suit_daily_exp_storage (
                 account_id,
+                character_id,
                 realm_id,
                 usage_day,
                 stored_exp,
@@ -142,18 +149,20 @@ internal sealed partial class PostgresHolySuitCommandExecutor
             )
             VALUES (
                 @accountId,
+                @characterId,
                 @realmId,
                 @usageDay,
                 0,
                 0
             )
-            ON CONFLICT (account_id, realm_id, usage_day)
+            ON CONFLICT (character_id, realm_id, usage_day)
             DO NOTHING;
             """,
             connection,
             transaction))
         {
             create.Parameters.AddWithValue("accountId", accountId);
+            create.Parameters.AddWithValue("characterId", characterId);
             create.Parameters.AddWithValue("realmId", realmId.Value);
             create.Parameters.AddWithValue("usageDay", usageDay);
             await create.ExecuteNonQueryAsync(cancellationToken);
@@ -163,14 +172,14 @@ internal sealed partial class PostgresHolySuitCommandExecutor
             """
             SELECT usage_day, stored_exp
             FROM public.holy_suit_daily_exp_storage
-            WHERE account_id = @accountId
+            WHERE character_id = @characterId
               AND realm_id = @realmId
               AND usage_day = @usageDay
             FOR UPDATE;
             """,
             connection,
             transaction);
-        command.Parameters.AddWithValue("accountId", accountId);
+        command.Parameters.AddWithValue("characterId", characterId);
         command.Parameters.AddWithValue("realmId", realmId.Value);
         command.Parameters.AddWithValue("usageDay", usageDay);
         await using var reader =

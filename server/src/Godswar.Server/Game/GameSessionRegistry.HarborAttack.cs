@@ -309,13 +309,16 @@ internal sealed partial class GameSessionRegistry
                         // BAY2: freeze the clearance EXP once, settle it now (retried by later ticks).
                         var rewardRun = FreezeHarborAttackReward(runtime, admission.ReservationId,
                             admission.StartedAt, members,
-                            completed ? "completed" : terminated ? "terminated" : "deadline", endStartedAt);
+                            completed ? "completed" : terminated ? "terminated" : "deadline", endStartedAt,
+                            [.. admission.Entrants]); // LEAVE-FORFEIT: names the entrants not paid
                         var ending = BeginInstanceRunEnd(instanceId,
                             InstanceRunKind.HarborAttack, "HarborAttack",
                             runtime.MapId,
                             checked((ushort)HarborAttackClientSceneId(runtime.MapId)),
                             admission.DailyLimit, HarborAttackScore(instanceId),
-                            endStartedAt);
+                            endStartedAt,
+                            // Timed out (no completion, no vote): the client's RepFail line (lead 26 Nov).
+                            succeeded: terminated);
                         if (members.Length != 0)
                         {
                             await PublishInstanceRunEndAsync(
@@ -441,7 +444,7 @@ internal sealed partial class GameSessionRegistry
                         0,
                         0,
                         5,
-                        admission.DailyLimit));
+                        PacketBuilder.RepetitionRosterCapacity)); // PARTY-FIXES
                 }
                 if (previous?.InstanceId != stamp.InstanceId ||
                     previous.Roster != signature)

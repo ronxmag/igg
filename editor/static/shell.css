@@ -57,7 +57,7 @@ a { color: #6bccfe; }
 /* ---------- page parts */
 .gw-pagehead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: -34px 0 18px; }
 .gw-pagehead h1 { margin: 0; font: 700 18px var(--gw-font); color: var(--gw-title); }
-.gw-pagehead .gw-dim { font-size: 11px; }
+.gw-pagehead .gw-dim { font-size: 11px; flex-basis: 100%; }      /* the description always sits under the heading */
 .gw-win { position: relative; margin-bottom: 50px; padding: 14px 20px 8px; }
 .gw-win > .gw-wtitle { top: -33px; }
 .gw-sub { margin: 0 0 10px; }
@@ -86,3 +86,41 @@ a { color: #6bccfe; }
   .gw-lib { grid-template-columns: 1fr; height: auto; }
   .gw-lib-main { height: 70vh; }
 }
+
+/* sidebar groups (editor overhaul, Phase 1): folded groups, small headings, one-line sub-page links */
+.gw-nav-g { margin: 2px 0; }
+.gw-nav-group { display: flex; align-items: center; gap: 6px; width: 100%; margin: 6px 0 2px; padding: 4px 6px; border: 1px solid transparent;
+  border-radius: 3px; background: none; color: #cfe3ee; font: inherit; font-size: 12px; font-weight: 600; letter-spacing: .3px; text-align: left; cursor: pointer; }
+.gw-nav-group:hover, .gw-nav-group:focus-visible { background: #0f2a38; border-color: #2e6a88; outline: none; }
+.gw-nav-caret { width: 10px; color: #8aa3b0; }
+.gw-nav-g > .gw-nav-list { display: none; padding-left: 8px; border-left: 1px solid #1d4256; margin-left: 9px; }
+.gw-nav-g.open > .gw-nav-list { display: block; }
+.gw-nav-sub { color: #8aa3b0; font-size: 10px; text-transform: uppercase; letter-spacing: .5px; margin: 6px 6px 2px; }
+.gw-nav.gw-nav-link .gw-icon { width: 24px; height: 24px; }
+.gw-savemode { display: inline-flex; gap: 4px; align-items: center; }
+.gw-savemode select, .gw-savemode input { font: inherit; font-size: 12px; }
+.gw-savemode.armed select { outline: 2px solid #ffb36b; }
+.gw-status.warn { color: #ffb36b; }
+.gw-sys-h { grid-column: 1 / -1; margin: 10px 0 2px; font-size: 13px; color: #ffe066; }
+#gw-staged.gw-staged-bad { border-color: #ff8a80; color: #ff8a80; }
+.gw-pagetabs { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-end; margin: -8px 0 14px; padding-bottom: 0; border-bottom: 1px solid #2e5468; }
+.gw-nav-dot { width: 6px; height: 6px; margin: 0 6px 0 4px; border-radius: 50%; background: #3d6b86; flex: none; }
+.gw-nav.on .gw-nav-dot { background: #ffe066; }
+#gw-staged { text-decoration: none; }
+.gw-pagetabs a.gw-tabx { text-decoration: none; display: inline-flex; align-items: center; }
+
+/* The window frame image is 80px tall but the border is 44px: keep the first line of text below the frame's inner
+   line (review: text was struck through on Home, Dungeon entries, Calendar, Pets ...). */
+.gw-frame-normalwindow { padding-top: 40px; }
+.gw-frame-normalwindow.gw-win { padding-top: 40px; }
+.gw-frame-normalwindow:not(.gw-win) { padding-left: 10px; padding-right: 10px; }   /* the frame's side art covered the first letters */
+/* the status line carries the Save picker and the kept-back count, so the header stays one row on every page */
+.gw-statusline { display: flex; align-items: center; gap: 10px; height: 24px; }
+.gw-statusline .gw-status { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gw-statusline .gw-savemode select { height: 19px; padding: 0 4px; font-size: 11px; background: #050d12; color: #fff; border: 1px solid #2e5468; border-radius: 3px; }
+.gw-statusline .gw-savemode input { height: 19px; font-size: 11px; }
+.gw-staged { font-size: 11px; color: #ffe066; text-decoration: none; white-space: nowrap; }
+.gw-staged.gw-staged-bad { color: #ff8a80; }
+.gw-top { flex-wrap: nowrap; }
+.gw-top .gw-badge { overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.gw-savemode-l { color: #8aa3b0; font-size: 11px; margin-right: 4px; }

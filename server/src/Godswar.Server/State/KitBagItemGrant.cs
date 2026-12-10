@@ -22,7 +22,8 @@ internal sealed record KitBagItemGrantResult(
 
 internal static class KitBagItemGrantPlanner
 {
-    public const int SlotCount = 96;
+    /// <summary>All 96 addressable cells. Pickers use <see cref="KitBagCapacity.OpenSlots(int)"/> (BAGS-RETAIL).</summary>
+    public const int SlotCount = KitBagCapacity.TotalSlots;
     public const int MaximumQuantity = 999;
 
     public static bool TryAdd(
@@ -31,7 +32,8 @@ internal static class KitBagItemGrantPlanner
         int quantity,
         short stackCap,
         short bound,
-        out string updatedKitBag)
+        out string updatedKitBag,
+        int openSlots) // BAGS-RETAIL: only the open bag pages take items
     {
         if (itemId == 0)
         {
@@ -53,7 +55,10 @@ internal static class KitBagItemGrantPlanner
             throw new ArgumentOutOfRangeException(nameof(bound));
         }
 
-        var slots = Enumerable.Range(0, SlotCount)
+        // ITEM-STACKS: never a stack above 99; top up only rows that are the same stack (ItemStackRule).
+        stackCap = ItemStackRule.ClampCap(stackCap);
+        var fresh = CompactItemEntry.Parse($"[{itemId},,,,,,1,1,{bound},1,0]");
+        var slots = Enumerable.Range(0, Math.Clamp(openSlots, 0, SlotCount))
             .Select(slot => KitBagSlots.GetItem(kitBag, slot))
             .ToArray();
         long capacity = 0;
@@ -63,7 +68,7 @@ internal static class KitBagItemGrantPlanner
             {
                 capacity += stackCap;
             }
-            else if (item.Id == itemId && item.Bound == bound)
+            else if (stackCap > 1 && ItemStackRule.CanMerge(item, fresh))
             {
                 capacity += Math.Max(0, stackCap - item.Stack);
             }
@@ -80,7 +85,7 @@ internal static class KitBagItemGrantPlanner
         for (var slot = 0; slot < slots.Length && remaining > 0; slot++)
         {
             var item = slots[slot];
-            if (item.IsEmpty || item.Id != itemId || item.Bound != bound || item.Stack >= stackCap)
+            if (stackCap <= 1 || !ItemStackRule.CanMerge(item, fresh) || item.Stack >= stackCap)
             {
                 continue;
             }

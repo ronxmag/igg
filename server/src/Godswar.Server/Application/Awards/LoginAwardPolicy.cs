@@ -241,9 +241,14 @@ internal static class PrizeChestPolicy
     public const string KindGold = "gold";
     public const string KindBindingGold = "binding_gold";
 
+    /// <summary>MAIL-PARCEL step C: a posted item instance (prize_chest_entries.item_instance_id, location 5).</summary>
+    public const string KindMailItem = "mail_item";
+
+    public static bool IsItemKind(string kind) => kind is KindItem or KindMailItem;
+
     /// <summary>The cells the client draws: the oldest 40 item rows in id order.</summary>
     public static IReadOnlyList<PrizeChestEntry> VisibleItems(IEnumerable<PrizeChestEntry> pending) =>
-        pending.Where(static entry => entry.Kind == KindItem).OrderBy(static entry => entry.Id)
+        pending.Where(static entry => IsItemKind(entry.Kind)).OrderBy(static entry => entry.Id)
             .Take(VisibleCells).ToArray();
 
     /// <summary>The "B-Gold:" box of the award tab (MSG_STORAGE +4 in award mode), capped at int.MaxValue.</summary>

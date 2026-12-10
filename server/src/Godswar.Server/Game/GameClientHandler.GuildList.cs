@@ -12,7 +12,9 @@ namespace Godswar.Server.Game;
 /// rest of the window this answer does not depend on the character having a
 /// guild - the list is how a guildless player finds one - so it is sent on every
 /// guild-window request and on the registrar's dialog, beside the guild's own
-/// records.
+/// records. GUILD-LIST (8 Dec 2026): it is also pushed on every EnterUiReady,
+/// because the client's G hotkey opens the window without sending 10179 and
+/// the request it does send goes out at most once per session.
 /// </remarks>
 internal sealed partial class GameClientHandler
 {

@@ -169,5 +169,6 @@ internal sealed partial record PetDurableReceipt
     private bool MatchesPetManagerUtility() =>
         Status is >= PetDurableReceiptStatus.PetGrowthChecked and
                 <= PetDurableReceiptStatus.PetManagerConcurrentConflict or
-            PetDurableReceiptStatus.PetManagerGenderPetUnbound;
+            PetDurableReceiptStatus.PetManagerGenderPetUnbound or
+            PetDurableReceiptStatus.PetWardrobeJadeTraded; // WARDROBE-JADES
 }

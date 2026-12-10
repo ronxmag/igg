@@ -98,6 +98,14 @@ CREATE OR REPLACE VIEW signup.public_rankings WITH (security_barrier = true) AS
     AND NOT EXISTS (SELECT 1 FROM public.accounts a WHERE a.id = character_base.account_id AND a.status = 2);
 SELECT format('GRANT SELECT ON signup.public_rankings TO %I', :'role') \gexec
 
+-- Launcher 1.1.0 (the admin ml8): the "Start another window" button shows only while the server allows several game windows
+-- per account. Only these two switches of public.server_rates, nothing else (no other rate, no account data).
+CREATE OR REPLACE VIEW signup.public_launcher_status WITH (security_barrier = true) AS
+  SELECT rate_key::text AS rate_key, value::numeric AS value
+  FROM public.server_rates
+  WHERE rate_key IN ('account.multi_login', 'account.multi_login_max_sessions');
+SELECT format('GRANT SELECT ON signup.public_launcher_status TO %I', :'role') \gexec
+
 -- Show the result.
 \set QUIET off
 SELECT grantee, table_schema || '.' || table_name AS "table", privilege_type, string_agg(column_name, ', ' ORDER BY column_name) AS columns

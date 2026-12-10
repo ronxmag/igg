@@ -291,6 +291,8 @@ internal sealed partial class GameClientHandler
         if (rewardItem != 0) await RefreshAfterEventsNpcAsync([((int)rewardItem, 1)], cancellationToken);
 
         var items = rewardItem != 0 ? new List<(uint ItemId, int Quantity)> { (rewardItem, 1) } : null;
+        // EXP-GAIN-MSG: "Obtain exp:N" for the EXP really added (the committed total is on the character; reloaded above when an item was paid).
+        await SendExperienceGainMessageAsync(progression?.ExperienceGained ?? 0, "PetDispatch", cancellationToken, progression?.TalentExperienceGained ?? 0);
         await SendInfoLineAsync($"{name} completed quest {quest.QuestId} and came back to you.", InfoTabQuest, cancellationToken);
         await SendInfoLineAsync(QuestRewardLine(progression?.ExperienceGained ?? 0, payout.TalentPoints, paidSilver, paidGold,
             items, reachedLevel), InfoTabQuest, cancellationToken);

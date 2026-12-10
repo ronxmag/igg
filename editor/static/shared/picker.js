@@ -3,6 +3,10 @@
    GW.pick(type, opts)       -> Promise<id | null>: the same grid in a big window; click selects, double-click picks
    GW.pickMany(type, opts)   -> Promise<rows | null>: the same grid; click ticks and unticks, ticks survive searching
    GW.idField(type, value, opts) -> an inline field: icon + English name + "Pick..." button
+   Shared item grid for the loot / quest / drop pages (editor overhaul, P1): GW.grid also takes
+     subset: ids to show (e.g. every droppable item), extra: Map id -> {sub, badge, search} (second line, a corner
+     badge, extra search words), facets: [{key, label, values: [[value, text]], test(row, value), help}] (one select
+     each in the filter bar; "" = any) and returns setSubset(ids, extra), setFacet(key, value), shownRows().
    Every entry is listed (no "top N"): the rows come from /api/m/catalog/<type> once, filtering is in memory and
    only the visible tiles are in the DOM, so thousands of items stay fast. */
 (function () {
@@ -43,6 +47,18 @@
   // opts: {type, value, onSelect(row), onPick(row), group, filter(row)->bool, height, pickMode, allowNone}
   GW.grid = function (opts) {
     const o = Object.assign({}, opts);
+    let subset = o.subset ? new Set(Array.from(o.subset, String)) : null;
+    let extra = o.extra || null;
+    const facetVal = {}, facetSel = {};
+    const facetBox = h("span", { class: "gw-pk-facets" + ((o.facets || []).length ? "" : " hidden") });
+    for (const f of o.facets || []) {
+      facetVal[f.key] = f.value !== undefined ? String(f.value) : "";
+      const sel = h("select", { "aria-label": f.label, "data-help": f.help || null, "data-facet": f.key },
+        [["", f.any || ("any " + f.label.toLowerCase())]].concat(f.values).map(([v, t]) => h("option", { value: String(v), selected: String(v) === facetVal[f.key] ? "" : null }, t)));
+      facetSel[f.key] = sel;
+      sel.addEventListener("change", () => { facetVal[f.key] = sel.value; applyFilter(); if (o.onFacet) o.onFacet(f.key, sel.value); });
+      facetBox.append(h("label", { class: "gw-pk-facet" }, f.label + " ", sel));
+    }
     const S = { ix: null, rows: [], shown: [], group: o.group || "", cat: "", classes: new Set(), lvmin: "", lvmax: "", q: "",
       deadStatus: "", hideNoClient: false, hideNoServer: false, groupVariants: true, sel: o.value !== undefined && o.value !== null ? String(o.value) : null, pool: [] };
     const tabs = h("div", { class: "gw-pk-tabs", role: "tablist" });
@@ -84,7 +100,7 @@
     if (o.height) view.style.height = o.height;
     const el = h("div", { class: "gw-pk gw-text" },
       tabs,
-      h("div", { class: "gw-pk-bar" }, search, catSel, deadSel, classBox, lvBox, flagBox, grouping, count),
+      h("div", { class: "gw-pk-bar" }, search, catSel, deadSel, facetBox, classBox, lvBox, flagBox, grouping, count),
       variantBox, view);
 
     let raf = 0;
@@ -94,7 +110,10 @@
       const toks = S.q.toLowerCase().split(/\s+/).filter(Boolean);
       const a = S.lvmin === "" ? null : Number(S.lvmin), b = S.lvmax === "" ? null : Number(S.lvmax);
       const out = [];
+      const facets = (o.facets || []).filter(f => facetVal[f.key] !== "");
       for (const r of S.rows) {
+        if (subset && !subset.has(String(r.id))) continue;
+        if (facets.length && !facets.every(f => f.test(r, facetVal[f.key]))) continue;
         if (S.group && r.group !== S.group) continue;
         if (S.cat && r.cat !== S.cat) continue;
         if (o.filter && !o.filter(r)) continue;
@@ -108,7 +127,7 @@
         if (S.classes.size && r.classes && r.classes.length && !r.classes.some(c => S.classes.has(c))) continue;
         if (a !== null && (r.minlv === null || r.minlv === undefined || r.minlv < a)) continue;
         if (b !== null && (r.minlv === null || r.minlv === undefined || r.minlv > b)) continue;
-        if (toks.length) { const s = searchKey(r); if (!toks.every(t => s.includes(t))) continue; }
+        if (toks.length) { const x = extra && extra.get(String(r.id)); const s = searchKey(r) + (x && x.search ? " " + String(x.search).toLowerCase() : ""); if (!toks.every(t => s.includes(t))) continue; }
         out.push(r);
       }
       if (toks.length === 1 && !/^\d+$/.test(toks[0])) {
@@ -118,7 +137,8 @@
       if (S.sel !== null && !out.some(r => String(r.id) === S.sel)) { S.sel = null; if (o.onClear) o.onClear(); }
       S.shown = S.groupVariants && S.ix && S.ix.type === "item" ? GW.groupVariantRows(out, S.ix.families, S.sel) : out;
       activeGroup = null; variantBox.classList.add("hidden");
-      count.textContent = (S.shown.length !== out.length ? GW.fmt(S.shown.length) + " entries · " : "") + GW.fmt(out.length) + " of " + GW.fmt(S.rows.length) + " " + (S.ix ? S.ix.title.toLowerCase() : "");
+      const total = subset ? S.rows.filter(r => subset.has(String(r.id))).length : S.rows.length;
+      count.textContent = (S.shown.length !== out.length ? GW.fmt(S.shown.length) + " entries · " : "") + GW.fmt(out.length) + " of " + GW.fmt(total) + " " + (S.ix ? S.ix.title.toLowerCase() : "");
       view.scrollTop = 0;
       draw();
     }
@@ -143,7 +163,10 @@
       const nm = t.children[1];
       nm.textContent = r.name || "(no name)";
       nm.style.color = r.color ? (/^suit(\d)/.test(r.color) ? GW.suitColor(Number(r.color.slice(4))) : r.color === "green" ? "var(--gw-green-textcolor)" : "var(--gw-" + r.color + ")") : "";
-      t.children[2].textContent = r.sub || ("#" + r.id);
+      const x = extra && extra.get(String(r.id));
+      t.children[2].textContent = (x && x.sub) || r.sub || ("#" + r.id);
+      if (x && x.badge) { if (!t._badge) { t._badge = h("span", { class: "gw-pk-badge" }); t.append(t._badge); } t._badge.textContent = x.badge; t._badge.style.display = ""; }
+      else if (t._badge) t._badge.style.display = "none";
       const f = r.flags || "";
       t.classList.toggle("noclient", /\bnoclient\b/.test(f));
       t.classList.toggle("noserver", /\bnoserver\b/.test(f));
@@ -236,7 +259,7 @@
     }
     function buildCats() {
       const cats = new Map();
-      for (const r of S.rows) if (r.cat && (!S.group || r.group === S.group)) cats.set(r.cat, (cats.get(r.cat) || 0) + 1);
+      for (const r of S.rows) if (r.cat && (!subset || subset.has(String(r.id))) && (!S.group || r.group === S.group)) cats.set(r.cat, (cats.get(r.cat) || 0) + 1);
       GW.clear(catSel);
       if (cats.size < 2 || cats.size > 400) { catSel.classList.add("hidden"); return; }
       catSel.classList.remove("hidden");
@@ -257,7 +280,7 @@
       GW.clear(flagBox);
       const nc = S.rows.filter(r => /\bnoclient\b/.test(r.flags || "")).length, ns = S.rows.filter(r => /\bnoserver\b/.test(r.flags || "")).length;
       flagBox.classList.toggle("hidden", !(nc || ns));
-      if (nc) flagBox.append(h("label", { class: "gw-pk-flag", "data-help": "Entries the server knows but your Origin client does not: giving one shows an empty or broken slot in game." },
+      if (nc) flagBox.append(h("label", { class: "gw-pk-flag", "data-help": "Entries the server knows but the shipped game client does not: giving one shows an empty or broken slot in game." },
         h("input", { type: "checkbox", onchange: e => { S.hideNoClient = e.target.checked; applyFilter(); } }), " hide " + nc + " not in your client"));
       if (ns) flagBox.append(h("label", { class: "gw-pk-flag", "data-help": "Entries your client has but the server's templates do not: the server cannot create them." },
         h("input", { type: "checkbox", onchange: e => { S.hideNoServer = e.target.checked; applyFilter(); } }), " hide " + ns + " the server cannot create"));
@@ -282,7 +305,7 @@
       try {
         const ix = await GW.catalog.load(type);
         S.ix = ix; S.rows = ix.rows;
-        deadSel.classList.toggle("hidden", type !== "item");
+        deadSel.classList.toggle("hidden", type !== "item" || !!o.noDeadFilter);
         if (!keep) { S.deadStatus = ""; deadSel.value = ""; }
         grouping.classList.toggle("hidden", type !== "item" || !(ix.families || []).length);
         if (!keep) { S.group = (o.group && (ix.groups || []).includes(o.group)) ? o.group : ""; S.cat = ""; S.classes.clear(); }
@@ -291,7 +314,10 @@
     }
     setType(o.type);
     function refreshTicks() { for (const t of S.pool) t._selv = null; for (const t of S.pool) if (t._row) t.classList.toggle("sel", isSelected(t._row)); draw(); if (o.onTicks) o.onTicks(Array.from(multi.values())); }
-    return { el, setType, focus: () => search.focus(), selected: () => S.ix && S.sel !== null ? S.ix.byId.get(S.sel) : null, redraw: schedule,
+    return { el, setType, focus: () => search.focus(),
+      setSubset: (ids, ex) => { subset = ids ? new Set(Array.from(ids, String)) : null; if (ex !== undefined) extra = ex; for (const t of S.pool) t._row = null; if (S.ix) { buildCats(); applyFilter(); } },
+      setFacet: (key, v) => { facetVal[key] = v === null || v === undefined ? "" : String(v); if (facetSel[key]) facetSel[key].value = facetVal[key]; if (S.ix) applyFilter(); },
+      shownRows: () => S.shown.slice(), selected: () => S.ix && S.sel !== null ? S.ix.byId.get(S.sel) : null, redraw: schedule,
       ticked: () => Array.from(multi ? multi.values() : []),
       clearTicks: () => { multi.clear(); refreshTicks(); },
       tickShown: () => {

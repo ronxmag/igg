@@ -114,13 +114,31 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        if (TitanIslesPolicy.IsTitanKind(join.Kind) && TitanIslesPolicy.IsOpen && !_titanIslesManifest) // ENDGAME
+        {
+            await _session.SendAsync(PacketBuilder.ServerNote(TitanIslesPolicy.RelogNote), cancellationToken,
+                "MemberEntryTitanIslesRelog");
+            return;
+        }
+
+        if (HemlockIslePolicy.IsHemlockKind(join.Kind) && HemlockIslePolicy.IsOpen && !_hemlockIsleManifest) // HEMLOCK
+        {
+            await _session.SendAsync(PacketBuilder.ServerNote(HemlockIslePolicy.RelogNote), cancellationToken,
+                "MemberEntryHemlockIsleRelog");
+            return;
+        }
+
         if (TrainingGroundPolicy.IsTrainingGroundKind(join.Kind) && // TRAINING / WARRIOR (F-51)
             !InstanceEntrySwitches.IsOpen(join.Kind))
         {
             await _session.SendAsync(
                 PacketBuilder.ServerNote(join.Kind == InstanceCallerEntryKind.TrainingGround
                     ? InstanceEntrySwitches.TrainingGroundClosedNote
-                    : InstanceEntrySwitches.WarriorTrainingClosedNote),
+                    : TitanIslesPolicy.IsTitanKind(join.Kind) // ENDGAME
+                        ? TitanIslesPolicy.ClosedNote
+                        : HemlockIslePolicy.IsHemlockKind(join.Kind) // HEMLOCK
+                            ? HemlockIslePolicy.ClosedNote
+                            : InstanceEntrySwitches.WarriorTrainingClosedNote),
                 cancellationToken,
                 "MemberEntryInstanceClosed");
             return;

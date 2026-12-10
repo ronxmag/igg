@@ -3,13 +3,19 @@
 No schema creation: a missing table disables the page until the server release creates it.
 All mutations use the normal backup/audit/Undo engine and a table-version guard.
 """
+import re
+
 from . import common, world as W, _monster_sections as S
 from .common import Bad, NotFound, lit
 
 POLICIES = {
-    'drop': {'module': 'drop_tiers', 'title': 'Drop tiers', 'table': 'drop_tier_overrides',
+    'drop': {'module': 'drop_tiers', 'title': 'Map drop rules', 'table': 'drop_tier_overrides',
+             'description': 'The chance that a kill drops anything at all, per map and monster rank (normal, elite, boss). '
+                            'What each rank drops on a map: Drop browser > By map.',
              'tiers': ['normal', 'elite', 'boss'], 'columns': ['any_drop_basis_points'], 'order': 62},
     'respawn': {'module': 'respawn_tiers', 'title': 'Respawn tiers', 'table': 'respawn_tier_overrides',
+                'description': 'How fast normal and elite monsters come back after they die, on one map or on all maps, with a timeline '
+                               'you can play. Bosses keep their own timers.',
                 'tiers': ['normal', 'elite'], 'columns': ['minimum_seconds', 'maximum_seconds'], 'order': 63},
 }
 
@@ -62,7 +68,7 @@ SPAWN_SOURCES = [
                                   "ON p.family = 'monsters' AND p.revision = d.revision"),
     ("gm_monster_spawns", "SELECT g.map_id, g.template_key FROM gm_monster_spawns g WHERE g.enabled"),
 ]
-DEFAULTS = {'drop': 'no gate: every kill rolls its own loot rules', 'respawn': "each spawn's own respawn interval"}
+DEFAULTS = {'drop': 'no gate: every kill rolls its own loot rules', 'respawn': "the game's default: 10 seconds (a few monsters have their own timer)"}
 
 
 def map_facts(ctx):
@@ -118,6 +124,8 @@ def overview(ctx, kind):
         mid = row['map_id']
         row['map_name'] = 'All maps' if mid == -1 else names.get(mid) or 'Map #%s' % mid
         row['section'] = 'all' if mid == -1 else S.section_of(mid)
+        if row.get('note'):
+            row['note'] = re.sub(r"^[A-Z0-9]+(?:-[A-Z0-9]+)*\s+\d{4}-\d{2}-\d{2}:\s*", "", common.plain_note(row['note']))   # no bookkeeping
     keyed = {(int(r['map_id']), r['tier']): r for r in rows}
     for m in maps:
         eff = {}
@@ -182,8 +190,9 @@ def mutate(ctx, kind, delete=False):
 
 def register(kind):
     p = policy(kind)
-    module = common.module(p['module'], p['title'], order=p['order'], status='ready', needs_character=False,
-                           description='Per-map or all-map %s overrides. Save, Undo and reload game data.' % kind)
+    module = common.module(p['module'], p['title'], icon={'sprite': 1063 if kind == 'drop' else 696}, order=p['order'],
+                           status='ready', needs_character=False,
+                           description=p.get('description') or 'Per-map or all-map %s overrides. Save, Undo and reload game data.' % kind)
     module.get('overview')(lambda ctx: overview(ctx, kind))
     module.post('save')(lambda ctx: mutate(ctx, kind))
     module.post('delete')(lambda ctx: mutate(ctx, kind, delete=True))

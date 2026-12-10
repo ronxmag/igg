@@ -93,6 +93,7 @@ internal sealed partial class GameClientHandler
         await RefreshNearbyWorldObjectsAsync("walk", cancellationToken);
         await RecordQuestExplorationAsync(cancellationToken);
         await UpdateNorthSafeZoneLineAsync(cancellationToken); // FINALISE2 F-08
+        await UpdateFactionPvpProjectionAsync(cancellationToken); // FACTION-PVP: PK byte at safe-area edges
         await PublishPartyPositionRefreshAsync(cancellationToken);
         await PersistCharacterPositionAsync(force: false, cancellationToken);
 
@@ -295,7 +296,7 @@ internal sealed partial class GameClientHandler
         // settlement rules are proven.
         await RestoreEntryStateAsync(cancellationToken);
         ReviveTrace.Log($"REVIVE-AFTER-RESTORE map={_character.CurrentMap} pos={_character.PositionX:F2},{_character.PositionZ:F2} hp={_character.CurrentHp}/{_character.MaxHp}");
-        await HandleEnterGameAsync(cancellationToken);
+        await HandleEnterGameAsync(null, cancellationToken); // MULTICHAR: revival re-entry keeps the selection
         ReviveTrace.Log($"REVIVE-AFTER-ENTER map={_character.CurrentMap} pos={_character.PositionX:F2},{_character.PositionZ:F2} hp={_character.CurrentHp}/{_character.MaxHp}");
         Console.WriteLine(
             $"[revive] free revival character={_character.Name} request-object={request.PlayerObjectId} requested-type={request.ReviveType} map={previousMap}->{_character.CurrentMap} hp={_character.CurrentHp}/{_character.MaxHp} mp={_character.CurrentMp}/{_character.MaxMp}");

@@ -46,7 +46,7 @@ internal static partial class PacketBuilder
         return EnterStart(character).Part1;
     }
 
-    public static byte[] EnterMain(GameCharacter character)
+    public static byte[] EnterMain(GameCharacter character, bool includeToolCell = false)
     {
         var header = CreateEnterPart1Header(character);
         var continuation = ReferencePackets.EnterPart2Unknown;
@@ -59,7 +59,7 @@ internal static partial class PacketBuilder
 
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(0, 2), (ushort)packet.Length);
         BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(2, 2), EnterMainOpcode);
-        PatchEnterEquipment(packet, character);
+        PatchEnterEquipment(packet, character, includeToolCell);
         return packet;
     }
 
@@ -164,7 +164,7 @@ internal static partial class PacketBuilder
     {
         return string.Join(
             ",",
-            EquipmentItemsBySlot(character)
+            EquipmentItemsBySlot(character, includeToolCell: true) // log line: the whole server view
                 .Where(entry => !entry.Item.IsEmpty)
                 .Select(entry =>
                 {
@@ -173,9 +173,10 @@ internal static partial class PacketBuilder
                 }));
     }
 
-    private static void PatchEnterEquipment(byte[] packet, GameCharacter character)
+    private static void PatchEnterEquipment(byte[] packet, GameCharacter character, bool includeToolCell = false)
     {
-        var items = EnterEquipmentSlots
+        // WARDROBE-JADES: the Tool cell (slot 13) only for a client that has the Wardrobe Jade items.
+        var items = (includeToolCell ? EnterEquipmentSlots.Append(EquipmentSlots.Create).Order().ToArray() : EnterEquipmentSlots)
             .Select(slot =>
             {
                 var item = EquipmentSlots.GetItem(EquipmentFor(character), character.Profession, slot);

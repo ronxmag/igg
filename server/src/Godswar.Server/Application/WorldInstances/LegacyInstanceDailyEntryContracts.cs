@@ -32,6 +32,8 @@ internal static class LegacyInstanceDailyEntryPolicy
         InstanceCallerEntryKind.HarborAttack => 0,
         InstanceCallerEntryKind.TrainingGround => 0, // TRAINING: IGG acid=166, no paid entry
         _ when WarriorTrainingGroundPolicy.IsWarriorKind(instanceKind) => 0, // WARRIOR (F-51): no paid entry
+        _ when TitanIslesPolicy.IsTitanKind(instanceKind) => 0, // ENDGAME: no paid entry
+        InstanceCallerEntryKind.HemlockIsle => 0, // HEMLOCK: no paid entry
         _ => throw new ArgumentOutOfRangeException(nameof(instanceKind))
     };
 
@@ -46,6 +48,8 @@ internal static class LegacyInstanceDailyEntryPolicy
         InstanceCallerEntryKind.HarborAttack => 1,
         InstanceCallerEntryKind.TrainingGround => 1, // TRAINING: IGG acid=166, one a day
         _ when WarriorTrainingGroundPolicy.IsWarriorKind(instanceKind) => 1, // WARRIOR (F-51): wiki, each ground once a day
+        _ when TitanIslesPolicy.IsTitanKind(instanceKind) => 1, // ENDGAME: each difficulty once a day
+        InstanceCallerEntryKind.HemlockIsle => 1, // HEMLOCK: once a day
         InstanceCallerEntryKind.Wonderland => 1, // FINALISE2 (the admin F-22): NF_EM_T211, once a day before 23:00
         _ => DefaultFreeEntryLimit
     };

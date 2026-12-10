@@ -143,6 +143,12 @@ internal sealed partial class GameClientHandler
     /// item slot and the quantity field. The batch itself is not run here, so the
     /// page has no second step and every later answer is the opening menu again.
     /// </remarks>
+    /// <summary>MAIL-PARCEL: the Parcel Clerk (NpcFunParcel.lua, function 125): the four-box page 100.</summary>
+    private static readonly ScriptedNpcDialogue ParcelClerkDialogue = new(
+        FunctionNumber: Godswar.Server.Application.Npc.ParcelClerk.Function,
+        OpeningMenu: [Godswar.Server.Application.Npc.ParcelClerk.PageSubId],
+        Steps: new Dictionary<int, int[]>());
+
     private static readonly ScriptedNpcDialogue PersonalHelperDialogue = new(
         FunctionNumber: 107,
         OpeningMenu: [100],
@@ -560,6 +566,13 @@ internal sealed partial class GameClientHandler
 
         // W3 Christmas: Santa Claus's gloves, antler model and level claims (season "christmas").
         if (dialogIndex == ChristmasFunction && await TryHandleChristmasAsync(npc, packet, cancellationToken))
+        {
+            return;
+        }
+
+        // MAIL-PARCEL: the Parcel Clerk's boxes and Send (hot rate mail.parcel_clerk).
+        if (dialogIndex == Godswar.Server.Application.Npc.ParcelClerk.Function &&
+            await TryHandleParcelClerkAsync(npc, subId, packet, cancellationToken))
         {
             return;
         }

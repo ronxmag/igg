@@ -30,6 +30,7 @@ internal sealed class LoginClientHandler : IClientHandler
     private readonly TimeSpan _redirectPacing;
     // W6A: what this connection did, for public.session_health. Written once when the connection ends.
     private readonly Godswar.Server.Operations.Health.SessionJourney _journey;
+    private uint? _clientBuild; // ROLELIST-8
 
     /// <summary>
     /// How long SendServer (S2C 7) and the game-server redirect (S2C 10001) each
@@ -203,6 +204,7 @@ internal sealed class LoginClientHandler : IClientHandler
             // stamped releases 4108000 + 2 x channel release). Recorded in session_health.client_build and logged once.
             uint? clientBuild = ClientBuildPolicy.TryRead(payload, out var sentBuild) ? sentBuild : null;
             _journey.ClientBuild = clientBuild;
+            _clientBuild = clientBuild; // ROLELIST-8: carried to the game session with the handoff
             Console.WriteLine("[login] client build=" + ClientBuildPolicy.Describe(clientBuild));
 
             // ROUND3: the Origin login carries its uint32 build at payload +132.
@@ -363,7 +365,8 @@ internal sealed class LoginClientHandler : IClientHandler
                 _selectedRealm?.RealmId.Value ?? LegacyGameLoginHandoff.ProcessRealmId,
                 _session.RemoteEndPoint,
                 lifetime: null,
-                cancellationToken);
+                cancellationToken,
+                _clientBuild);
             if (_selectedRealm is not null)
             {
                 await _session.SendAsync(

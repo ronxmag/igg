@@ -9,7 +9,16 @@ internal enum KitBagItemMoveResultStatus : byte
     Swapped = 2,
     EmptySource = 3,
     StaleSource = 4,
-    StaleDestination = 5
+    StaleDestination = 5,
+
+    /// <summary>ITEM-STACKS: the source merged onto the same stack in the destination (retail Bag::Move).</summary>
+    Stacked = 6,
+
+    /// <summary>
+    /// ITEM-STACKS: the destination is the same stack and already full. Nothing is written (retail Bag::Move and the
+    /// legacy move leave both cells as they are); stored like a rejection so a replay is exact.
+    /// </summary>
+    TargetFull = 7
 }
 
 internal sealed record KitBagItemMoveExecutionReceipt
@@ -127,7 +136,8 @@ internal sealed record KitBagItemMoveExecutionReceipt
     {
         var mutated = status is
             KitBagItemMoveResultStatus.Moved or
-            KitBagItemMoveResultStatus.Swapped;
+            KitBagItemMoveResultStatus.Swapped or
+            KitBagItemMoveResultStatus.Stacked;
         if (mutated != eventId.HasValue ||
             (mutated && (eventId == Guid.Empty || revision <= 0)))
         {
@@ -153,6 +163,13 @@ internal sealed record KitBagItemMoveExecutionReceipt
                 sourceMatches && destinationMatches &&
                 authoritativeSource != "[]" &&
                 authoritativeDestination != "[]",
+            // ITEM-STACKS: a merge, or a full same-item target, also needs the same item on both cells.
+            KitBagItemMoveResultStatus.Stacked or
+                KitBagItemMoveResultStatus.TargetFull =>
+                sourceMatches && destinationMatches &&
+                authoritativeSource != "[]" &&
+                authoritativeDestination != "[]" &&
+                SameItem(authoritativeSource, authoritativeDestination),
             KitBagItemMoveResultStatus.EmptySource =>
                 sourceMatches && authoritativeSource == "[]",
             KitBagItemMoveResultStatus.StaleSource =>
@@ -167,6 +184,23 @@ internal sealed record KitBagItemMoveExecutionReceipt
             throw new ArgumentException(
                 "The item-move receipt states do not match its status.");
         }
+    }
+
+    // ITEM-STACKS: the item id is the first field of a compact state "[id,...]" (Application may not depend on
+    // State.CompactItemEntry). Equal non-empty ids = the same item.
+    private static bool SameItem(string first, string second)
+    {
+        static string ItemId(string state)
+        {
+            var end = state.IndexOfAny([',', ']'], 1);
+            return end > 1 ? state[1..end] : string.Empty;
+        }
+
+        var id = ItemId(first);
+        return id.Length > 0 &&
+            uint.TryParse(id, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var parsed) &&
+            parsed > 0 &&
+            string.Equals(id, ItemId(second), StringComparison.Ordinal);
     }
 
     private static void ValidateCompactState(
@@ -219,7 +253,8 @@ internal sealed record KitBagItemMoveExecutionResult
         }
         var mutation = receipt?.Status is
             KitBagItemMoveResultStatus.Moved or
-            KitBagItemMoveResultStatus.Swapped;
+            KitBagItemMoveResultStatus.Swapped or
+            KitBagItemMoveResultStatus.Stacked;
         if (disposition ==
                 KitBagItemMoveExecutionDisposition.Committed &&
             !mutation)
@@ -246,7 +281,8 @@ internal sealed record KitBagItemMoveExecutionResult
     public bool IsSuccess =>
         Receipt?.Status is (
             KitBagItemMoveResultStatus.Moved or
-            KitBagItemMoveResultStatus.Swapped) &&
+            KitBagItemMoveResultStatus.Swapped or
+            KitBagItemMoveResultStatus.Stacked) &&
         Disposition is (
             KitBagItemMoveExecutionDisposition.Committed or
             KitBagItemMoveExecutionDisposition.Duplicate);

@@ -113,3 +113,9 @@
 .gw-inv-batch-name { flex: 1; min-width: 0; }
 .gw-inv-batch-row input[type=number] { width: 64px; }
 .gw-inv-batch-review { margin: 8px 0; }
+/* CHANGE-ITEM: the "Change item" dialog (plan on the left, tooltip on the right) */
+.gw-mod-inventory.gw-inv-chg { display: grid; grid-template-columns: minmax(280px, 1fr) 320px; gap: 18px; align-items: start; }
+.gw-mod-inventory .gw-inv-chgout { display: flex; flex-direction: column; gap: 6px; }
+.gw-mod-inventory .gw-inv-chgline { display: grid; grid-template-columns: 120px 1fr; gap: 8px; align-items: start; }
+.gw-mod-inventory .gw-inv-chglist { margin: 0; padding-left: 18px; }
+@media (max-width: 760px) { .gw-mod-inventory.gw-inv-chg { grid-template-columns: 1fr; } }

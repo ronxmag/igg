@@ -16,7 +16,11 @@
       const checks=h('div',{class:'mg-stats'}),status=h('p',{role:'status'}),result=h('div');
       const previewButton=h('button',{class:'gw-btnx',type:'button',onclick:()=>preview()},'Preview');
       const applyButton=h('button',{class:'gw-btnx',type:'button',disabled:true,onclick:()=>apply()},'Apply');
-      const controls=[source,mode,target,epic,previewButton];
+      // 26 Nov (the admin): one click for the class's four mount stats (the adder's "Auto best stats" set) on this piece
+      const bestButton=h('button',{class:'gw-btnx small',type:'button','data-help':'Tick the four stats that suit the character\'s class (magic for Priest and Mage, physical for Warrior and Champion), the same set the adder\'s Auto best stats uses, and Set Epic G10 stats. Then Preview and Apply.',
+        onclick:()=>{if(!D||!current){GW.status&&GW.status('Choose a mount gear piece first.','err');return;}epic.checked=true;for(const c of checks.querySelectorAll('input'))c.checked=D.best.includes(c.value);invalidate();
+          GW.status&&GW.status('Best for class: '+D.stats.filter(st=>D.best.includes(st.key)).map(st=>st.name).join(', ')+' for a '+(D.class||'character')+'. Preview, then Apply.','ok');}},'Best for class');
+      const controls=[source,mode,target,epic,previewButton,bestButton];
       function lock(on){busy=on;controls.forEach(c=>c.disabled=on);for(const c of checks.querySelectorAll('input'))c.disabled=on;applyButton.disabled=on||!view||!view.changed||!view.writable;}
       function invalidate(){serial++;view=null;applyButton.disabled=true;GW.clear(result);status.textContent='Preview the current choices before applying.';}
       function keys(){return Array.from(checks.querySelectorAll('input:checked')).map(c=>c.value);}
@@ -57,7 +61,7 @@
           wh.length?h('div',null,h('div',{class:'gw-gearui-dolltitle'},'Mount gear in the warehouse'),GW.gearUI.bag({rows:wh,label:'Box',pages:9,mark:mark(3),onClick:s=>choose(3,s)})):null));
       }
       el.append(slots);
-      el.append(h('div',{class:'mg-controls'},h('label',null,'Source ',source),h('label',null,'Operation ',mode),h('label',null,'Target ',target),h('label',null,epic,' Set Epic G10 stats (replace ordinary stats)')),
+      el.append(h('div',{class:'mg-controls'},h('label',null,'Source ',source),h('label',null,'Operation ',mode),h('label',null,'Target ',target),h('label',null,epic,' Set Epic G10 stats (replace ordinary stats)'),bestButton),
         checks,h('div',{class:'mg-controls'},previewButton,applyButton),status,result);
       async function load(){
         const ticket=++serial;const old=current&&String(current.row.id);lock(true);
@@ -119,7 +123,7 @@
     async function load(){
       try{S=await ctx.api('adder/'+ctx.cid);}catch(e){if(alive)status.textContent=e.message;return;}
       if(!alive)return;
-      GW.clear(fam);fam.append(h('option',{value:''},S.mount&&S.mount.family?'(keep this family)':'choose a family'));
+      GW.clear(fam);fam.append(h('option',{value:''},S.mount&&S.mount.family?'(keep this family)':S.mount&&S.mount.special?'(keep this special mount)':'choose a family'));
       for(const f of S.families)fam.append(h('option',{value:f.id},f.name));
       if(S.mount&&S.mount.family)fam.value=S.mount.family;
       const lv=S.levels.filter(v=>v<=S.character.level);
@@ -142,13 +146,14 @@
           h('td',null,p.stats.map(x=>x.name+' +'+x.display).join(', ')||'-')));
         out.append(h('table',{class:'mg-adder-tbl'},h('tr',null,h('th',null,'Slot'),h('th',null,'Now'),h('th',null,'After'),h('th',null,'Stats')),rows));
         if(v.warnings.length)out.append(h('ul',{class:'tt-bad'},v.warnings.map(w=>h('li',null,w))));
+        out.prepend(h('p',{class:'mg-adder-set'},h('b',null,v.set==='chosen'?'Your chosen stats':(v.set==='magic'?'Magic':'Physical')+' set'),(v.set==='chosen'?'':' for a '+(S&&S.character?S.character.class:''))+': '+(v.stat_names||[]).join(', ')+'.'));
         status.textContent=(v.changed?'Ready to apply.':'Nothing to change.')+' Applies at the next login.';
       }catch(e){if(alive)status.textContent=e.message;}
       finally{if(alive)lock(false);}
     }
     async function apply(){
       if(busy||!view)return;const v=view;
-      if(!await GW.confirm({title:'Set the mount and all five pieces?',message:v.family+' Lv'+v.options.mount_level+', gear Lv'+v.options.gear_level+' Q'+v.options.quality+'/G'+v.options.grade+'. One write with a backup; Undo is in the change log.',ok:'Apply'}))return;
+      if(!await GW.confirm({title:'Set the mount and all five pieces?',message:v.family+' Lv'+(v.pieces&&v.pieces[0]?v.pieces[0].level:v.options.mount_level)+', gear Lv'+(v.pieces&&v.pieces[1]?v.pieces[1].level:v.options.gear_level)+' Q'+v.options.quality+'/G'+v.options.grade+'. One write with a backup; Undo is in the change log.',ok:'Apply'}))return;
       lock(true);
       try{const r=await ctx.api('adder/apply/'+ctx.cid,Object.assign({},v.options,{token:v.token}));if(alive){GW.writeDone(r,'Mount and mount gear set');reset();await load();reloadPieces();}}
       catch(e){if(alive){reset();await GW.writeError(e);}}

@@ -111,7 +111,8 @@ internal sealed partial class GameSessionRegistry
         int PanelValue,
         DateTimeOffset EndedAt,
         TimeSpan Window,
-        Func<bool>? CanLeave);
+        Func<bool>? CanLeave,
+        bool Succeeded = true);
 
     /// <summary>
     /// Enters the shared end-of-run flow for a run that reached a terminal state.
@@ -131,11 +132,12 @@ internal sealed partial class GameSessionRegistry
         int panelValue,
         DateTimeOffset endedAt,
         TimeSpan? window = null,
-        Func<bool>? canLeave = null)
+        Func<bool>? canLeave = null,
+        bool succeeded = true)
     {
         var ending = new InstanceRunEnding(instanceId, kind, dungeon, sourceMapId,
             clientSceneId, dailyEntryLimit, panelValue, endedAt.ToUniversalTime(),
-            window ?? InstanceRunEndDelay, canLeave);
+            window ?? InstanceRunEndDelay, canLeave, succeeded);
         return _instanceRunEndings.GetOrAdd(instanceId, ending);
     }
 
@@ -216,7 +218,7 @@ internal sealed partial class GameSessionRegistry
                 // reasserted before the terminal frames. The native countdown
                 // only opens from that state.
                 packets.Add(PacketBuilder.RepetitionSync(ending.ClientSceneId, 0, 0,
-                    5, ending.DailyEntryLimit));
+                    5, PacketBuilder.RepetitionRosterCapacity)); // PARTY-FIXES
                 if (roster.Length != 0)
                 {
                     packets.Add(PacketBuilder.RepetitionInstanceMembers(roster));
@@ -224,8 +226,10 @@ internal sealed partial class GameSessionRegistry
                 packets.Add(PacketBuilder.RepetitionFightInfo(remaining,
                     ending.PanelValue));
                 packets.Add(PacketBuilder.RepetitionPanelCompletion());
+                // ENDGAME: false = the client's RepFail ("...You have failed, try again next time!") instead of
+                // RepWin; only the Isles of the Titans pass it (an incomplete run), every other dungeon is unchanged.
                 packets.Add(PacketBuilder.RepetitionCompletionState(
-                    ending.ClientSceneId, true));
+                    ending.ClientSceneId, ending.Succeeded));
                 packets.Add(PacketBuilder.RepetitionCountdown(remaining));
                 if (member.Session.TryAdmitExactBatch(packets, out var admitted))
                 {

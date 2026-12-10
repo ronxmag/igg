@@ -110,10 +110,10 @@ internal static class PostgresHolySuitContentIntegrationChecks
 
         int characterId;
         await using (var command = new NpgsqlCommand("""
-            INSERT INTO character_base (
+            INSERT INTO character_base (bag_num,
                 account_id, server_id, name, fighter_job_lv,
                 holy_suit_points)
-            VALUES (@accountId, 1, @name, 70, 99)
+            VALUES (4, @accountId, 1, @name, 70, 99)
             RETURNING id;
             """, connection, transaction))
         {
@@ -142,13 +142,14 @@ internal static class PostgresHolySuitContentIntegrationChecks
             VALUES (@accountId, 'battle_pass', now(), 'integration-test');
 
             INSERT INTO holy_suit_daily_exp_storage (
-                account_id, realm_id, usage_day, stored_exp,
+                account_id, character_id, realm_id, usage_day, stored_exp,
                 operation_count)
-            VALUES (@accountId, 1, (now() AT TIME ZONE 'UTC')::date,
+            VALUES (@accountId, @characterId, 1, (now() AT TIME ZONE 'UTC')::date,
                     100000000, 1);
             """, connection, transaction))
         {
             command.Parameters.AddWithValue("accountId", accountId);
+            command.Parameters.AddWithValue("characterId", characterId); // MULTICHAR mc3
             await command.ExecuteNonQueryAsync();
         }
 
@@ -168,7 +169,7 @@ internal static class PostgresHolySuitContentIntegrationChecks
             SELECT (SELECT holy_suit_points FROM character_base
                     WHERE id = @characterId),
                    (SELECT stored_exp FROM holy_suit_daily_exp_storage
-                    WHERE account_id = @accountId AND realm_id = 1),
+                    WHERE character_id = @characterId AND realm_id = 1),
                    (SELECT count(*) FROM account_entitlements
                     WHERE account_id = @accountId
                       AND entitlement_key = 'battle_pass');

@@ -33,6 +33,35 @@ internal sealed partial class GameClientHandler
                 worldReady);
         }
 
+        BindJoinedWorldSessionRuntime();
+    }
+
+    /// <summary>
+    /// Everything a joined session needs on its registry context besides the
+    /// membership itself: the kill-reward preparer (EXP, loot, quest credit and
+    /// the Atlantis/Bay/Training Ground scores all settle through it), the quest
+    /// PK recorder, the party kill-share receiver, the Bay reward projector and
+    /// the pet runtime. A world join builds a fresh context with none of these,
+    /// so every path that joins a session to a world must call this afterwards
+    /// (RECONNECT: the instance-reconnect join did not, and its kills never
+    /// settled).
+    /// </summary>
+    private void BindJoinedWorldSessionRuntime()
+    {
+        if (_character is null)
+        {
+            throw new InvalidOperationException(
+                "A character is required before binding a world session.");
+        }
+
+        // RECONNECT (W51): the per-session status state must exist before the
+        // world bootstrap publishes this player. A normal instance entry creates
+        // it in the transition (EnsurePlayerStatusState); a reconnect straight
+        // into Medusa did not, so the Medusa-bound spawn publication found no
+        // state and failed closed (ObjectDisposedException in
+        // BoundedReliableEgress at EnterUiReady: the member was kicked).
+        _registry.EnsurePlayerStatusState(_session);
+
         _registry.UpdateSummonedPet(
             _session,
             _characterLoadSnapshot?.Pets.SingleOrDefault(

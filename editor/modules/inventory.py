@@ -194,6 +194,10 @@ def _place_rules(d, loc, slot):
         raise Bad("equipment slot %d is not one the server uses (0-12, 15-20)" % slot)
     if loc == LOC_BAG and not 0 <= slot < BAG_SLOTS:
         raise Bad("bag slots are 0-95 (bags I-IV, 24 each)")
+    if loc == LOC_BAG and slot >= common.open_bag_slots(d):      # BAGS-RETAIL: the database refuses locked pages
+        n = common.open_bag_slots(d)
+        raise Bad("Bag cell %d is on a locked bag page: only %d of %d pages are open (%d cells). Open more pages on the "
+                  "character page or with Parcel Stones in game." % (slot + 1, n // common.BAG_PAGE, common.BAG_PAGES, n))
     if loc == LOC_WH:
         cap = int(b.get("warehouse_capacity") or WH_BOX)
         if not 0 <= slot < WH_BOX * WH_BOXES:
@@ -232,9 +236,7 @@ def _check_item(rb, d, loc, slot, item, override, force=False):
             over.append("quality Q%d is above what your client shows (Q%d)" % (q, max(mq, CLIENT_Q)))
         if g > max(mg, CLIENT_G):
             over.append("grade %d is above what your client shows (G%d)" % (g, max(mg, CLIENT_G)))
-    stack = common.to_int(item.get("stack", 1), 1, 32767, "count")
-    if stack > 255:
-        over.append("count %d: the client shows a stack count only up to 255 (one byte on the wire)" % stack)
+    stack = common.to_int(item.get("stack", 1), 1, 99, "count")   # ITEM-STACKS: the admin's hard rule, no stack above 99
     exp = common.to_int(item.get("item_exp", 0), 0, I32, "item EXP")
     if pid in HOLY_BOXES and exp > HOLY_BOXES[pid]:
         warn.append("%s normally holds %s EXP at most (more only when the Holy Box capacity rate is raised)" % (meta["name"], format(HOLY_BOXES[pid], ",")))
@@ -426,7 +428,7 @@ def _values(rb, p, old, force):
         raise Bad("item %d is not in item_templates (the server would not load it)" % pid)
     if not (old and old.get("prop_id") == pid):   # an existing packed (sealed) pet keeps its own row
         common.refuse_ungrantable(pid)
-    v = {"prop_id": pid, "stack": common.to_int(p.get("stack", 1), 1, 32767, "count")}
+    v = {"prop_id": pid, "stack": common.to_int(p.get("stack", 1), 1, 99, "count")}   # ITEM-STACKS: never above 99
     if v["stack"] > meta["overlap"] and not force:
         raise Bad("%s stacks to %d (Overlap); a bigger count needs force" % (meta["name"], meta["overlap"]))
     dflt = old if old is not None else meta["defaults"]
@@ -617,7 +619,7 @@ def meta(ctx):
     return {
         "slots": {k: {"slot": k, "name": v[0], "kinds": v[1], "tab": v[2], "x": v[3], "y": v[4]} for k, v in SLOTS.items()},
         "client": {"quality": CLIENT_Q, "grade": CLIENT_G, "sockets": CLIENT_SOCKETS, "attribute_level": CLIENT_ATTR_LEVEL},
-        "database": {"quality": 20, "grade": 25, "sockets": DB_SOCKETS, "stack": 32767},
+        "database": {"quality": 20, "grade": 25, "sockets": DB_SOCKETS, "stack": 99},  # ITEM-STACKS: never above 99
         "bag_slots": BAG_SLOTS, "bag_page": BAG_PAGE, "warehouse_box": WH_BOX, "warehouse_boxes": WH_BOXES,
         "storage_key": STORAGE_KEY, "socket_spells": SOCKET_SPELLS, "socket_levels": SOCKET_LEVEL,
         "holy_boxes": HOLY_BOXES, "gear_exp_max": GEAR_EXP_MAX,
@@ -654,7 +656,9 @@ def state(ctx, cid):
         "character": {"id": cid, "name": b["name"], "level": b["fighter_job_lv"], "profession": b["profession"],
                       "class": common.CLASS_NAMES.get(b["profession"], str(b["profession"])), "camp": b.get("camp"),
                       "warehouse_capacity": int(b.get("warehouse_capacity") or WH_BOX), "Money": b.get("Money"),
-                      "Stone": b.get("Stone"), "BindingGold": b.get("BindingGold"), "inventory_revision": b.get("inventory_revision")},
+                      "Stone": b.get("Stone"), "BindingGold": b.get("BindingGold"), "inventory_revision": b.get("inventory_revision"),
+                      # BAGS-RETAIL: open bag pages / cells (24 x bag_num; missing = 4 pages)
+                      "bag_num": b.get("bag_num"), "bag_open": common.open_bag_slots(d)},
         "items": items, "metas": metas, "online": info, "storage_keys": keys,
         "writable": bool(rb.writable), "database": rb.db,
     }
@@ -892,4 +896,204 @@ def warehouse_keys(ctx, cid):
     r["note"] = ("%d Storage Box Key%s added. In game: talk to the Warehouse Manager %d time%s (each opens the next box: %s)." % (
         plan["give"], "" if plan["give"] == 1 else "s", len(plan["steps"]), "" if len(plan["steps"]) == 1 else "s",
         ", ".join("SB-%d %d key%s" % (s["box"], s["keys"], "" if s["keys"] == 1 else "s") for s in plan["steps"])))
+    return r
+
+
+# =========================================================================== CHANGE-ITEM (the admin 2026-11-26)
+# "Allow changing of gear item in the editor. This way a gear can be changed and stats kept." The row keeps its id and
+# every per-item column (quality, grade, bound, gear EXP, holy suit, append attributes, class / elemental attributes,
+# holy sockets); only prop_id changes, through the same guarded write as an edit (_build_set: slot / kind rules, audit
+# row, inventory_revision + 1, holy-suit recompute, backup, Undo). What the server does with the result at login:
+#   * S/State/PostgresCharacterItemProjectionSql.cs sends quality as min(Q, entries in the template's BaseFraction) and
+#     grade as min(G, entries in AppFraction, 25): a kept Q / G above the new item's own levels would silently drop, so
+#     the change lowers it to what the new item has and says so.
+#   * the database CHECKs keep elemental attributes (and the class stone while ck_..._class_attribute_eligible_gear
+#     exists) on the class-suit pieces: a target that cannot carry them is refused unless the user drops them.
+#   * trigger character_items_stamp_expiry: a new prop_id ends the old item's time limit and starts the new item's own
+#     (item_expiry_rules), if it has one.
+#   * class / level limits of worn gear are not checked at login (see equip_warnings): notes, like the other edits.
+CHANGE_KEEP = [f for f in ITEM_FIELDS if f != "prop_id"]
+
+
+def gear_group(meta):
+    """The equipment slot a kind belongs to (rings 8 and 9 are one group, armor and cloth too), or None if not gear."""
+    g = R.KIND_SLOT.get((meta or {}).get("kind"))
+    return None if g is None else (8 if g == 9 else g)
+
+
+def group_kinds(group):
+    return sorted(k for k, s in R.KIND_SLOT.items() if (8 if s == 9 else s) == group)
+
+
+def template_levels(rb, pid):
+    """(quality levels, grade levels) of the PUBLISHED item template (what the login projection clamps to); None = no
+    list (the projection then sends the stored value)."""
+    try:
+        r = rb.pg.json(
+            "(SELECT json_build_object('q', array_length(string_to_array(NULLIF(t.stats->>'BaseFraction', ''), ','), 1), "
+            "'g', array_length(string_to_array(NULLIF(t.stats->>'AppFraction', ''), ','), 1)) "
+            "FROM item_template_content_definitions t JOIN item_template_content_publication p ON p.revision = t.revision "
+            "AND p.family = 'items' WHERE t.id = %d)" % int(pid)) or {}
+    except Exception:          # noqa: BLE001 - an older database: no clamp known
+        r = {}
+    return r.get("q"), r.get("g")
+
+
+def expiry_rule(rb, pid):
+    """The item's time limit in plain words ('7 days'), or None."""
+    try:
+        return rb.pg.json("(SELECT to_jsonb(duration::text) FROM item_expiry_rules WHERE item_id = %d AND enabled)" % int(pid))
+    except Exception:          # noqa: BLE001
+        return None
+
+
+def change_plan(old, old_meta, new_meta, levels=(None, None), class_ok=True, elemental_ok=True, drop=(),
+                old_expires=None, new_expiry=None):
+    """What 'Change item' does with one row: {item, kept, adapted, dropped, needs_drop, notes}. Pure (unit-tested).
+    Raises Bad when the target is not a compatible piece of gear."""
+    if old is None:
+        raise Bad("that cell is empty")
+    og, ng = gear_group(old_meta), gear_group(new_meta)
+    if og is None:
+        raise Bad("%s is not gear: Change item is for weapons, armour, jewellery, fashion and mount items" % old_meta["name"])
+    if int(new_meta["id"]) == int(old["prop_id"]):
+        raise Bad("that is already %s" % old_meta["name"])
+    if new_meta.get("pet_egg"):
+        raise Bad("%s is a pet egg, not gear" % new_meta["name"])
+    if ng is None:
+        raise Bad("%s is not gear; pick another %s item" % (new_meta["name"], SLOTS[og][0]))
+    if ng != og:
+        raise Bad("%s goes in the %s slot and %s in the %s slot: Change item keeps the same kind of gear (a weapon becomes "
+                  "another weapon, a ring another ring) so every kept stat still means the same thing. Pick another %s item, "
+                  "or delete this one and add the other." % (old_meta["name"], SLOTS[og][0], new_meta["name"], SLOTS[ng][0],
+                                                            SLOTS[og][0]))
+    item = {k: old.get(k) for k in CHANGE_KEEP}
+    item["prop_id"] = int(new_meta["id"])
+    adapted, dropped, needs, notes = [], [], [], []
+    ql, gl = levels
+    q, g = int(item.get("item_quality") or 0), int(item.get("item_grade") or 0)
+    if ql and q > int(ql):
+        item["item_quality"] = int(ql)
+        adapted.append({"field": "item_quality", "from": q, "to": int(ql),
+                        "why": "%s has qualities Q1-Q%d only: the game would show Q%d, so it is saved as Q%d" % (new_meta["name"], ql, ql, ql)})
+    gmax = min(int(gl), CLIENT_G) if gl else None
+    if gmax and g > gmax:
+        item["item_grade"] = gmax
+        adapted.append({"field": "item_grade", "from": g, "to": gmax,
+                        "why": "%s has grades 1-%d only: the game would show grade %d, so it is saved as grade %d" % (new_meta["name"], gmax, gmax, gmax)})
+    ov = max(1, int(new_meta.get("overlap") or 1))
+    if int(item.get("stack") or 1) > ov:
+        adapted.append({"field": "stack", "from": item["stack"], "to": ov, "why": "%s stacks to %d" % (new_meta["name"], ov)})
+        item["stack"] = ov
+    if item.get("class_attribute1") is not None and not class_ok:
+        if "class" in drop:
+            dropped.append({"field": "class_attribute1", "from": item["class_attribute1"], "why": "the class stone is removed"})
+            item["class_attribute1"] = None
+        else:
+            needs.append({"key": "class", "text": "%s cannot carry the class stone (only the class-suit pieces can). Tick "
+                                                  "'drop the class stone' to change it without the stone." % new_meta["name"]})
+    if (item.get("elemental_attribute1") is not None or item.get("elemental_attribute2") is not None) and not elemental_ok:
+        if "elemental" in drop:
+            for k in ("elemental_attribute1", "elemental_attribute2"):
+                if item.get(k) is not None:
+                    dropped.append({"field": k, "from": item[k], "why": "elemental attributes are removed"})
+                    item[k] = None
+        else:
+            needs.append({"key": "elemental", "text": "%s cannot carry elemental attributes (only the class-suit pieces can). "
+                                                      "Tick 'drop the elemental attributes' to change it without them." % new_meta["name"]})
+    kept = []
+    if q or g:
+        kept.append("quality Q%d, grade %d" % (item["item_quality"], item["item_grade"]))
+    n_attr = sum(1 for i in range(1, 6) if item.get("attribute%d" % i) is not None)
+    if n_attr:
+        kept.append("%d append attribute%s with %s level%s" % (n_attr, "" if n_attr == 1 else "s", "its" if n_attr == 1 else "their", "" if n_attr == 1 else "s"))
+    if item.get("class_attribute1") is not None:
+        kept.append("the class stone")
+    n_el = sum(1 for k in ("elemental_attribute1", "elemental_attribute2") if item.get(k) is not None)
+    if n_el:
+        kept.append("%d elemental attribute%s" % (n_el, "" if n_el == 1 else "s"))
+    n_sock = int(item.get("holy_socket_count") or 0)
+    if n_sock:
+        stones = sum(1 for i in range(1, 7) if item.get("holy_socket%d_effect_id" % i) is not None)
+        kept.append("%d holy socket%s (%d with a stone)" % (n_sock, "" if n_sock == 1 else "s", stones))
+    if item.get("holy_suit_code"):
+        kept.append("holy suit %s" % item["holy_suit_code"])
+    if item.get("item_exp"):
+        kept.append("%s gear EXP" % format(int(item["item_exp"]), ","))
+    kept.append("bound" if item.get("bound") else "tradeable")
+    if old_expires:
+        notes.append("The old item's time limit (ends %s) does not carry over." % str(old_expires)[:16].replace("T", " "))
+    if new_expiry:
+        notes.append("%s is a timed item: it lasts %s from the change." % (new_meta["name"], new_expiry))
+    return {"item": item, "kept": kept, "adapted": adapted, "dropped": dropped, "needs_drop": needs, "notes": notes,
+            "group": og, "from": {"id": int(old["prop_id"]), "name": old_meta["name"]},
+            "to": {"id": int(new_meta["id"]), "name": new_meta["name"], "kind": new_meta.get("kind"), "minlv": new_meta.get("minlv")}}
+
+
+@M.post(r"change/(\d+)")
+def change_item(ctx, cid):
+    """POST /api/m/inventory/change/<cid> {location, slot, prop_id, expected: <row the page showed>, drop: ["class",
+    "elemental"], override: bool, dry: bool} - turn the gear in that cell into another item of the same kind and keep
+    every per-item value (see CHANGE-ITEM above). dry: the plan, warnings and legality findings, nothing written.
+    Offline write (equipment, bag, warehouse); online only a warehouse cell (the player sees it at the next storage open)."""
+    from . import legality as LG
+    rb, cid, d = _cid_check(ctx, cid)
+    body = ctx.body
+    loc, slot = _place(body, "cell")
+    _place_rules(d, loc, slot)
+    old = _find(d, loc, slot)
+    if not old:
+        raise Conflict("%s is empty now (it changed since the page read it)" % R.slot_label(loc, slot))
+    if _sealed(d, old):
+        raise Refused("that item is a packed (sealed) pet: it is managed through the pet")
+    new_pid = common.to_int(body.get("prop_id"), 1, I32, "new item")
+    new_meta = rb.item_meta(new_pid)
+    if not new_meta["server"]:
+        raise Bad("item %d is not an item the server knows" % new_pid)
+    common.refuse_ungrantable(new_pid)
+    old_meta = rb.item_meta(old["prop_id"])
+    drop = [x for x in (body.get("drop") or []) if x in ("class", "elemental")]
+    suits = class_suit_items()
+    gear = gear_group(new_meta) is not None
+    plan = change_plan(old, old_meta, new_meta, template_levels(rb, new_pid),
+                       class_ok=CSA.eligible(rb, new_pid, new_meta, suits, gear=gear)[0], elemental_ok=new_pid in suits,
+                       drop=drop, old_expires=old.get("expires_at"), new_expiry=expiry_rule(rb, new_pid))
+    dry = bool(body.get("dry"))
+    override = bool(body.get("override"))
+    if plan["needs_drop"] and not dry:
+        raise Bad(" ".join(x["text"] for x in plan["needs_drop"]))
+    item = dict(plan["item"])
+    if plan["needs_drop"]:      # dry run: check the rest as if the user drops them
+        for x in plan["needs_drop"]:
+            for k in (["class_attribute1"] if x["key"] == "class" else ["elemental_attribute1", "elemental_attribute2"]):
+                item[k] = None
+    _pid, _meta, warns = _check_item(rb, d, loc, slot, dict(item), True if dry else override, False)
+    try:
+        R.check_place(rb, d, loc, slot, new_meta, False)
+    except RebornError as e:
+        raise Bad(str(e))
+    row = dict(old, **item)
+    findings = [{"message": f["message"], "severity": f["severity"], "rule": f["rule"]}
+                for f in LG.item_findings(d["character_base"][0], [row], rb.item_meta, rb.client()["items"], rb.cat()["attributes"])]
+    info = common.online_info(ctx.app, cid)
+    if dry:
+        return {"plan": plan, "warnings": [w for w in warns if not w.startswith("override: ")],
+                "over": [w[len("override: "):] for w in warns if w.startswith("override: ")], "legality": findings,
+                "online": bool(info.get("online")), "live_ok": loc == LOC_WH, "item": item}
+    if not isinstance(body.get("expected"), dict):
+        raise Bad("expected is missing: send the item row the page showed")
+    exp = _expected(cid, loc, slot, body.get("expected"))
+    what = "change %s -> %s in %s (stats kept)" % (_label(rb, old["prop_id"]), _label(rb, new_pid), R.slot_label(loc, slot))
+    if info["online"]:
+        if loc != LOC_WH:
+            _online_refuse(ctx, info, "changing an item in the bag or on the body (move it into the warehouse in game, then "
+                                      "change it there)")
+        r = _write(ctx, cid, what + " (player online)", _build_set(rb, cid, loc, slot, item, False), [exp], online_ok=True)
+        r["warnings"] = warns + [ONLINE_WAREHOUSE_NOTE]
+        r["mode"] = "warehouse-online"
+    else:
+        r = _write(ctx, cid, what, _build_set(rb, cid, loc, slot, item, False), [exp])
+        r["warnings"] = warns
+    r["plan"] = {k: plan[k] for k in ("kept", "adapted", "dropped", "notes", "from", "to")}
+    r["legality"] = findings
     return r

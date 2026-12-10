@@ -42,6 +42,29 @@ internal static class EquipmentEligibility
     {
         ArgumentNullException.ThrowIfNull(content);
         ArgumentNullException.ThrowIfNull(equippedItemAtSlot);
+        if (content.Templates.TryGet(itemId, out var wardrobe) &&
+            EquipmentSlots.IsWardrobeJadeTemplate(itemId, wardrobe)) // WARDROBE-JADES
+        {
+            // The session gate (switch + client build) is the caller's; here only the cell is checked.
+            return equipmentSlot == EquipmentSlots.Create
+                ? EquipmentEligibilityResult.Accept()
+                : EquipmentEligibilityResult.Reject("A Wardrobe Jade belongs in the Tool cell.");
+        }
+        if (content.Templates.TryGet(itemId, out var horn) &&
+            EquipmentSlots.IsDeerHornTemplate(itemId, horn)) // DEER-HORN-FASHION
+        {
+            if (equipmentSlot != EquipmentSlots.Create)
+            {
+                return EquipmentEligibilityResult.Reject("A Deer Horn belongs in the Tool cell.");
+            }
+            return Godswar.Server.Application.Items.DeerHornFashion.IsEnabled
+                ? EquipmentEligibilityResult.Accept()
+                : EquipmentEligibilityResult.Reject("Deer Horn fashion is off.");
+        }
+        if (equipmentSlot == EquipmentSlots.Create)
+        {
+            return EquipmentEligibilityResult.Reject("Only a Wardrobe Jade or a Deer Horn fits the Tool cell."); // WARDROBE-JADES
+        }
         if (!content.Templates.TryGet(itemId, out var template) ||
             !EquipmentSlots.IsEquipmentKind(template.Kind))
         {

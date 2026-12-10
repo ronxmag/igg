@@ -47,7 +47,7 @@ internal static partial class PostgresGearMentorDecomposeIntegrationChecks
         int characterId;
         await using (var character = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name,
@@ -58,7 +58,7 @@ internal static partial class PostgresGearMentorDecomposeIntegrationChecks
                 "Stone",
                 inventory_revision
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 1,
                 @name,

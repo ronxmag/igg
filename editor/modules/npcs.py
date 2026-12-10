@@ -15,6 +15,7 @@ M = common.module("npcs", "NPCs: shops & teleports", icon={"sprite": 684}, order
 
 WALK_DIR = os.path.join(common.CATALOG_DIR, "walk")
 SHOP_MAX = 400
+STACK_MAX = 99         # house rule: item stacks never above 99
 ACTIVATOR_PARTS = [("item_activators", "true", "item_id")]
 MALL_ADMIN = "MallAdmin"
 MALL_ENTRIES = (("MallAthens", "Mall: Athens"), ("MallSparta", "Mall: Sparta"), (MALL_ADMIN, "Mall: admin tab (accounts with editor access only)"))
@@ -75,7 +76,7 @@ def row_currency(cur, item, category, edited=True, compiled_byte=None):
 def _content(ctx):
     port = common.mgmt_port(ctx.app)
     if not port:
-        raise Bad("no game server management port is configured for this database")
+        raise Bad("Game server not connected: no game server management port is configured.")
     st, doc = common._http("GET", port, "/npc-content", timeout=8.0)
     if st != 200 or not isinstance(doc, dict):
         raise Bad("the running game server does not offer NPC editing yet (HTTP %s)" % st)
@@ -237,6 +238,9 @@ def shop_save(ctx):
                   "grade": W._int(r.get("grade", 1), 1, 25, what + " grade"),
                   "bound": W._int(r.get("bound", 0), 0, 1, what + " bound"),
                   "stack_marker": W._int(r.get("stack_marker", 1), 1, 255, what + " stack")}
+        if values["stack_marker"] > STACK_MAX:       # house rule: no item stacks above 99
+            warnings.append("%s: stack %d lowered to %d (no stack above %d)" % (what, values["stack_marker"], STACK_MAX, STACK_MAX))
+            values["stack_marker"] = STACK_MAX
         stmts.append(common.insert_sql("npc_shop_overrides", values))
         now = row_currency(cur, pid, values["category"])
         name = meta.get("name") or "item"

@@ -241,7 +241,9 @@ internal sealed partial class
             _itemContent.Templates,
             lockedBag.CompactProjection,
             character.Value.PlayerLevel,
-            request);
+            request,
+            openSlots: await KitBagCapacity.ReadOpenSlotsAsync(
+                connection, transaction, context.Subject.CharacterId, cancellationToken)); // BAGS-RETAIL
         var durableStatus = MapStatus(context.Family, plan.Status);
         if (!plan.Committed)
         {

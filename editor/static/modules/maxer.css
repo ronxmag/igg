@@ -2,3 +2,15 @@
 .gw-mod-maxer .gw-max-opt { display: inline-flex; align-items: center; gap: 4px; }
 .gw-mod-maxer .gw-max-opt input[type=number] { width: 70px; }
 .gw-mod-maxer .gw-max-rewards h4 { margin: 10px 0 4px; }
+/* 25 Nov quick-max checklist: one row per line, the preview under its label */
+.gw-mod-maxer .gw-max-list { display: grid; grid-template-columns: minmax(240px, max-content) 1fr; gap: 0; margin: 8px 0 12px;
+  border: 1px solid #1d4458; border-radius: 4px; background: rgba(4, 18, 30, .6); }
+.gw-mod-maxer .gw-max-line { display: contents; }
+.gw-mod-maxer .gw-max-line > * { padding: 5px 10px; border-bottom: 1px solid #13303e; }
+.gw-mod-maxer .gw-max-line:last-child > * { border-bottom: 0; }
+.gw-mod-maxer .gw-max-line.off > * { opacity: .55; }
+.gw-mod-maxer .gw-max-line b { font-weight: 600; color: var(--gw-value); }
+.gw-mod-maxer .gw-max-what { color: #cfe3ec; font-size: 11.5px; line-height: 1.5; }
+.gw-mod-maxer .gw-max-info { display: inline-block; width: 14px; height: 14px; border-radius: 50%; border: 1px solid #6bccfe; color: #6bccfe;
+  font-size: 10px; line-height: 12px; text-align: center; }
+@media (max-width: 860px) { .gw-mod-maxer .gw-max-list { grid-template-columns: 1fr; } .gw-mod-maxer .gw-max-line > .gw-max-opt { border-bottom: 0; } }

@@ -233,6 +233,7 @@ internal sealed partial class GameClientHandler : IClientHandler
                 $"last-opcode={lastReceivedOpcode} last-send-opcode={_session.LastCompletedSendOpcode} " +
                 $"last-send-bytes={_session.LastCompletedSendLength} character-loaded={_characterSnapshotLoaded} " +
                 $"client-ready={_clientReadyReceived} ui-ready={_enterUiReadyReceived} bootstrap={_postEnterBootstrapSent}");
+            await SettleQueuedFactionKillReputationAsync(); // KILL-REPUTATION (W58): first after the log; never throws
             // W6A: the same facts as a row of public.session_health. Never waits, never throws.
             var journey = Journey;
             if (journey.Outcome != "refused")
@@ -260,7 +261,9 @@ internal sealed partial class GameClientHandler : IClientHandler
                         _processRealmId.Value,
                         _session.RemoteEndPoint,
                         LegacyGameLoginHandoff.ReconnectGrace,
-                        CancellationToken.None);
+                        CancellationToken.None,
+                        _clientBuild, // ROLELIST-8: the reconnect keeps the build
+                        keepNewerBuild: true); // ... unless a newer login already recorded one
                 }
                 catch (Exception error) when (error is Npgsql.NpgsqlException or TimeoutException)
                 {
@@ -281,6 +284,7 @@ internal sealed partial class GameClientHandler : IClientHandler
             await StopFarmRewardClaimsAsync();
             await StopPartyKillSharesAsync(); // PARTY (r02)
             await StopHermesHoodExpiryAsync(); // W14: the hood timer waits on the state gate too
+            await StopMaskExpiryAsync(); // TIMED-ITEMS: so does the Cypress Leave mask timer
             UnregisterSkillCastInterruption();
             _registry.UnregisterOperatorSink(_session); // ROUND2
             if (_developerCommands.UseCharacterGmFlags && _character is { } departing)
@@ -365,17 +369,24 @@ internal sealed partial class GameClientHandler : IClientHandler
             // failed before the session could rejoin the world registry.
             _registry.RemovePlayerStatusState(_session);
 
-            await FinalizeCheckpointOwnershipAsync();
-
-            if (_account is not null && _accountSessionRegistered)
+            try
             {
-                var removedCurrentSession = _registry.RemoveAccountSession(_account.Id, _session);
-                if (removedCurrentSession)
+                await FinalizeCheckpointOwnershipAsync();
+            }
+            finally
+            {
+                // MULTILOGIN: a newer window entering this same character waits for this point before reading it;
+                // and a failed final checkpoint must not leave this window registered (a ghost window).
+                _registry.MarkSessionCheckpointFinalized(_session);
+
+                if (_account is not null && _accountSessionRegistered)
                 {
-                    await _accountPresence.MarkAccountOfflineAsync(
-                        _account.Id,
-                        CancellationToken.None);
-                    Console.WriteLine($"[game] marked offline account={_account.Username}");
+                    var removedCurrentSession = _registry.RemoveAccountSession(_account.Id, _session);
+                    if (removedCurrentSession)
+                    {
+                        // MULTILOGIN H1: offline only when no other window of the account remains.
+                        await MarkAccountOfflineAfterSessionAsync();
+                    }
                 }
             }
 

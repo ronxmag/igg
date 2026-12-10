@@ -191,7 +191,7 @@
 
   // ============================================================================================ textures & files
   function tabTextures(body, ctx, my) {
-    const crumbs = h("div", { class: "gx-crumbs" }), list = h("div", { class: "gx-files" }), pane = h("div", { class: "gx-pane" }, h("p", { class: "gw-dim" }, "Pick a picture or a model. Folders worth a look: Monster, Pet, Ride, Characters, Effect, Map/Texture, Map/Surface, Localization/en_us/UI/Texture (UI atlases, minimaps)."));
+    const crumbs = h("div", { class: "gx-crumbs" }), list = h("div", { class: "gx-files" }), pane = h("div", { class: "gx-pane" }, h("p", { class: "gw-dim" }, "Pick a picture or a model. Folders worth a look: Monster, Pet, Ride, Characters, Effect, Map/Texture, Map/Surface, Localization/en_us/UI/Texture (window art, minimaps)."));
     const filter = h("input", { type: "search", placeholder: "filter this folder ...", "aria-label": "Filter files", oninput: () => draw() });
     body.append(h("div", { class: "gx-bar" }, crumbs, filter), h("div", { class: "gx-cols" }, list, pane));
     let cur = null;

@@ -33,6 +33,10 @@
         <li><a href="/guides/events"{% if here == 'events' %} class="on"{% endif %}>Event calendar</a></li>
         <li><a href="/guides/cursed-zone"{% if here == 'cursed' %} class="on"{% endif %}>Cursed Zone</a></li>
       </ul>
+      {% if drops_on %}<h4>Look it up</h4>
+      <ul>
+        <li><a href="/drops">Who drops what</a></li>
+      </ul>{% endif %}
     </nav>
   </aside>
   <article class="article">

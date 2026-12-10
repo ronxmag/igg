@@ -135,6 +135,7 @@ internal sealed class PostgresApplicationDataRuntime :
                 gameplayContentRevision);
         WorldBossAreaControl = worldBossState;
         WorldBossRespawns = worldBossState;
+        Godswar.Server.Application.World.WorldBossAdmin.Store = worldBossState; // IG3
         ZodiacLevels = new PostgresZodiacLevelStore(_dataSource);
         CharacterCheckpoints =
             new PostgresCharacterCheckpointStore(_dataSource);
@@ -291,6 +292,7 @@ internal sealed class PostgresApplicationDataRuntime :
         WonderlandMedals = new PostgresWonderlandMedalStore(_dataSource); // ECONOMY r10
         WonderlandChests = new PostgresWonderlandChestClaimStore(_dataSource);
         WonderlandBlackmarket = new PostgresWonderlandBlackmarketStore(_dataSource);
+        TitanFerry = new PostgresTitanFerryStore(_dataSource); // TITAN-FERRY
         var outboxConsumers =
             PostgresOutboxConsumerCatalog.Create();
         _outboxDispatcher = new PostgresOutboxDispatcher(
@@ -500,6 +502,8 @@ internal sealed class PostgresApplicationDataRuntime :
     public IWonderlandChestClaimStore WonderlandChests { get; }
 
     public IWonderlandBlackmarketStore WonderlandBlackmarket { get; }
+
+    public ITitanFerryStore TitanFerry { get; } // TITAN-FERRY
 
     public bool OutboxEnabled { get; }
 

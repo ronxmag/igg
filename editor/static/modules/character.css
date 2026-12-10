@@ -119,3 +119,30 @@
 .gw-mod-character .gw-ch-deleted { border: 1px solid #8a3a32; border-radius: 4px; padding: 6px 8px; margin: 6px 0; background: rgba(138, 58, 50, .15); }
 .gw-mod-character .gw-ch-holds { margin-top: 8px; }
 .gw-mod-character .gw-ch-holds summary { cursor: pointer; }
+.gw-mod-character .gw-ch-stat { border-collapse: collapse; font-size: 12px; width: 100%; }
+.gw-mod-character .gw-ch-stat td { padding: 2px 6px 2px 0; border-bottom: 1px solid #0f2230; }
+.gw-mod-character .gw-ch-stat td.num { text-align: right; }
+.gw-mod-character .gw-ch-stats h4 { margin: 8px 0 2px; color: #ffe066; font-size: 12px; }
+/* CHARNAMES (25 Nov): new name when restoring a character whose name is taken */
+.gw-mod-character .gw-ch-newname-row { margin: 8px 0; padding: 6px 8px; border-left: 2px solid #3d6b86; }
+.gw-mod-character .gw-ch-newname-row p { margin: 0 0 4px; }
+.gw-mod-character .gw-ch-newname { width: 9em; margin-right: 6px; }
+.gw-mod-character .gw-ch-newname-msg { display: block; min-height: 1.2em; font-size: 0.9em; }
+/* B8: hair / face window (style toggle, tiles, 3D preview) */
+.gw-mod-character.gw-ch-lookwin { width: min(980px, 86vw); max-width: 100%; box-sizing: border-box; }
+.gw-mod-character .gw-ch-lookhead { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.gw-mod-character .gw-ch-lookbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0; }
+.gw-mod-character .gw-ch-lookmain { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.2fr); gap: 10px; }
+.gw-mod-character .gw-ch-lookleft .gw-ch-lookgrid { grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); max-height: 62vh; }
+.gw-mod-character .gw-ch-looktile.newonly { border-style: dashed; }
+.gw-mod-character .gw-ch-look3d { min-height: 380px; background: #0b1a22; border: 1px solid #2e5468; border-radius: 4px; display: flex; align-items: center; justify-content: center; }
+.gw-mod-character .gw-ch-look3d > .gwv-wrap { flex: 1; }
+.gw-mod-character .gw-ch-lookflat { display: flex; gap: 10px; }
+.gw-mod-character .gw-ch-lookflat > span { background-color: #1b1c22; border-radius: 4px; }
+.gw-mod-character .gw-ch-lookpick { font-weight: bold; margin-top: 4px; }
+.gw-mod-character .gw-ch-looknote { font-size: 12px; margin: 3px 0; }
+@media (max-width: 760px) { .gw-mod-character .gw-ch-lookmain { grid-template-columns: 1fr; } }
+/* B9: base stats */
+.gw-mod-character .gw-ch-base .gw-chipbtn { margin-left: 6px; }
+.gw-mod-character .gw-ch-basewhy summary { cursor: pointer; color: #e8c25a; }
+.gw-mod-character .gw-ch-basewhy p { margin: 4px 0; }

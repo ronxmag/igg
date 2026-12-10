@@ -372,7 +372,8 @@ internal abstract class GameStoreTestStub :
         int characterId,
         int sourceSlot,
         int destinationSlot,
-        CancellationToken cancellationToken = default) =>
+        CancellationToken cancellationToken = default,
+        bool mergeStacks = false) =>
         throw Unsupported();
 
     public virtual Task<GameCharacter?> DeleteKitBagItemAsync(

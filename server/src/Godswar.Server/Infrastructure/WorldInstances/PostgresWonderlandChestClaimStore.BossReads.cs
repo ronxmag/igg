@@ -24,10 +24,16 @@ internal sealed partial class PostgresWonderlandChestClaimStore
     {
         await using var command = new NpgsqlCommand("""
             SELECT account_id,character_id,realm_id,request_hash,inventory_revision,sack_item_id
-            FROM wonderland_boss_loot_claims WHERE world_instance_id=@instance AND boss_object_id=@boss
-                AND (character_id=@character OR account_id=@account);
+            FROM wonderland_boss_loot_claims claim WHERE world_instance_id=@instance AND boss_object_id=@boss
+                AND (character_id=@character OR account_id=@account AND (NOT @perCharacter OR NOT EXISTS (
+                    SELECT 1 FROM character_base other WHERE other.id=claim.character_id
+                        AND other.lifecycle_state='active')))
+            ORDER BY (character_id=@character) DESC LIMIT 1;
             """, connection, transaction);
         AddBossIdentity(command, request);
+        // MULTILOGIN-POLICY ml1: with account.multi_login = 1 each character of an account claims its own sack; a claim
+        // by a character of the account that has since been deleted still blocks a recreated one (as before).
+        command.Parameters.AddWithValue("perCharacter", Godswar.Server.Application.Accounts.MultiLoginRates.Enabled);
         await using var reader = await command.ExecuteReaderAsync(token);
         if (!await reader.ReadAsync(token)) return null;
         if (reader.GetInt32(0) != request.Subject.AccountId || reader.GetInt32(1) != request.Subject.CharacterId ||

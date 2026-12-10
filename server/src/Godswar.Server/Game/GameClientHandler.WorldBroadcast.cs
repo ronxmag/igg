@@ -364,6 +364,7 @@ internal sealed partial class GameClientHandler
         }
         _worldPresenceAnnounced = true;
         ScheduleHermesHoodExpiry(cancellationToken); // ITEMS-HERMES: a relog inside the 30 minutes
+        await RestoreTimedItemEffectsAsync(cancellationToken); // TIMED-ITEMS: peace back on, mask timer, time left
         // finalise-gm: a GM /speed (kept in memory across relogs) needs the client's on-foot switch again.
         await SyncGmClientFlagsAsync(force: false, cancellationToken);
         Console.WriteLine(

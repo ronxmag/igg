@@ -53,12 +53,31 @@ internal sealed class PvpWorldAuthorityCatalog
         ArgumentNullException.ThrowIfNull(target);
         // FINALISE-NORTH: the npc camps on the north maps are a small safe zone
         // (pvp.npc_safe_radius); either player standing inside refuses the attack.
+        // FACTION-PVP (27 Nov): also the client's own AddressConfig safe rectangles (seeded since launch, never
+        // enforced) and the 2008 server's level protection (pvp.protect_level, 30). Always on: pure tightening.
+        // PVP-MAPS (28 Nov): Lelantine Farm stays peaceful (refused by the server too, always).
+        // PVP-FACTION (K, F1, 8 Dec 2026): the map's PvP switch (pvp.open_world, pvp.battlefields, pvp.event_cursed)
+        // is enforced here too, not only by the PK byte the client is shown. A MapMode-0 map outside those families
+        // (Colosseum, Medusa, Atlantis, Labyrinth, Sicily, Guardwar, Tartarus) is always refused: the client is shown
+        // "protected" there, so only a modified client could ever have attacked.
         var safe = IsSafeZone(attacker.CurrentMap) ||
+            !FactionPvpZones.IsFactionPvpOn(attacker.CurrentMap) ||
+            attacker.CurrentMap == FactionPvpZones.LelantineFarmMapId ||
             Application.North.NorthNpcSafeZone.Contains(
-                attacker.CurrentMap, attacker.PositionX, attacker.PositionZ);
+                attacker.CurrentMap, attacker.PositionX, attacker.PositionZ) ||
+            FactionPvpZones.InSafeArea(
+                attacker.CurrentMap, attacker.Camp, attacker.PositionX, attacker.PositionZ) ||
+            FactionPvpZones.InArrivalCircle(attacker.CurrentMap, attacker.PositionX, attacker.PositionZ) ||
+            FactionPvpZones.IsLevelProtected(attacker);
         var targetSafe = IsSafeZone(target.CurrentMap) ||
+            !FactionPvpZones.IsFactionPvpOn(target.CurrentMap) || // PVP-FACTION (K, F1)
+            target.CurrentMap == FactionPvpZones.LelantineFarmMapId ||
             Application.North.NorthNpcSafeZone.Contains(
-                target.CurrentMap, target.PositionX, target.PositionZ);
+                target.CurrentMap, target.PositionX, target.PositionZ) ||
+            FactionPvpZones.InSafeArea(
+                target.CurrentMap, target.Camp, target.PositionX, target.PositionZ) ||
+            FactionPvpZones.InArrivalCircle(target.CurrentMap, target.PositionX, target.PositionZ) ||
+            FactionPvpZones.IsLevelProtected(target);
         var attackerParticipant = new PvpCombatParticipant(
             attacker.Id,
             attacker.CurrentMap,

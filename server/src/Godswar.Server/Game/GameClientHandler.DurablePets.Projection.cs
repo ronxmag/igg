@@ -644,6 +644,16 @@ internal sealed partial class GameClientHandler
                     pets.SingleOrDefault(static pet => pet.IsCarried),
                     cancellationToken);
             }
+            // WARDROBE-JADES: a newly taken pet was drawn from its shed record (real species). Redraw it with the
+            // Tool-cell look (Recall / 10237 / Call Out, observers re-sent) when the owner wears a Wardrobe Jade.
+            if (receipt.Succeeded &&
+                pets.SingleOrDefault(static pet => pet.IsCarried) is { } takenPet &&
+                previousCarriedPet?.PetId != takenPet.PetId &&
+                takenPet.IsSummoned &&
+                PetWardrobeLooks.TryGetLook(takenPet, out _))
+            {
+                await RefreshWardrobeLookAsync("take", cancellationToken, pets);
+            }
             if (receipt.Succeeded &&
                 target is { ContributesToCharacter: false })
             {

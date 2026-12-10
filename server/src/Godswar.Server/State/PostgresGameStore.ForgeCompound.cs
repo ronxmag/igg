@@ -25,8 +25,9 @@ internal sealed partial class PostgresGameStore
             characterId,
             "Gem compound",
             "forge-gem-compound",
-            (_, _, _, bag) => Task.FromResult(
-                ForgeCompoundPlanner.PlanGemCompound(ItemContent.Templates, bag, units)),
+            async (connection, transaction, token, bag) =>
+                ForgeCompoundPlanner.PlanGemCompound(ItemContent.Templates, bag, units,
+                    await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, token)), // BAGS-RETAIL
             cancellationToken);
     }
 

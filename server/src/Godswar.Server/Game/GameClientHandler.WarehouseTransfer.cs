@@ -20,6 +20,9 @@ internal sealed partial class GameClientHandler
         }
         if (!WarehouseWireProtocol.TryReadTransfer(packet, out var physicalIntent))
         {
+            Console.WriteLine( // ITEM-STACKS: a frame the server cannot read used to vanish without a trace
+                $"[warehouse] transfer frame not understood character={_character.Name} len={packet.Length} " +
+                $"hex={packet.ToHexPreview()}");
             await SendWarehouseTransferSecureResultAsync(
                 packet.ClientOperationId,
                 WarehouseTransferResultStatus.ConcurrentConflict,
@@ -178,6 +181,18 @@ internal sealed partial class GameClientHandler
             ApplyWarehouseKitBagProjection(
                 initialState.Character,
                 initialState.Warehouse.InventoryRevision);
+            // ITEM-STACKS: the bag refresh never evicts an icon the client already holds, so a
+            // deposit from a cell the server knows is empty (a stale client icon) left that icon
+            // greyed and locked. Clear it before the refresh.
+            var staleSourceSlot = ResolveStaleWarehouseDepositSource(
+                intent, _character?.KitBag ?? string.Empty, _character?.BagPages ?? 1);
+            if (staleSourceSlot >= 0)
+            {
+                await _session.SendAsync(
+                    PacketBuilder.StorageItemKitBagDelete(staleSourceSlot),
+                    cancellationToken,
+                    "WarehouseTransferStaleSourceClear");
+            }
             await SendKitBagRefreshAsync(cancellationToken);
             await SendWarehouseSnapshotAsync(
                 initialState.Warehouse,
@@ -244,4 +259,13 @@ internal sealed partial class GameClientHandler
                 CommandOutcome.ProviderUnavailable,
             _ => CommandOutcome.PreconditionFailed
         };
+
+    /// <summary>ITEM-STACKS: the bag cell a rejected deposit named when the server holds nothing there
+    /// (the client showed a stale icon), or -1.</summary>
+    internal static int ResolveStaleWarehouseDepositSource(WarehouseTransferIntent intent, string kitBag, int bagPages) =>
+        intent.Operation == WarehouseTransferOperation.Deposit &&
+        Godswar.Server.State.KitBagCapacity.IsOpen(intent.KitBagSlot, bagPages) &&
+        Godswar.Server.State.KitBagSlots.GetItem(kitBag, intent.KitBagSlot).IsEmpty
+            ? intent.KitBagSlot
+            : -1;
 }

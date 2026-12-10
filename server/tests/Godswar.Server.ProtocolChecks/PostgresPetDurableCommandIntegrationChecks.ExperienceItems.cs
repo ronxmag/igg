@@ -93,30 +93,8 @@ internal static partial class
             petId,
             afterNormal);
 
-        var restrictedEnvelope = CreatePetExperienceItemEnvelope(
-            subject,
-            correlation,
-            Guid.NewGuid(),
-            RestrictedMorningDewSlot);
-        var rejected = await executor.ExecuteAsync(restrictedEnvelope);
-        var rejectedReplay = await restarted.ExecuteAsync(
-            restrictedEnvelope);
-        Check.True(
-            rejected.Disposition ==
-                PetDurableExecutionDisposition.TerminalRejected &&
-            rejected.Receipt?.Status ==
-                PetDurableReceiptStatus
-                    .PetExperienceRestrictedPetUnbound &&
-            rejectedReplay.Disposition ==
-                PetDurableExecutionDisposition.Duplicate &&
-            rejectedReplay.Receipt == rejected.Receipt &&
-            await ReadPetExperienceItemStateAsync(
-                dataSource,
-                subject.CharacterId,
-                petId) == afterNormal,
-            "restricted Morning Dew durably rejects an unbound carried pet without mutation");
-
-        await SetPetBoundAsync(dataSource, petId, isBound: true);
+        // PET-UNBOUND (the admin 26 Nov): restricted Morning Dew works on the
+        // unbound carried pet; the former rejection step is gone.
         var beforeRestricted = await ReadPetExperienceItemStateAsync(
             dataSource,
             subject.CharacterId,
@@ -143,7 +121,7 @@ internal static partial class
             afterRestricted.PetRevision == beforeRestricted.PetRevision + 1 &&
             afterRestricted.InventoryRevision ==
                 beforeRestricted.InventoryRevision + 1,
-            "restricted Morning Dew adds EXP only after the carried pet is bound");
+            "restricted Morning Dew adds EXP to the unbound carried pet");
 
         await ExpireConsumableCooldownAsync(
             dataSource,
@@ -258,26 +236,6 @@ internal static partial class
                 "Morning Dew fixture inserts normal and restricted stacks");
         }
         await transaction.CommitAsync();
-    }
-
-    private static async Task SetPetBoundAsync(
-        NpgsqlDataSource dataSource,
-        long petId,
-        bool isBound)
-    {
-        await using var command = dataSource.CreateCommand(
-            """
-            UPDATE public.character_pets
-            SET bound = @isBound,
-                revision = revision + 1
-            WHERE id = @petId;
-            """);
-        command.Parameters.AddWithValue("petId", petId);
-        command.Parameters.AddWithValue("isBound", isBound);
-        Check.Equal(
-            1,
-            await command.ExecuteNonQueryAsync(),
-            "Morning Dew fixture updates pet binding");
     }
 
     private static async Task SetPetExperienceForBoundaryAsync(

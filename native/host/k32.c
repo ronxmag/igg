@@ -37,7 +37,10 @@ SHIM(KERNEL32, IsProcessorFeaturePresent, 1) { u32 f = ARG(0); return f == 3 || 
 SHIM(KERNEL32, DebugBreak, 0) { gw_log("DebugBreak"); return 0; }
 SHIM(KERNEL32, OutputDebugStringA, 1) { gw_log("ODS: %s", (char *)P(ARG(0))); return 0; }
 SHIM(KERNEL32, OutputDebugStringW, 1) { char *s = g_w2u(ARG(0)); gw_log("ODS: %s", s); free(s); return 0; }
-SHIM(KERNEL32, ExitProcess, 1) { gw_log("ExitProcess(%u)", ARG(0)); fflush(LOG); exit((int)ARG(0)); }
+SHIM(KERNEL32, ExitProcess, 1) { extern void (*gw_relaunch_hook)(void); extern int gw_relaunch_wanted;
+  gw_log("ExitProcess(%u)%s", ARG(0), gw_relaunch_wanted && gw_relaunch_hook ? ", relaunching" : ""); fflush(LOG);
+  if (gw_relaunch_wanted && gw_relaunch_hook) gw_relaunch_hook();
+  exit((int)ARG(0)); }
 SHIM(KERNEL32, TerminateProcess, 2) { gw_log("TerminateProcess(%x,%u)", ARG(0), ARG(1)); fflush(LOG); exit((int)ARG(1)); }
 SHIM(KERNEL32, FatalAppExitA, 2) { gw_log("FatalAppExitA: %s", (char *)P(ARG(1))); exit(6); }
 SHIM(KERNEL32, SetUnhandledExceptionFilter, 1) { u32 o = unhandled_filter; unhandled_filter = ARG(0); return o; }
@@ -583,7 +586,17 @@ SHIM(KERNEL32, MapViewOfFile, 5) {
 
 
 SHIM(KERNEL32, UnmapViewOfFile, 1) { return 1; }
-SHIM(KERNEL32, CreateProcessA, 10) { gw_log("CreateProcessA(%s, %s) refused", ARG(0) ? (char *)P(ARG(0)) : "", ARG(1) ? (char *)P(ARG(1)) : ""); set_last_error(2); return 0; }
+// System > Reload (2026-11-26): the game starts a new copy of its own exe (CreateProcessA with ...\\GodsWar.exe) and exits.
+// When the app shell has a relaunch hook (gwplay), that is accepted: the copy is started by the hook at ExitProcess.
+// Any other process is still refused.
+void (*gw_relaunch_hook)(void); int gw_relaunch_wanted;
+SHIM(KERNEL32, CreateProcessA, 10) {
+  const char *app = ARG(0) ? (char *)P(ARG(0)) : "", *cmd = ARG(1) ? (char *)P(ARG(1)) : "";
+  if (gw_relaunch_hook && (strcasestr(app, "GodsWar.exe") || strcasestr(cmd, "GodsWar.exe"))) {
+    gw_relaunch_wanted = 1; gw_log("CreateProcessA(%s, %s): relaunch at exit", app, cmd);
+    if (ARG(9)) { w32(ARG(9), h_new(H_MISC)); w32(ARG(9) + 4, h_new(H_MISC)); w32(ARG(9) + 8, 0x4242); w32(ARG(9) + 12, 0x4243); }
+    return 1; }
+  gw_log("CreateProcessA(%s, %s) refused", app, cmd); set_last_error(2); return 0; }
 SHIM(KERNEL32, CreateProcessW, 10) { gw_log("CreateProcessW refused"); set_last_error(2); return 0; }
 SHIM(KERNEL32, GetExitCodeProcess, 2) { if (ARG(1)) w32(ARG(1), 0); return 1; }
 SHIM(KERNEL32, OpenProcess, 3) { set_last_error(5); return 0; }

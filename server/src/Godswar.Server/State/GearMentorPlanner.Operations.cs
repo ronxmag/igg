@@ -243,7 +243,8 @@ internal static partial class GearMentorPlanner
     private static bool TryAddOutput(
         IItemMaterialCatalog materials,
         CompactItemEntry[] working,
-        GearMentorOutput output)
+        GearMentorOutput output,
+        int openSlots)
     {
         var stackCap = materials.ResolveStackCap(output.ItemId);
         var remaining = output.Quantity;
@@ -263,7 +264,8 @@ internal static partial class GearMentorPlanner
             remaining -= added;
         }
 
-        for (var slot = 0; slot < working.Length && remaining > 0; slot++)
+        var lastOpen = Math.Min(working.Length, openSlots); // BAGS-RETAIL
+        for (var slot = 0; slot < lastOpen && remaining > 0; slot++)
         {
             if (!working[slot].IsEmpty)
             {

@@ -101,6 +101,21 @@ internal sealed class SkillDamageOverTimeLedger
 
     public void Clear() => _active.Clear();
 
+    /// <summary>PVP-FACTION (K): ends every running entry this source put on the owner; returns how many.</summary>
+    public int RemoveSource(long sourceCharacterId)
+    {
+        var families = _active
+            .Where(pair => pair.Value.SourceCharacterId == sourceCharacterId)
+            .Select(static pair => pair.Key)
+            .ToArray();
+        foreach (var family in families)
+        {
+            _active.Remove(family);
+        }
+
+        return families.Length;
+    }
+
     private sealed class Entry(
         SkillDamageOverTimeDefinition definition,
         long sourceCharacterId,

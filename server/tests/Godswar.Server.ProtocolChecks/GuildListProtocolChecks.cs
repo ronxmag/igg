@@ -82,7 +82,84 @@ internal static class GuildListProtocolChecks
             "empty element list count");
         Check.Equal(1, empty[TailFlagOffset], "empty element list still refreshes");
 
+        CheckListPushedOnEnterUiReady();
+
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// GUILD-LIST (J, 8 Dec 2026): the client's G hotkey opens the guild window
+    /// without sending 10179, and its one request site sends at most once per
+    /// session, so a guild member never asked and saw an empty List tab. The list
+    /// must be pushed in the EnterUiReady case, to every character (not only
+    /// inside the guild-member path), as well as on the 10179 request.
+    /// </summary>
+    private static void CheckListPushedOnEnterUiReady()
+    {
+        var dispatch = File.ReadAllText(Path.Combine(
+            ServerGameSource(),
+            "GameClientHandler.Dispatch.cs"));
+        var uiReady = dispatch.IndexOf(
+            "case Opcodes.EnterUiReady:",
+            StringComparison.Ordinal);
+        var nextCase = dispatch.IndexOf(
+            "case Opcodes.GameServerReady:",
+            uiReady,
+            StringComparison.Ordinal);
+        Check.True(uiReady > 0 && nextCase > uiReady, "EnterUiReady case found");
+        var body = dispatch[uiReady..nextCase];
+        var list = body.IndexOf(
+            "await SendGuildListAsync(cancellationToken);",
+            StringComparison.Ordinal);
+        Check.True(list > 0, "EnterUiReady pushes the guild list (10157)");
+        Check.True(
+            list < body.IndexOf("SendGuildWindowAsync", StringComparison.Ordinal),
+            "the list goes out beside the guild window push");
+
+        var info = dispatch.IndexOf(
+            "case Opcodes.ConsortiaInfoRequest:",
+            StringComparison.Ordinal);
+        Check.True(
+            info > 0 && dispatch.IndexOf(
+                "SendGuildListAsync",
+                info,
+                StringComparison.Ordinal) is var send && send > info &&
+                send < dispatch.IndexOf("break;", info, StringComparison.Ordinal),
+            "the 10179 window request still answers with the list");
+
+        var handler = File.ReadAllText(Path.Combine(
+            ServerGameSource(),
+            "GameClientHandler.GuildList.cs"));
+        var method = handler.IndexOf(
+            "private async Task SendGuildListAsync",
+            StringComparison.Ordinal);
+        Check.True(
+            method > 0 && !handler[method..].Contains(
+                "TryReadGuildAsync",
+                StringComparison.Ordinal),
+            "the list does not depend on the character having a guild");
+    }
+
+    private static string ServerGameSource()
+    {
+        for (var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            directory is not null;
+            directory = directory.Parent)
+        {
+            foreach (var candidate in new[]
+            {
+                Path.Combine(directory.FullName, "src", "Godswar.Server", "Game"),
+                Path.Combine(directory.FullName, "server", "src", "Godswar.Server", "Game")
+            })
+            {
+                if (File.Exists(Path.Combine(candidate, "GameClientHandler.Dispatch.cs")))
+                {
+                    return candidate;
+                }
+            }
+        }
+
+        throw new InvalidOperationException("server source not found");
     }
 
     private static void CheckEntry(

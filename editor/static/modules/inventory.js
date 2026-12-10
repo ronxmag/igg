@@ -44,8 +44,14 @@
   }
   function attrValue(id, grade) { return GW.attributeFamilies.format(P.meta.attributes[String(id)], grade); }
   function attrLabel(id) { const a = P.meta.attributes[String(id)]; const r = GW.catalog.loadedRow("appendattr", id); return (r && r.name) || (a && a.label) || ("attribute " + id); }
+  // BAGS-RETAIL: open bag cells = 24 x bag_num (the server sends bag_open; missing = all 96)
+  function bagOpen() { const c = (P.st && P.st.character) || {}; return c.bag_open == null ? 96 : Number(c.bag_open); }
+  function bagFullText() {
+    const n = bagOpen();
+    return n < 96 ? "The bag is full (" + n + " open cells: " + (n / 24) + " of 4 bag pages are open). Free a cell, or open more pages on the Character page." : "The bag is full (96 cells). Free a cell first.";
+  }
   function firstFree(loc) {
-    if (loc === LOC.BAG) { for (let s = 0; s < 96; s++) if (!P.items.has(key(LOC.BAG, s))) return s; return null; }
+    if (loc === LOC.BAG) { for (let s = 0; s < bagOpen(); s++) if (!P.items.has(key(LOC.BAG, s))) return s; return null; }
     const cap = P.st.character.warehouse_capacity;
     for (let s = 0; s < cap; s++) if (!P.items.has(key(LOC.WH, s))) return s;
     return null;
@@ -195,7 +201,7 @@
   }
   async function addAnywhere(id) {
     const s = firstFree(LOC.BAG);
-    if (s === null) { GW.alert("The bag is full (96 cells). Free a cell first.", "Bag full"); return; }
+    if (s === null) { GW.alert(bagFullText(), "Bag full"); return; }
     openEditor(LOC.BAG, s, Number(id));
   }
 
@@ -316,7 +322,7 @@
         const id = await GW.pick("item", { title: "Holy Boxes", filter: r => r.id >= 9020 && r.id <= 9024 });
         if (id !== null && id !== "") addAnywhere(id);
       } }, "+ Holy Box"),
-      h("a", { class: "gw-btnx", href: "#/favourites/" + P.cid }, "Favourites / copy items"),
+
       h("span", { class: "gw-inv-keys", "data-help": "Storage Box Keys (item 4102) in the bag. The Warehouse Manager uses 1 / 2 / 3 keys to open storage boxes 2, 3 and 4. The editor cannot raise the warehouse capacity itself, but it can give keys." },
         GW.icon((irow(P.meta.storage_key) || {}).sprite), " Storage Box Keys: ", h("b", { class: "gw-value" }, GW.fmt(P.st.storage_keys))),
       // W4A: the warehouse opener - pick how many boxes; the editor gives exactly the keys the game's policy asks for
@@ -335,7 +341,7 @@
     const w = GW.clear(P.equipWin);
     w.append(h("div", { class: "gw-wtitle" }, "Equipment"),
       h("div", { class: "gw-inv-tabs", role: "tablist" },
-        tabBtn("equip", "Equip", "Equipment slots 0-11 (the paperdoll of the bag window's Equip tab)."),
+        tabBtn("equip", "Equip", "The worn gear (the Equip tab of the game's bag window)."),
         tabBtn("fashion", "Fashion", "The costume slot (equipment slot 12)."),
         tabBtn("mount", "Mount", "The riding slot (the active mount, slot 20) and the five mount-gear slots 15-19. Gear needs a mount, and player level >= mount level >= gear level.")));
     const doll = h("div", { class: "gw-inv-doll", "data-tab": P.tab });
@@ -371,13 +377,19 @@
     const w = GW.clear(P.bagWin);
     w.append(h("div", { class: "gw-wtitle" }, "Bags I - IV"));
     const wrap = h("div", { class: "gw-inv-bags" });
+    const open = bagOpen();
     for (let p = 0; p < 4; p++) {
-      const g = h("div", { class: "gw-inv-grid six", role: "grid", "aria-label": "bag " + BAG_NAMES[p] });
-      for (let i = 0; i < 24; i++) g.append(makeCell(LOC.BAG, p * 24 + i));
-      wrap.append(h("div", { class: "gw-inv-bag" }, h("div", { class: "gw-inv-bagname", "data-help": "Bag " + BAG_NAMES[p] + " = bag slots " + (p * 24) + "-" + (p * 24 + 23) + "." }, "Bag " + BAG_NAMES[p]), g));
+      const locked = p * 24 >= open;      // BAGS-RETAIL: a page the character has not opened yet
+      const why = "Bag " + BAG_NAMES[p] + " is locked: this character has " + (open / 24) + " of 4 bag pages open (" + open + " cells). Open pages on the Character page (Bag pages), or in game with Parcel Stones.";
+      const g = h("div", { class: "gw-inv-grid six", role: "grid", "aria-label": "bag " + BAG_NAMES[p] + (locked ? " (locked)" : "") });
+      for (let i = 0; i < 24; i++) {
+        const s = p * 24 + i;
+        g.append(locked && !P.items.has(key(LOC.BAG, s)) ? makeCell(LOC.BAG, s, { locked: true, lockedHelp: why }) : makeCell(LOC.BAG, s));
+      }
+      wrap.append(h("div", { class: "gw-inv-bag" + (locked ? " gw-inv-lockedtab" : "") }, h("div", { class: "gw-inv-bagname", "data-help": locked ? why : "Bag " + BAG_NAMES[p] + " = bag slots " + (p * 24) + "-" + (p * 24 + 23) + "." }, "Bag " + BAG_NAMES[p] + (locked ? " 🔒" : "")), g));
     }
-    const used = P.st.items.filter(r => r.item_location === LOC.BAG).length;
-    w.append(wrap, h("div", { class: "gw-dim gw-inv-small" }, used + " of 96 cells used. Drag to move (dropping on a full cell swaps); Delete key removes the focused item."));
+    const used = P.st.items.filter(r => r.item_location === LOC.BAG && r.slot_index >= 0 && r.slot_index < open).length;
+    w.append(wrap, h("div", { class: "gw-dim gw-inv-small" }, used + " of " + open + " open cells used" + (open < 96 ? " (" + (open / 24) + " of 4 bag pages open)" : "") + ". Drag to move (dropping on a full cell swaps); Delete key removes the focused item."));
   }
 
   function drawWarehouse() {
@@ -446,6 +458,85 @@
     return d;
   }
 
+  // ------------------------------------------------------------ CHANGE-ITEM (the admin 26 Nov): another item, same stats
+  function changeButton(loc, slot, row, kind, closeEditor, dirty) {
+    return h("button", { class: "gw-btnx small", type: "button",
+      "data-help": "Turn this piece into another item of the same kind (a weapon into another weapon, a ring into another ring) and keep its quality, grade, append attributes, holy stones, gear EXP, holy suit and binding. Shows what is kept before it saves.",
+      onclick: async () => {
+        if (dirty && dirty() && !await GW.confirm({ title: "Unsaved changes", message: "This item has unsaved edits. Change item starts from the saved item and discards them. Continue?", ok: "Continue" })) return;
+        closeEditor(); changeItem(loc, slot, row, kind);
+      } }, "Change item…");
+  }
+  async function changeItem(loc, slot, row, kind) {
+    const context = P, targetCid = P.cid;
+    const current = () => P === context && context.root.isConnected;
+    const grp = P.meta.kind_slot[kind];
+    if (grp === undefined) { GW.alert("Change item is for gear only.", "Change item"); return; }
+    const g = grp === 9 ? 8 : grp;
+    const kinds = Object.keys(P.meta.kind_slot).filter(k => { const v = P.meta.kind_slot[k]; return (v === 9 ? 8 : v) === g; });
+    const slotName = (P.meta.slots[g] || { name: kind }).name;
+    const id = await GW.pick("item", { title: "Change " + iname(row.prop_id) + " into another " + slotName.toLowerCase() + " item - its stats are kept",
+      filter: r => kinds.includes(r.key) && Number(r.id) !== Number(row.prop_id) });
+    if (id === null || id === "" || !current()) return;
+    const pid = Number(id);
+    const drop = new Set();
+    let override = false, plan = null, seq = 0;
+    const out = h("div", { class: "gw-inv-chgout" }, h("p", { class: "gw-dim" }, "Working out what is kept ..."));
+    const tip = h("div", { class: "gw-inv-tip" });
+    const goBtn = h("button", { class: "gw-btnx", type: "button", disabled: true }, "Change item");
+    const line = (label, val) => h("div", { class: "gw-inv-chgline" }, h("span", { class: "gw-label" }, label), val);
+    const canGo = () => !!plan && !plan.plan.needs_drop.some(n => !drop.has(n.key)) && !(plan.over.length && !override) && !(plan.online && !plan.live_ok);
+    async function preview() {
+      const my = ++seq;
+      GW.clear(out).append(h("p", { class: "gw-dim" }, "Working out what is kept ..."));
+      goBtn.disabled = true;
+      try {
+        const r = await context.ctx.api("change/" + targetCid, { location: loc, slot, prop_id: pid, drop: [...drop], dry: true });
+        if (!current() || my !== seq) return;
+        plan = r;
+        const p = r.plan;
+        GW.clear(out).append(
+          line("From:", h("span", null, p.from.name + " #" + p.from.id)),
+          line("To:", h("span", null, p.to.name + " #" + p.to.id + (p.to.minlv ? " · Lv " + p.to.minlv : ""))),
+          line("Kept:", h("ul", { class: "gw-inv-chglist" }, p.kept.map(x => h("li", null, x)))),
+          p.adapted.length ? line("Changed to fit:", h("ul", { class: "gw-inv-chglist" }, p.adapted.map(x => h("li", null, x.why)))) : null,
+          p.dropped.length ? line("Removed:", h("ul", { class: "gw-inv-chglist" }, p.dropped.map(x => h("li", null, x.why)))) : null);
+        for (const n of p.needs_drop) {
+          const cb = h("input", { type: "checkbox", checked: drop.has(n.key) || null, onchange: ev => { if (ev.target.checked) drop.add(n.key); else drop.delete(n.key); preview(); } });
+          out.append(h("div", { class: "gw-inv-warn over" }, "▲ " + n.text), h("label", { class: "gw-inv-ovr" }, cb, n.key === "class" ? " drop the class stone" : " drop the elemental attributes"));
+        }
+        for (const n of p.notes) out.append(h("div", { class: "gw-inv-warn" }, "• " + n));
+        for (const w of r.warnings) out.append(h("div", { class: "gw-inv-warn" }, "• " + w));
+        for (const f of r.legality) out.append(h("div", { class: "gw-inv-warn" }, "• Item legality: " + f.message));
+        if (r.over.length) {
+          for (const w of r.over) out.append(h("div", { class: "gw-inv-warn over" }, "▲ " + w));
+          out.append(h("label", { class: "gw-inv-ovr" }, h("input", { type: "checkbox", checked: override || null, onchange: ev => { override = ev.target.checked; goBtn.disabled = !canGo(); } }), " Allow above the client limits"));
+        }
+        if (r.online) out.append(h("div", { class: "gw-online " + (r.live_ok ? "on" : "warn") }, r.live_ok ? "The player is online: the warehouse cell is changed now; they see it the next time they open storage." : "The player is online: this needs the character logged out (or move the item into the warehouse in game)."));
+        goBtn.disabled = !canGo();
+        const shownRow = Object.assign({}, row, r.item);
+        try { const t = await GW.render.tooltip("item", pid, inst(shownRow)); if (current() && my === seq) GW.clear(tip).append(t); } catch (err) { GW.clear(tip).append(h("span", { class: "tt-bad" }, err.message)); }
+      } catch (e) { if (my !== seq) return; plan = null; GW.clear(out).append(h("div", { class: "tt-bad" }, String(e.message || e))); }
+    }
+    goBtn.addEventListener("click", async () => {
+      if (!canGo() || !current()) return;
+      goBtn.disabled = true;
+      try {
+        const r = await context.ctx.api("change/" + targetCid, { location: loc, slot, prop_id: pid, drop: [...drop], override, expected: shown(row) });
+        if (!current()) return;
+        m.close();
+        await done(r, "change item");
+      } catch (err) { const k = await fail(err); if (k === "conflict") m.close(); else goBtn.disabled = false; }
+    });
+    const body = h("div", { class: "gw-mod-inventory gw-inv-chg" },
+      h("div", { class: "gw-inv-col" }, h("p", null, "The item in the " + where(loc, slot) + " becomes " + iname(pid) + ". Everything that belongs to this piece stays with it; only what the new item cannot hold is changed, and that is listed first."), out),
+      h("div", { class: "gw-inv-col gw-inv-prev" }, h("h3", { "data-help": "What the game client shows when you hover the changed item." }, "In-game tooltip after the change"), tip,
+        h("div", { class: "gw-inv-applies" }, GW.appliesChip("next_login", "applies at the next login")),
+        h("div", { class: "gw-inv-btns" }, goBtn, h("button", { class: "gw-btnx", type: "button", onclick: () => m.close() }, "Cancel"))));
+    const m = GW.modal(body, { title: "Change item in the " + where(loc, slot), wide: true });
+    preview();
+  }
+
   async function openEditor(loc, slot, newPid) {
     const context = P, targetCid = context.cid;
     const current = () => P === context && context.root.isConnected;
@@ -486,7 +577,7 @@
       offline: null,
       "live-add": "Configure the complete item before creating it, including attributes and sockets. Basic items can be given live. Giving a complete item with extra fields offers to log the player out first, then creates it in one saved edit.",
       "live-remove": "The player is logged in: this bag item can be removed live (Delete). Changing it needs the character logged out.",
-      locked: o.online ? (liveBag("character.give_item") ? "The player is logged in: the game server only changes BAG items live (add, move, remove). This needs the character logged out - use 'Kick to edit everything' on the online banner." : "The player is logged in. Live edits arrive with the round-2 server update; this character must be logged out.") : null,
+      locked: o.online ? (liveBag("character.give_item") ? "The player is logged in: the game server only changes BAG items live (add, move, remove). This needs the character logged out - use 'Kick to edit everything' on the online banner." : "The player is logged in and this game server cannot change items live (needs a server update): log the character out.") : null,
       readonly: "This editor is read-only for this database.",
     }[mode];
     if (banner) root.prepend(h("div", { class: "gw-online " + (mode === "live-add" || mode === "live-remove" ? "on" : "warn") + " gw-inv-edbanner" }, banner));
@@ -527,7 +618,7 @@
     if (!gear && !egg) left.append(h("p", { class: "gw-dim gw-inv-small" }, "Consumables and materials are normally Q0 / grade 10 (the game's own value for them)."));
 
     // count, bound
-    const stackF = GW.numberField({ field: "character_items.stack", label: "Count", value: D.stack, min: 1, max: force ? 32767 : overlap, onChange: v => { D.stack = v; changed(); } });
+    const stackF = GW.numberField({ field: "character_items.stack", label: "Count", value: D.stack, min: 1, max: force ? 99 : overlap, onChange: v => { D.stack = v; changed(); } }); // ITEM-STACKS: never above 99
     if (overlap === 1 && !force) { stackF.classList.add("gw-inv-dis"); stackF.dataset.help = "This item does not stack (Overlap 1)."; }
     const boundBtn = h("button", { class: "gw-btnx small", type: "button", "data-field": "character_items.bound", onclick: () => { D.bound = D.bound ? 0 : 1; drawBound(); changed(); } });
     const drawBound = () => { boundBtn.textContent = D.bound ? "Bound: can't be traded" : "Tradeable"; boundBtn.classList.toggle("on", !!D.bound); };
@@ -554,6 +645,10 @@
     const suitBox = h("div", { class: "gw-inv-line" });
     const sockList = h("div", { class: "gw-inv-socklist" });
     mid.append(h("h3", { "data-help": "Green attribute amounts use the selected gear grade. Quartz enhancement rank is a separate strength family. Click a line to replace it with the maximum supported family." }, "Append attributes"), attrBox);
+    // 26 Nov (the admin): one click for the class's best stats on this item (bag, worn or warehouse), the shared rule
+    if (gear && !lockExtras && GW.bestStats) mid.append(h("div", { class: "gw-inv-line gw-inv-best" }, GW.bestStats.button({
+      pid: () => pid, profession: () => P.st.character.profession, grade: () => D.item_grade, count: () => GW.bestStats.count(D),
+      onResult: r => { GW.bestStats.fill(D, r); changed(); } })));
     if (suitItem) mid.append(h("h3", { "data-help": "Class-suit pieces (tier III / IV) may carry one class attribute and up to two elemental attributes of different elements (the database refuses anything else). Elemental values grow with the grade: +0.40% per grade (+0.20% for 'chance' attributes)." }, "Class and elemental attributes"), classBox);
     else if (classItem) mid.append(h("h3", { "data-help": "Any gear may carry one class stone (the 5th stat), as players can reach in game. Elemental attributes stay on class-suit pieces only." }, "Class stone (5th stat)"), classBox);
     if (gear) mid.append(h("h3", { "data-help": "Holy suit tier and level of this gear (tier x 100 + level, e.g. 403 = Level 3 Platinum). Equipped gear in slots 0-11 adds holy-suit points; the server recomputes them when the equipment changes." }, "Holy suit (Vestment)"), suitBox,
@@ -647,7 +742,7 @@
     const ovr = h("label", { class: "gw-inv-ovr hidden", "data-help": "The database accepts these values but the Godswar Origin client cannot show them (quality above 10, grade above 12, more than 4 sockets, stone values the game never rolls). Tick to save anyway." },
       h("input", { type: "checkbox", onchange: ev => { override = ev.target.checked; } }), " Allow above the client limits");
     const frc = P.meta.allow_force ? h("label", { class: "gw-inv-ovr", "data-help": "Force: skip the slot / kind / stack / mount rules (the editor was started with --allow-force). Only for repairs." },
-      h("input", { type: "checkbox", onchange: ev => { force = ev.target.checked; stackF.setRange(1, force ? 32767 : overlap); } }), " force (skip slot and stack rules)") : null;
+      h("input", { type: "checkbox", onchange: ev => { force = ev.target.checked; stackF.setRange(1, force ? 99 : overlap); } }), " force (skip slot and stack rules)") : null;
     const saveBtn = h("button", { class: "gw-btnx", type: "button" }, mode === "live-add" ? "Give item" : "Save");
     const delBtn = !isNew ? h("button", { class: "gw-btnx danger", type: "button", onclick: () => deleteItem(loc, slot, () => m.close()) }, mode === "live-remove" ? "Delete live" : "Delete") : null;
     const quick = h("div", { class: "gw-inv-quick" });
@@ -656,9 +751,11 @@
         const ts = slotFor(kind);
         if (ts !== null) quick.append(h("button", { class: "gw-btnx small", type: "button", "data-help": "Move it into its equipment slot (" + P.meta.slots[ts].name + "); an item already there swaps into this cell.", onclick: () => { m.close(); moveItem(loc, slot, LOC.EQUIP, ts); } }, "Equip"));
       }
-      if (loc !== LOC.BAG) quick.append(h("button", { class: "gw-btnx small", type: "button", onclick: () => { const s = firstFree(LOC.BAG); if (s === null) return GW.alert("The bag is full."); m.close(); moveItem(loc, slot, LOC.BAG, s); } }, "To bag"));
+      if (gear) quick.append(changeButton(loc, slot, old, kind, () => m.close(), () => ITEM_FIELDS.some(f => String(D[f]) !== String(old[f]))));
+      if (loc !== LOC.BAG) quick.append(h("button", { class: "gw-btnx small", type: "button", onclick: () => { const s = firstFree(LOC.BAG); if (s === null) return GW.alert(bagFullText(), "Bag full"); m.close(); moveItem(loc, slot, LOC.BAG, s); } }, "To bag"));
       if (loc !== LOC.WH) quick.append(h("button", { class: "gw-btnx small", type: "button", onclick: () => { const s = firstFree(LOC.WH); if (s === null) return GW.alert("The warehouse is full (or locked)."); m.close(); moveItem(loc, slot, LOC.WH, s); } }, "To warehouse"));
     }
+    if (!isNew && gear && o.online && loc === LOC.WH && P.st.writable) quick.append(changeButton(loc, slot, old, kind, () => m.close(), () => ITEM_FIELDS.some(f => String(D[f]) !== String(old[f]))));
     right.append(h("h3", { "data-help": "What the game client shows when you hover this item, recomputed as you edit." }, "In-game tooltip (live preview)"), prev, warnBox, ovr, frc || "",
       h("div", { class: "gw-inv-applies" }, GW.appliesChip(mode === "live-add" || mode === "live-remove" ? "live" : "next_login",
         mode === "live-add" ? "basic items live; complete items after logout" : mode === "live-remove" ? "applied now (live)" : "applies at the next login")),

@@ -126,8 +126,9 @@ internal sealed class HarborAttackCompletionRewardRequest
             percentOfLevel is < 0 or > HarborAttackCompletionRewardPolicy.MaximumPercentOfLevel ||
             roster.Length is < 1 or > 5 ||
             roster.Any(static member => member.AccountId <= 0 || member.CharacterId <= 0) ||
-            roster.Select(static member => member.CharacterId).Distinct().Count() != roster.Length ||
-            roster.Select(static member => member.AccountId).Distinct().Count() != roster.Length)
+            // MULTILOGIN-POLICY ml1: distinct characters only (admission, gated by account.multi_login, decides accounts;
+            // a run admitted with the switch on must still settle after it is turned off).
+            roster.Select(static member => member.CharacterId).Distinct().Count() != roster.Length)
         {
             throw new ArgumentException("Invalid Bay Under Attack completion evidence.");
         }

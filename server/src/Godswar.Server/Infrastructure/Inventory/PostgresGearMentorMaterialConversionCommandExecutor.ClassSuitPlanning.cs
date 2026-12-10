@@ -11,7 +11,8 @@ internal sealed partial class
         CompactItemEntry authoritativeEquipment,
         byte profession,
         int playerLevel,
-        ClassSuitCommand command)
+        ClassSuitCommand command,
+        int openSlots) // BAGS-RETAIL: 24 x bag_num
     {
         if (command.Operation is
             ClassSuitCommandOperation.AddAttribute or
@@ -40,7 +41,8 @@ internal sealed partial class
                     command.Gear.KitBagSlot,
                     CompactItemEntry.Parse(
                         command.Gear.ExpectedCompactItemState),
-                    insignia))
+                    insignia),
+                openSlots)
             : ClassSuitConversionPlanner.Create(
                 _itemContent.Templates,
                 kitBag,
@@ -49,7 +51,8 @@ internal sealed partial class
                 new ClassSuitConversionRequest(
                     operation,
                     ToConversionSelection(command.Gear),
-                    insignia));
+                    insignia),
+                openSlots);
         var mutations = result.Mutations.Select(static value =>
             new ClassSuitPlannedMutation(
                 ClassSuitItemLocation.KitBag,

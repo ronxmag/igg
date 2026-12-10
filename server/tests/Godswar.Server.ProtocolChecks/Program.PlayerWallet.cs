@@ -12,6 +12,7 @@ internal static partial class Program
         character.Gold = 6;
         character.MedusaHonorPoints = 2_025;
         character.BindingGold = 7_321;
+        character.ExchangePoint = 4_242;
         character.CurrentMap = 200;
         var packet = PacketBuilder.PlayerDetail(character);
 
@@ -32,6 +33,14 @@ internal static partial class Program
         Check.Equal(character.Gold, ReadInt32(packet, 120), "PlayerDetail captured gold field");
         Check.Equal(character.MedusaHonorPoints, ReadInt32(packet, 124), "PlayerDetail Medusa Honor field");
         Check.Equal(character.BindingGold, ReadInt32(packet, 132), "PlayerDetail B-Gold field");
+        // POINT-ROW: GameData+0x2D8 (the "Point" row) = wire 128; the template's 0 used to blank it.
+        Check.Equal(character.ExchangePoint, ReadInt32(packet, 128), "PlayerDetail Point (exchange_point) field");
+        Check.Equal(character.ExchangePoint, ReadInt32(PacketBuilder.PlayerStatusUpdate(character, 0x1448u), 132),
+            "local 10166 wire 132 carries the same Point total");
+        Check.Equal(0, ReadInt32(PacketBuilder.PlayerStatusUpdate(character, 0x7135B24Eu), 132),
+            "remote 10166 keeps the Point total private (template 0)");
+        character.ExchangePoint = -5;
+        Check.Equal(0, ReadInt32(PacketBuilder.PlayerDetail(character), 128), "PlayerDetail clamps a negative Point to 0");
 
         return Task.CompletedTask;
     }

@@ -39,6 +39,7 @@ internal sealed partial class GameClientHandler
         // EXP. The kill still settles (zero award, as for a monster outside the level gap), so the death event,
         // quest credit and corpse handling are unchanged.
         var noExperienceSummon = _registry.ResolveNoExperienceRuntimeSpawnSource(_session, damageResult);
+        var levelBeforeKill = _character.Level; // MAXLVL-MSG: the projection below may level a Lv199 up to 200
         var rewardEligible = noExperienceSummon is null &&
             MonsterRewardCatalog.IsEligible(
                 damageResult.Monster,
@@ -217,7 +218,10 @@ internal sealed partial class GameClientHandler
             awardedTalentExperience,
             settlement,
             worldBossControl,
-            monsterLoot);
+            monsterLoot,
+            // MAXLVL-MSG: a Lv200 kill of a monster that would pay EXP below the cap (in the level gap, not a summon).
+            MaxLevelNoExperience: rewardEligible &&
+                levelBeforeKill >= PlayerExperienceCatalog.MaximumLevel);
     }
 
     private async Task PublishMonsterKillRewardAsync(
@@ -394,6 +398,10 @@ internal sealed partial class GameClientHandler
             await LogKillGainAsync(damageResult.Monster.Definition.DisplayName, (int)Math.Min(int.MaxValue, progression.ExperienceGained),
                 (int)Math.Min(int.MaxValue, progression.TalentExperienceGained), pending.PartyShare,
                 settlement.PetExperience?.AwardedExperience ?? 0, cancellationToken);
+            if (pending.MaxLevelNoExperience)
+            {
+                await SendMaxLevelNoExperienceNoticeAsync("kill", cancellationToken); // MAXLVL-MSG
+            }
         }
 
         await PublishWorldBossAreaControlAsync(
@@ -412,7 +420,8 @@ internal sealed partial class GameClientHandler
         MonsterRewardSettlement Settlement,
         FactionAreaExperienceControl? WorldBossControl,
         MonsterLootPresentation? MonsterLoot,
-        bool PartyShare = false);
+        bool PartyShare = false,
+        bool MaxLevelNoExperience = false);
 
     private async Task<MonsterRewardSettlement?>
         SettleLegacyMonsterRewardAsync(

@@ -49,9 +49,10 @@ internal sealed partial class PostgresPetDurableCommandExecutor
         }
         // Validate every possible single outcome before drawing RNG. Bag capacity
         // must never expose a selective retry that favors particular rewards.
+        var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, token); // BAGS-RETAIL
         foreach (var outcome in outcomes)
             if (!KitBagItemGrantPlanner.TryAdd(afterConsume, outcome.ItemId, outcome.Quantity, 99,
-                    binding[outcome.ItemId], out _))
+                    binding[outcome.ItemId], out _, openSlots))
                 return new(PetDurableReceiptStatus.WonderlandSackBagFull, KitBagSlot: bagSlot);
 
         var totalWeight = WonderlandSackRewardPolicy.TotalWeight(sackId);
@@ -59,7 +60,7 @@ internal sealed partial class PostgresPetDurableCommandExecutor
         var index = WonderlandSackRewardPolicy.SelectIndex(sackId, roll);
         var reward = outcomes[index];
         var bound = binding[reward.ItemId];
-        if (!KitBagItemGrantPlanner.TryAdd(afterConsume, reward.ItemId, reward.Quantity, 99, bound, out var planned))
+        if (!KitBagItemGrantPlanner.TryAdd(afterConsume, reward.ItemId, reward.Quantity, 99, bound, out var planned, openSlots))
             throw new InvalidDataException("A preflighted Wonderland sack reward no longer fits.");
         var consumed = await ConsumeOneStackItemAsync(connection, transaction, characterId, bagSlot, sack, token);
         var revision = await AdvanceInventoryRevisionAsync(connection, transaction, characterId, character.InventoryRevision, token);

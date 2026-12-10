@@ -8,13 +8,16 @@
   const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
   const when = t => t ? String(t).replace("T", " ").slice(0, 16) : "";
 
-  GW.module("gm_powers", {
+    // with the account list in charge, a character's GM mark alone gives nothing (review: "GMs now 3" next to an empty list)
+  let ALLOW = new Set();
+  const allowed = g => ALLOW.has(Number(g.account_id ?? g.account));
+GW.module("gm_powers", {
     async mount(el, ctx) {
       const body = h("div");
       el.append(body);
 
       async function load() {
-        const d = await ctx.api("overview");
+        const d = await ctx.api("overview"); ALLOW = new Set((d.allowlist || []).map(a => Number(a.id)));
         GW.clear(body);
         const pending = {};                                   // key -> wanted state, not saved yet
         const want = p => (p.key in pending ? pending[p.key] : p.allowed);
@@ -31,7 +34,7 @@
             card("GM commands", d.commands_enabled === false ? "OFF at start-up" : d.master ? "ON" : "OFF (master switch)",
               d.commands_enabled === false ? "GODSWAR_DEVELOPER_COMMANDS_ENABLED is off: nobody is a GM until the game is restarted with it on" : d.master ? plural(on, "power") + " of " + total + " allowed" : "every GM power is refused", d.master && d.commands_enabled !== false ? "gmp-on" : "gmp-off"),
             card("Who is a GM", d.authority === "character_flag" ? "Character flag" : d.authority === "account_allowlist" ? "Account list" : "?", d.who_rule),
-            card("GMs now", String(d.gms.filter(g => g.works).length), d.authority === "character_flag" ? d.gms.filter(g => g.works).map(g => g.name).join(", ") || "nobody" : plural(d.allowlist.length, "account") + " on the allow list: " + (d.allowlist.map(a => a.username).join(", ") || "none"))),
+            card("GMs now", String(d.gms.filter(g => g.works && (d.authority === "character_flag" || allowed(g))).length), d.authority === "character_flag" ? d.gms.filter(g => g.works).map(g => g.name).join(", ") || "nobody" : plural(d.allowlist.length, "account") + " on the allow list: " + (d.allowlist.map(a => a.username).join(", ") || "none"))),
           d.why_not_ready ? h("p", { class: "tt-bad" }, d.why_not_ready) : h("p", { class: "gw-dim" }, "A switch " + d.applies_text + "."),
           d.pending && d.pending.length ? h("p", { class: "gw-dim" }, "Saved but not yet read by the game (it polls every 5 seconds): " + d.pending.join(", ")) : null));
 
@@ -94,9 +97,9 @@
         const who = h("div", { class: "gw-frame-simplewindow gmp-panel" }, h("h2", null, "Who is a GM"), h("p", { class: "gw-dim" }, d.who_rule));
         who.append(h("table", { class: "gmp-table" }, h("thead", null, h("tr", null, ["Character", "Level", "Account", "Server", "Now", "GM rights", ""].map(t => h("th", null, t)))),
           h("tbody", null, d.gms.length ? d.gms.map(g => h("tr", null, h("td", null, g.name), h("td", null, String(g.level)), h("td", null, g.username + " (#" + g.account_id + ")"), h("td", null, String(g.realm)),
-            h("td", null, g.online ? "online" : "offline"), h("td", { class: g.works ? "gmp-on" : "gmp-off" }, g.works ? (d.authority === "character_flag" ? "yes" : "flag set, but the account list decides") : "no: " + (g.why_not || "")),
+            h("td", null, g.online ? "online" : "offline"), h("td", { class: g.works ? "gmp-on" : "gmp-off" }, g.works ? (d.authority === "character_flag" ? "yes" : (allowed(g) ? "yes (its account is on the list)" : "no: the account list decides and this account is not on it")) : "no: " + (g.why_not || "")),
             h("td", null, h("button", { type: "button", class: "gw-btnx small danger", disabled: !d.writable || null, onclick: () => setGm(g, false) }, "Revoke")))) : h("tr", null, h("td", { colspan: 7, class: "gw-dim" }, "No character has the GM flag.")))));
-        if (d.allowlist.length || d.authority === "account_allowlist") who.append(h("p", { class: "gw-dim" }, "Account allow list (GODSWAR_DEVELOPER_ACCOUNT_IDS, a root-owned start-up setting" + (d.authority === "character_flag" ? "; NOT used while the character flag decides" : "") + "): " + (d.allowlist.map(a => a.username + " (#" + a.id + ")").join(", ") || "empty")));
+        if (d.allowlist.length || d.authority === "account_allowlist") who.append(h("p", { class: "gw-dim" }, "Accounts that are always GMs (a server start-up setting" + (d.authority === "character_flag" ? "; not used while the character's GM mark decides" : "") + "): " + (d.allowlist.map(a => a.username + " (#" + a.id + ")").join(", ") || "empty")));
         const q = h("input", { type: "text", maxlength: 32, placeholder: "Start of a character name", "aria-label": "Character name" }), found = h("div");
         async function search() {
           GW.clear(found);

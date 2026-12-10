@@ -59,7 +59,7 @@ internal static class PetManagerProtocolChecks
             !PetManagerProtocol.TryGetInformationPage(0, out _) &&
             !PetManagerProtocol.TryGetInformationPage(6, out _) &&
             !PetManagerProtocol.TryGetInformationPage(9, out _) &&
-            !PetManagerProtocol.TryGetInformationPage(12, out _),
+            !PetManagerProtocol.TryGetInformationPage(13, out _), // WARDROBE-JADES: 12 is the authored trade page (WardrobeJadeChecks)
             "dynamic or uncaptured mutation pages are not exposed as static pages");
         Check.True(
             PetManagerProtocol.TryBuildSkillUnlearnPage(

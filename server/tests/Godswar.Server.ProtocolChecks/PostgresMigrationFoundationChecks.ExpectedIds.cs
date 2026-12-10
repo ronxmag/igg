@@ -210,6 +210,26 @@ internal static partial class PostgresMigrationFoundationChecks
         "20261113_242_session_health", // W6A per-connection login and session health
         "20261122_243_clear_stale_login_status", // W14 one-off clear of stale token-less login flags
         "20261122_244_medusa_title_order", // MEDUSA-TITLES fastest Advanced clear = Executioners (+3%)
-        "20261124_245_outpost_npc_camp_neutral" // W23 outpost NPCs open to both camps (0x0211)
+        "20261124_245_outpost_npc_camp_neutral", // W23 outpost NPCs open to both camps (0x0211)
+        "20261125_246_monster_curves", // MONSTER-CURVES hot per-map monster stat curves
+        "20261125_247_bags_retail_open_existing", // BAGS-RETAIL existing characters keep all 4 bag pages
+        "20261125_248_bags_retail_open_page_guard", // BAGS-RETAIL no bag row on a locked page; bag_num 1-4
+        "20261125_249_system_alerts", // IG2 System alerts page settings
+        "20261125_250_world_boss_respawn_override", // IG3B boss return split from the area bonus end
+        "20261125_252_soft_deleted_account_names", // SOFTDEL-NAMES soft-deleted accounts free their character names
+        "20261125_253_monster_template_percent", // E4 hand-edit percents on the code-built maps
+        "20261126_254_multi_character_slots", // MULTICHAR character slots 0..15
+        "20261126_255_account_deletions_kept", // NODELETE soft-deleted accounts kept
+        "20261126_256_holy_suit_storage_per_character", // MULTICHAR mc3 Holy Box storage per character
+        "20261127_257_atlantis_forfeited_members", // RECONNECT W51 absent admitted Atlantis members forfeit
+        "20261127_258_run_rewards_per_character", // MULTILOGIN-POLICY ml1 run reward ledgers per character
+        "20261128_259_pet_wardrobe_jade_trade_audit", // WARDROBE-JADES pet audit verb
+        "20261204_260_atlantis_reward_currency", // ATLANTIS-POINTS (W64) Atlantis reward currency
+        "20261204_261_title_reward_claims", // TITLE-REWARDS W65
+        "20261205_262_mail_letters", // MAIL-PARCEL player letters
+        "20261205_263_title_grant_expiry", // TITLE-EXPIRY
+        "20261205_264_mail_attachments", // MAIL-PARCEL silver and item attachments
+        "20261207_265_mail_no_expiry", // MAIL-RULES letters never expire
+        "20261208_266_pvp_safe_zones" // SAFE-ZONES-DB
     ];
 }

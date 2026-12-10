@@ -28,12 +28,12 @@ internal static partial class PostgresRealmMigrationIntegrationChecks
         string realmExpression)
     {
         await using var command = dataSource.CreateCommand($"""
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 {realmExpression},
                 @name

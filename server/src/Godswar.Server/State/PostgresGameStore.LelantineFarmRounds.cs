@@ -125,8 +125,10 @@ internal sealed partial class PostgresGameStore : ILelantineFarmRoundStore
         if (scorers.Count > 0)
         {
             // First place on the overall ranking takes the title (the client's own text: "first place on the rankings").
+            // W69 (the admin np2c o2): the winner's weekly reward row is written even when 5112 is already held.
             await GrantFarmTitleCoreAsync(connection, transaction, scorers[0].Character, HeroOfLelantineTitleId,
-                $"Lelantine Farm round {roundStart:u}", token);
+                $"Lelantine Farm round {roundStart:u}", token,
+                payWeeklyIfOwned: Godswar.Server.Application.Titles.TitleRewardPolicy.LelantinePaysWeekly());
         }
 
         await using (var finish = new NpgsqlCommand("""
@@ -149,17 +151,87 @@ internal sealed partial class PostgresGameStore : ILelantineFarmRoundStore
 
     private static async Task GrantFarmTitleCoreAsync(
         NpgsqlConnection connection, NpgsqlTransaction? transaction, int characterId, int titleId, string note,
-        CancellationToken token)
+        CancellationToken token, bool payWeeklyIfOwned = false)
     {
-        await using var command = new NpgsqlCommand("""
-            INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note)
-            VALUES (@character, @title, 'lelantine-farm', @note)
-            ON CONFLICT (character_id, title_id) DO NOTHING;
-            """, connection, transaction);
+        // TITLE-EXPIRY: the round winner's 5112 lasts 7 days and a new win restarts them (switch on).
+        var timed = titleId == HeroOfLelantineTitleId &&
+            Godswar.Server.Application.Titles.TitleExpiryPolicy.IsEnabled;
+        await using var command = new NpgsqlCommand(
+            FarmTitleGrantSql(payWeeklyIfOwned && titleId == HeroOfLelantineTitleId, timed), connection, transaction);
+        if (timed)
+        {
+            command.Parameters.AddWithValue("expiry_days", Godswar.Server.Application.Titles.TitleExpiryPolicy.LelantineDays);
+        }
+
         command.Parameters.AddWithValue("character", characterId);
         command.Parameters.AddWithValue("title", titleId);
         command.Parameters.AddWithValue("note", note.Length > 500 ? note[..500] : note);
         await command.ExecuteNonQueryAsync(token);
+    }
+
+    /// <summary>
+    /// The farm title grant. TITLE-REWARDS W65: a title this call really added (5112 ranking, 5111 Skull Crusher)
+    /// gets its reward row. W69 (<paramref name="weeklyWin"/>, the round winner's 5112 while
+    /// <c>title.lelantine_pays_weekly</c> is on): the reward row follows the win itself, so a winner who already
+    /// holds 5112 still gets this ISO week's row; the grant row is unchanged (added once, never renewed).
+    /// </summary>
+    /// <remarks>
+    /// TITLE-EXPIRY (<paramref name="timed"/>: Hero of Lelantine while <c>title.shared_expiry</c> is on): the grant
+    /// gets an end date and a new win by a holder restarts it (<c>DO UPDATE</c>, farm grants only; an editor or GM
+    /// grant of 5112 stays permanent). The W65 reward path (<paramref name="weeklyWin"/> false) then reads only the
+    /// rows the grant really inserted for a character that never had a 5112 reward row, so neither a renewal nor a
+    /// re-win after the title lapsed pays there: weekly pay off stays "the first win only".
+    /// </remarks>
+    internal static string FarmTitleGrantSql(bool weeklyWin, bool timed = false)
+    {
+        var won = weeklyWin
+            ? """
+
+                  ), won AS (
+                      SELECT @character::integer AS character_id, @title::integer AS title_id
+              """
+            : string.Empty;
+        if (!timed)
+        {
+            return $"""
+                WITH granted AS (
+                    INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note)
+                    VALUES (@character, @title, 'lelantine-farm', @note)
+                    ON CONFLICT (character_id, title_id) DO NOTHING
+                    RETURNING character_id, title_id{won}
+                ), eligible AS (
+                    {Godswar.Server.Application.Titles.TitleRewardPolicy.EligibilityInsertSql(
+                        weeklyWin ? "won" : "granted", Godswar.Server.Application.Titles.TitleRewardPolicy.SourceLelantine)}
+                )
+                SELECT count(*) FROM granted;
+                """;
+        }
+
+        var source = weeklyWin ? "won" : "inserted";
+        var fresh = weeklyWin
+            ? won
+            : """
+
+                  ), inserted AS (
+                      SELECT g.character_id, g.title_id FROM granted g WHERE g.fresh
+                        AND NOT EXISTS (SELECT 1 FROM public.character_title_reward_claims c
+                                        WHERE c.character_id = g.character_id AND c.title_id = g.title_id)
+              """;
+        return $"""
+            WITH granted AS (
+                INSERT INTO public.character_title_grants (character_id, title_id, granted_by, note, expires_at)
+                VALUES (@character, @title, 'lelantine-farm', @note,
+                    {Godswar.Server.Application.Titles.TitleExpiryPolicy.GrantExpiresAtSql})
+                ON CONFLICT (character_id, title_id) DO UPDATE
+                    SET granted_at = transaction_timestamp(), note = EXCLUDED.note, expires_at = EXCLUDED.expires_at
+                    WHERE public.character_title_grants.granted_by = 'lelantine-farm'
+                RETURNING character_id, title_id, (xmax = 0) AS fresh{fresh}
+            ), eligible AS (
+                {Godswar.Server.Application.Titles.TitleRewardPolicy.EligibilityInsertSql(
+                    source, Godswar.Server.Application.Titles.TitleRewardPolicy.SourceLelantine)}
+            )
+            SELECT count(*) FROM granted;
+            """;
     }
 
     public async Task GrantFarmTitleAsync(
@@ -283,7 +355,9 @@ internal sealed partial class PostgresGameStore : ILelantineFarmRoundStore
         else
         {
             short slot = -1;
-            for (short candidate = 0; candidate < KitBagItemGrantPlanner.SlotCount; candidate++)
+            // BAGS-RETAIL: only the open bag pages.
+            var openSlots = await KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
+            for (short candidate = 0; candidate < openSlots; candidate++)
             {
                 if (!occupied.Contains(candidate)) { slot = candidate; break; }
             }

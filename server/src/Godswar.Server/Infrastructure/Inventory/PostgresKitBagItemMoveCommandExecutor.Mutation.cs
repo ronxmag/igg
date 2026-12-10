@@ -45,14 +45,23 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
             eventId,
             cancellationToken);
 
-        var after = await MoveItemsAsync(
-            connection,
-            transaction,
-            context.Subject.CharacterId,
-            slots,
-            context.Command.SourceKitBagSlot,
-            context.Command.DestinationKitBagSlot,
-            cancellationToken);
+        var after = status == KitBagItemMoveResultStatus.Stacked
+            ? await MergeItemsAsync(
+                connection,
+                transaction,
+                context.Subject.CharacterId,
+                slots,
+                context.Command.SourceKitBagSlot,
+                context.Command.DestinationKitBagSlot,
+                cancellationToken)
+            : await MoveItemsAsync(
+                connection,
+                transaction,
+                context.Subject.CharacterId,
+                slots,
+                context.Command.SourceKitBagSlot,
+                context.Command.DestinationKitBagSlot,
+                cancellationToken);
         await AdvanceInventoryRevisionAsync(
             connection,
             transaction,
@@ -74,7 +83,10 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
             entryOrdinal: 0,
             source,
             after.SourceAfterState,
-            cancellationToken);
+            cancellationToken,
+            mutationKind: status != KitBagItemMoveResultStatus.Stacked
+                ? "move"
+                : after.SourceAfterState is null ? "delete" : "update");
         await ReachAsync(
             PostgresKitBagItemMoveCommandStage
                 .InventoryLedgerInserted,
@@ -85,7 +97,7 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
             if (after.DestinationAfterState is null)
             {
                 throw new InvalidDataException(
-                    "A swap has no destination final state.");
+                    "A swap or merge has no destination final state.");
             }
             await InsertInventoryLedgerAsync(
                 connection,
@@ -96,7 +108,8 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
                 entryOrdinal: 1,
                 slots.Destination,
                 after.DestinationAfterState,
-                cancellationToken);
+                cancellationToken,
+                mutationKind: status == KitBagItemMoveResultStatus.Stacked ? "update" : "move");
             await ReachAsync(
                 PostgresKitBagItemMoveCommandStage
                     .InventoryLedgerInserted,
@@ -165,8 +178,9 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
         long inventoryRevision,
         short entryOrdinal,
         LockedKitBagItem item,
-        string afterState,
-        CancellationToken cancellationToken)
+        string? afterState,
+        CancellationToken cancellationToken,
+        string mutationKind = "move")
     {
         await using var command = CreateCommand(
             """
@@ -190,7 +204,7 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
                 @inventoryRevision,
                 @entryOrdinal,
                 @itemInstanceId,
-                'move',
+                @mutationKind,
                 1,
                 @beforeState,
                 @afterState,
@@ -220,7 +234,8 @@ internal sealed partial class PostgresKitBagItemMoveCommandExecutor
             NpgsqlDbType.Jsonb).Value = item.BeforeState;
         command.Parameters.Add(
             "afterState",
-            NpgsqlDbType.Jsonb).Value = afterState;
+            NpgsqlDbType.Jsonb).Value = afterState is null ? DBNull.Value : afterState;
+        command.Parameters.AddWithValue("mutationKind", mutationKind);
         command.Parameters.AddWithValue(
             "reasonCode",
             KitBagItemMovePersistenceCodec.LedgerReasonCode);

@@ -14,8 +14,8 @@ internal static partial class PostgresItemTemplateContentIntegrationChecks
         account.Parameters.AddWithValue("name", "b09hs_" + token);
         var accountId = Convert.ToInt32(await account.ExecuteScalarAsync());
         await using var character = new NpgsqlCommand("""
-            INSERT INTO character_base(account_id,server_id,name,camp,profession,fighter_job_lv)
-            VALUES(@account,1,@name,1,1,80) RETURNING id;
+            INSERT INTO character_base(bag_num, account_id,server_id,name,camp,profession,fighter_job_lv)
+            VALUES(4, @account,1,@name,1,1,80) RETURNING id;
             """, connection, transaction);
         character.Parameters.AddWithValue("account", accountId);
         character.Parameters.AddWithValue("name", "HS" + token);

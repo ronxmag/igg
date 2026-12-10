@@ -88,7 +88,7 @@ internal static partial class InstanceCallerProtocolChecks
             repetitionIndex: 0,
             groupIndex: 0,
             state: 5,
-            entryLimit: 1);
+            rosterCapacity: PacketBuilder.RepetitionRosterCapacity);
         var fight = PacketBuilder.RepetitionFightInfo(
             remainingSeconds: 2_399,
             teamScore: 17);
@@ -100,6 +100,8 @@ internal static partial class InstanceCallerProtocolChecks
             BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(4)) == 209 &&
             BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(6)) == 0 &&
             BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(10)) == 5 &&
+            // PARTY-FIXES: +12 is the run's roster cap (client in-run invite), not a daily limit.
+            BinaryPrimitives.ReadUInt16LittleEndian(sync.AsSpan(12)) == 5 &&
             fight.Length == 20 &&
             BinaryPrimitives.ReadUInt16LittleEndian(fight) == 20 &&
             BinaryPrimitives.ReadUInt16LittleEndian(fight.AsSpan(2)) ==
@@ -133,7 +135,7 @@ internal static partial class InstanceCallerProtocolChecks
 
         var roster = PacketBuilder.RepetitionInstanceMembers(
         [
-            new(202, "-Alboz-", 139, RepetitionMemberState.Online, 1),
+            new(202, "-Alboz-", 139, RepetitionMemberState.Online, 1, IsLeader: true),
             new(203, "Perseus", 90, RepetitionMemberState.Offline, 3)
         ]);
         Check.True(
@@ -144,10 +146,13 @@ internal static partial class InstanceCallerProtocolChecks
             BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(8)) == 202 &&
             BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(44)) == 139 &&
             roster[48] == (byte)RepetitionMemberState.Online &&
+            // PARTY-FIXES: class at +39, leader flag at +41 (Origin 0x5E6CD0).
+            roster[47] == 1 &&
             roster[49] == 1 &&
             BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(52)) == 203 &&
             roster[92] == 0 &&
-            roster[93] == 3,
+            roster[91] == 3 &&
+            roster[93] == 0,
             "captured instance roster frame carries exact online and profession fields");
     }
 

@@ -1,0 +1,32 @@
+{
+  "rule": "AUTOSKILL-TALENTS v1",
+  "about": "The talent half of Auto-skill (best for class), shared by the editor (modules/_autoskill_talents.py) and the game server's /autoskill (Application/Talents/AutoskillTalentRule.g.cs, generated from this file by skills_data/build_autoskill_talents_cs.py). Our own rule (the admin 27 Nov as1): no retail talent guide exists in Reference/ (IGG site 2022, GodsArena wiki), so the weights below are a role choice per class, written down here. Each talent's per-rank value = weight of its effect x (1000 x its effect value / the largest value of that effect among the class's talents). Points are spent one rank at a time on the step with the best value x effective-rank gain / rated cost (integer cross-multiplication; ties go to the talent first in the class's load order, then the lower id), never above client_cap, never before the level the server wants for that rank, never past the points the character has. Weight 0 = never bought.",
+  "client_cap": 100,
+  "classes": {
+    "0": {
+      "name": "Warrior",
+      "role": "front-line melee: melee damage first, then health and melee defence, then the rest",
+      "weights": {"PhyDamage": 6, "PhyAttack": 5, "MaxHP": 4, "PhyDefend": 4, "Hit": 3, "DamageSorb": 3,
+                  "FrenzyMiss": 2, "MagicDefend": 2, "Miss": 2, "StatusHit": 2, "StatusMiss": 1, "HPResume": 1, "MaxMP": 1}
+    },
+    "1": {
+      "name": "Champion",
+      "role": "melee damage dealer: melee damage, crit and hit first, then health and absorption, then the rest",
+      "weights": {"PhyDamage": 6, "PhyAttack": 5, "FrenzyHit": 5, "Hit": 4, "MaxHP": 3, "DamageSorb": 3,
+                  "PhyDefend": 2, "MagicDefend": 2, "FrenzyMiss": 2, "Miss": 2, "Becure": 1, "HPResume": 1, "MPResume": 1}
+    },
+    "2": {
+      "name": "Priest",
+      "role": "healer: healing effect and magic attack first, then mana, mana regeneration and health, then the rest",
+      "weights": {"Cure": 6, "MagicAttack": 5, "MaxMP": 4, "MPResume": 4, "MaxHP": 3, "DamageSorb": 3,
+                  "MagicDefend": 2, "PhyDefend": 2, "FrenzyMiss": 2, "Miss": 2, "StatusHit": 2, "Hit": 2,
+                  "StatusMiss": 1, "HPResume": 1}
+    },
+    "3": {
+      "name": "Mage",
+      "role": "spell damage: magic damage, magic attack, crit and hit first, then mana, health and absorption, then the rest",
+      "weights": {"MagicDamage": 6, "MagicAttack": 5, "FrenzyHit": 5, "Hit": 4, "MaxMP": 3, "MaxHP": 3, "DamageSorb": 3,
+                  "MPResume": 2, "MagicDefend": 2, "PhyDefend": 2, "Miss": 2, "FrenzyMiss": 2, "HPResume": 1}
+    }
+  }
+}

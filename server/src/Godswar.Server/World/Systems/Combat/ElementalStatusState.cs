@@ -299,6 +299,34 @@ internal sealed class ElementalStatusState
             application.PeriodicDamageTotal - burn.EmittedDamage));
     }
 
+    /// <summary>
+    /// PVP-FACTION (K): ends this source's Burn (and any of its deferred Burn ticks) on the owner, because the
+    /// source may no longer hurt the owner. Another source's Burn is kept. Returns true when anything was removed.
+    /// </summary>
+    public bool RemoveBurnFromSource(long sourceCharacterId)
+    {
+        var removed = false;
+        if (_active.TryGetValue(ElementalEffectKind.Burn, out var burn) &&
+            burn.Application.SourceCharacterId == sourceCharacterId)
+        {
+            _active.Remove(ElementalEffectKind.Burn);
+            AdvanceRevision();
+            removed = true;
+        }
+
+        if (_deferredBurnDamage is { Count: > 0 } deferred &&
+            deferred.Any(intent => intent.SourceCharacterId == sourceCharacterId))
+        {
+            var kept = deferred
+                .Where(intent => intent.SourceCharacterId != sourceCharacterId)
+                .ToArray();
+            _deferredBurnDamage = kept.Length == 0 ? null : kept;
+            removed = true;
+        }
+
+        return removed;
+    }
+
     public void ClearOnDeath()
     {
         var hadActive = _active.Count > 0;

@@ -127,14 +127,14 @@ def attributes(ctx, entry, magical, count, grade):
     typ,why,legal=G.options(ctx,entry)
     if not typ:
         raise Bad(why)
-    order=(['matk','mdmg','crit','hit','maxmp','maxhp'] if magical else ['patk','pdmg','crit','hit','maxhp','maxmp']) if entry.get('slot') in HEATED else ['pdef','mdef','absorb','maxhp','maxmp','dodge','critres','hpregen','mpregen']
-    rank={key:n for n,key in enumerate(order)}
-    chosen=sorted(legal,key=lambda a:rank.get(a['key'],100))[:count]
+    # 26 Nov: the shared "Best for class" rule (gearstats.class_best), as on Gear stats, the Inventory gear editor and
+    # the Character maxer: the class's set (magic for Priest / Mage), only families the item can roll, top level each
+    chosen=G.class_best(legal,2 if magical else 0,entry.get('append_attributes'),count)
     if len(chosen)!=count:
         raise Bad('not enough legal ordinary stat families on this item')
     out=[]
     for option in chosen:
-        level=option['levels'][-1]
+        level=option['pick']
         # Quartz enhancement rank is separate from amount: character_equip
         # projects every ordinary stat value from item_grade.
         stored=level['level'] if len(option['levels'])>1 else None
@@ -150,9 +150,13 @@ def attributes(ctx, entry, magical, count, grade):
     return out
 
 
-def plan(ctx,cid,body):
+def plan(ctx,cid,body,d=None):
+    """d: the character's rows to plan on (the Character maxer passes its projected result); None = read them now."""
     options=inputs(body)
-    rb,cid,d=INV._cid_check(ctx,cid)
+    if d is None:
+        rb,cid,d=INV._cid_check(ctx,cid)
+    else:
+        rb,cid=ctx.need_rb(),int(cid)
     base=d['character_base'][0]
     profession=int(base['profession'])
     if profession not in range(4):
@@ -228,6 +232,10 @@ def plan(ctx,cid,body):
             item['holy_socket%d_level'%n]=stone.get('level')
             if n<=4:item['holy_socket%d_value'%n]=stone.get('value')
         _pid,_meta,warnings=INV._check_item(rb,d,INV.LOC_EQUIP,slot,item,False,False)
+        if old and int(old.get('holy_socket_count') or 0)>options['stones']:
+            # review 26 Nov: say so when a piece would lose drilled sockets (drilled Lv140+ gear has 4)
+            keep_n=min(int(old['holy_socket_count']),4)          # 4 is the most this page sets (the client shows 4)
+            warnings=['holy sockets %d -> %d (choose %d stones to keep %s)'%(int(old['holy_socket_count']),options['stones'],keep_n,'them' if keep_n==int(old['holy_socket_count']) else '4')]+list(warnings)
         if skip_note:
             warnings=[skip_note]+list(warnings)
         INV.R.check_place(rb,d,INV.LOC_EQUIP,slot,_meta,False)
@@ -270,40 +278,45 @@ def apply(ctx,cid):
         raise Bad('all worn gear already matches this preset')
     rb=ctx.need_rb();cid=int(cid)
     def build(d):
-        statements=[]
-        for row in view['items']:
-            old=INV._find(d,INV.LOC_EQUIP,row['slot'])
-            if row.get('new'):
-                if old is not None:
-                    raise Conflict('a worn slot changed; preview again')
-                vals,meta=INV._values(rb,row['after'],None,False)
-                for n in range(1,6):
-                    if row['after'].get('attribute_level%d'%n) is None:
-                        vals['attribute_level%d'%n]=None
-                INV.R.check_place(rb,d,INV.LOC_EQUIP,row['slot'],meta,False)
-                cols=['user_id','item_location','slot_index']+list(vals)
-                statements.append('INSERT INTO character_items (%s) VALUES (%s)' % (', '.join(common.ident(c) for c in cols),
-                                  ', '.join(common.lit(x) for x in [cid,INV.LOC_EQUIP,row['slot']]+list(vals.values()))))
-                statements.append(INV.R._audit(cid,'create',INV.LOC_EQUIP,row['slot'],vals,None))
-                continue
-            if old is None:
-                raise Conflict('a worn slot changed; preview again')
-            values,meta=INV._values(rb,row['after'],old,False)
-            # Inventory's generic builder defaults absent levels to 1. Here a
-            # non-levelled stat keeps NULL; amount is always projected at item_grade.
-            for n in range(1,6):
-                if row['after'].get('attribute_level%d'%n) is None:
-                    values['attribute_level%d'%n]=None
-            INV.R.check_place(rb,d,INV.LOC_EQUIP,row['slot'],meta,False)
-            statements.append('UPDATE character_items SET %s, updated_at=now() WHERE id=%d AND user_id=%d' %
-                              (', '.join('%s=%s'%(common.ident(k),common.lit(v)) for k,v in values.items()),old['id'],cid))
-            statements.append(INV.R._audit(cid,'update',INV.LOC_EQUIP,row['slot'],values,old))
-        statements += ['UPDATE character_base SET inventory_revision=inventory_revision+1 WHERE id=%d'%cid,
-                       'SELECT public.recompute_character_holy_suit_points(%d)'%cid]
-        return statements
+        return rows_sql(rb,d,cid,view['items'])+['UPDATE character_base SET inventory_revision=inventory_revision+1 WHERE id=%d'%cid,
+                                                  'SELECT public.recompute_character_holy_suit_points(%d)'%cid]
     result=INV._write(ctx,cid,'worn gear %s preset: %d items'%(view['options']['preset'],len(view['items'])),build,expected)
     result.update(items=len(view['items']),warnings=[w for row in view['items'] for w in row['warnings']])
     return result
+
+
+def rows_sql(rb,d,cid,items):
+    """The worn-gear statements of one previewed preset (inserts for filled slots, updates for worn pieces), with audit
+    rows. d = the rows right now: a slot that changed since the preview answers 409. Shared with the Character maxer."""
+    statements=[]
+    for row in items:
+        old=INV._find(d,INV.LOC_EQUIP,row['slot'])
+        if row.get('new'):
+            if old is not None:
+                raise Conflict('a worn slot changed; preview again')
+            vals,meta=INV._values(rb,row['after'],None,False)
+            for n in range(1,6):
+                if row['after'].get('attribute_level%d'%n) is None:
+                    vals['attribute_level%d'%n]=None
+            INV.R.check_place(rb,d,INV.LOC_EQUIP,row['slot'],meta,False)
+            cols=['user_id','item_location','slot_index']+list(vals)
+            statements.append('INSERT INTO character_items (%s) VALUES (%s)' % (', '.join(common.ident(c) for c in cols),
+                              ', '.join(common.lit(x) for x in [cid,INV.LOC_EQUIP,row['slot']]+list(vals.values()))))
+            statements.append(INV.R._audit(cid,'create',INV.LOC_EQUIP,row['slot'],vals,None))
+            continue
+        if old is None:
+            raise Conflict('a worn slot changed; preview again')
+        values,meta=INV._values(rb,row['after'],old,False)
+        # Inventory's generic builder defaults absent levels to 1. Here a
+        # non-levelled stat keeps NULL; amount is always projected at item_grade.
+        for n in range(1,6):
+            if row['after'].get('attribute_level%d'%n) is None:
+                values['attribute_level%d'%n]=None
+        INV.R.check_place(rb,d,INV.LOC_EQUIP,row['slot'],meta,False)
+        statements.append('UPDATE character_items SET %s, updated_at=now() WHERE id=%d AND user_id=%d' %
+                          (', '.join('%s=%s'%(common.ident(k),common.lit(v)) for k,v in values.items()),old['id'],cid))
+        statements.append(INV.R._audit(cid,'update',INV.LOC_EQUIP,row['slot'],values,old))
+    return statements
 
 
 # =========================================================================== W4A: quick-add loadout
@@ -334,6 +347,9 @@ def loadout_pick(items, profession, level):
         # GM items, the legacy two-hand placeholder weapons, event / novelty heads (Pumpkin 3700, Deer Horn 9000) and
         # server-only ids (>= 10000) are never part of a normal set
         if name.startswith("GM ") or (e.get("group") or "") == "Weapons/TwoHandsSwords" or int(e.get("id") or 0) >= 3500:
+            continue
+        # 25 Nov: an item the client has no name for (the Mage's Lv160 helmet 2444) would show a blank name in game
+        if not name.strip():
             continue
         classes = e.get("classes") or []
         if classes and profession not in classes:
@@ -370,7 +386,7 @@ def loadout_inputs(body, profession):
 
 def free_bag_slots(d, n):
     used = {r["slot_index"] for r in INV._items(d) if r["item_location"] == INV.LOC_BAG}
-    return [s for s in range(INV.BAG_SLOTS) if s not in used][:n]
+    return [s for s in range(common.open_bag_slots(d)) if s not in used][:n]     # BAGS-RETAIL: open pages only
 
 
 def loadout_plan(ctx, cid, body):
@@ -411,8 +427,8 @@ def loadout_plan(ctx, cid, body):
     displaced = [r for r in rows if r["replaces"] is not None]
     free = free_bag_slots(d, len(displaced))
     if len(free) < len(displaced):
-        raise Bad("the kit bag has %d free cells; %d worn items must move there first. Make room (Inventory) and try again." % (
-            len(free), len(displaced)))
+        raise Bad("%s: %d worn items must move there first. Make room (Inventory) and try again." % (
+            common.bag_full_text(d, len(free), len(displaced)), len(displaced)))
     for r, s in zip(displaced, free):
         r["to_bag_slot"] = s
     expected.append({"table": "character_base", "where": {"id": cid}, "values": {"inventory_revision": base["inventory_revision"]}})

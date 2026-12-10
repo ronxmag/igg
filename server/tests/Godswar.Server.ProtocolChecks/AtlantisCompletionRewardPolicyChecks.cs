@@ -22,6 +22,8 @@ internal static class AtlantisCompletionRewardPolicyChecks
             start, start.AddMinutes(1), 850, [admitted[0]], [admitted[0]]);
         Check.True(solo.Award == new AtlantisCompletionRewardAward(2800, 5014, "Deep Sea Hunter"),
             "actual solo admission grants the stock Deep Sea Hunter title and documented2800 HardPoints");
+        Check.True(party.ForfeitedCharacterIds.SequenceEqual([102]) && solo.ForfeitedCharacterIds.Count == 0,
+            "an admitted member absent at the end is recorded as forfeited (migration 257), a present one never is");
         var slow = new AtlantisCompletionRewardRequest(WorldInstanceId.New(), RealmId.Tempest, Guid.NewGuid(),
             start, start.AddMinutes(40).AddTicks(-1), 850, [admitted[0]], [admitted[0]]);
         Check.Equal(solo.Award, slow.Award, "completion time does not invent an undocumented HardPoints multiplier");
@@ -85,7 +87,12 @@ internal static class AtlantisCompletionRewardPolicyChecks
         Invalid(850, TimeSpan.FromMinutes(40).Add(TimeSpan.FromTicks(1)), one, one);
         Invalid(850, TimeSpan.FromTicks(-1), one, one);
         Invalid(850, TimeSpan.FromMinutes(1), one, []);
-        Invalid(850, TimeSpan.FromMinutes(1), one, [new(11, 101), new(11, 102)]);
+        // MULTILOGIN-POLICY ml1 (the admin 26 Nov): rewards are per character; two characters of one account settle (admission,
+        // gated by account.multi_login, decides whether they may share a run).
+        AtlantisCompletionMember[] sameAccount = [new(11, 101), new(11, 102)];
+        Check.True(new AtlantisCompletionRewardRequest(instance, RealmId.Tempest, reservation, start,
+                start.AddMinutes(1), 850, sameAccount, sameAccount).CharacterIds.SequenceEqual([101, 102]),
+            "ml1: two characters of one account settle one Atlantis run, each paid");
         Invalid(850, TimeSpan.FromMinutes(1), [one[0], one[0]], one);
         Invalid(850, TimeSpan.FromMinutes(1), Enumerable.Range(1, 6).Select(id => new AtlantisCompletionMember(id, id)).ToArray(), one);
         return Task.CompletedTask;

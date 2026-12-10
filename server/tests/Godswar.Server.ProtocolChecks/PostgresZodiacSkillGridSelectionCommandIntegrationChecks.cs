@@ -262,13 +262,13 @@ internal static partial class
         int characterId;
         await using (var command = new NpgsqlCommand(
             """
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id, server_id, name, camp, profession, fighter_job_lv,
                 zodiac_level, zodiac_energy,
                 zodiac_energy_remainder_x100, "SkillPoint",
                 "Money", "Stone", wallet_revision, inventory_revision
             )
-            VALUES (
+            VALUES (4,
                 @accountId, 1, @name, 1, 3, 80,
                 30, 1000, 0, 1000, 1000, 1000, 0, 0
             )

@@ -153,8 +153,8 @@ internal static class PetSkillBookActivationPolicyChecks
                 16_405,
                 out var vampiricSix),
             "the shared-family fixture resolves");
-        // A Kritox pet keeps its innate Wild Bump and may learn the shared
-        // Vampiric family, but never another species' exclusive family.
+        // PET-ANY-SKILL: every species may learn every family (pet jades change the species), so a
+        // Kritox may learn its own, shared and another species' exclusive family alike.
         Check.True(
             PetSkillBookActivationPolicy.CanSpeciesLearn(
                 25,
@@ -164,26 +164,21 @@ internal static class PetSkillBookActivationPolicyChecks
                 25,
                 wildBump.FamilyType,
                 vampiricSix) &&
-            !PetSkillBookActivationPolicy.CanSpeciesLearn(
+            PetSkillBookActivationPolicy.CanSpeciesLearn(
                 25,
                 wildBump.FamilyType,
                 wildStrength),
-            "a Kritox pet may learn its own and shared families only");
-        // A species change keeps every learned family and opens only the
-        // books of the species the pet now is.
+            "a Kritox pet may learn any family, another species' exclusive one included");
         Check.True(
             PetSkillBookActivationPolicy.CanSpeciesLearn(
                 5,
                 62,
                 vampiricSix) &&
-            !PetSkillBookActivationPolicy.CanSpeciesLearn(
+            PetSkillBookActivationPolicy.CanSpeciesLearn(
                 5,
                 62,
                 spikyArmor),
-            "after a species change only the new species' books open");
-        // Cupid is born with the Hedgehog family, so it must be able to
-        // advance that innate skill even though the client text names
-        // Hedgehog as the owning species.
+            "after a species change every family's books stay open");
         Check.True(
             PetSkillBookActivationPolicy.CanSpeciesLearn(
                 45,

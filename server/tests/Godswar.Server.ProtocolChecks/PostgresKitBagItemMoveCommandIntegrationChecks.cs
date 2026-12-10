@@ -50,6 +50,7 @@ internal static partial class
         }
 
         await AssertMoveAndSwapAsync(connectionString);
+        await AssertStackMergeAsync(connectionString); // ITEM-STACKS
         await AssertReplayAndConflictAsync(connectionString);
         await AssertTerminalSafetyAsync(connectionString);
         await AssertFaultRecoveryAsync(connectionString);
@@ -72,7 +73,8 @@ internal static partial class
             string? expectedDestination = null,
             int? sourceSlot = null,
             int? destinationSlot = null,
-            CommandSubject? subject = null)
+            CommandSubject? subject = null,
+            bool keepStacksApart = false)
     {
         if (!KitBagItemMoveCommandEnvelope.TryCreateCommand(
                 operationId,
@@ -93,7 +95,7 @@ internal static partial class
                     Guid.NewGuid(),
                     CommandTransportKind.SecureTlsLegacy),
                 DateTimeOffset.UtcNow,
-                command)));
+                command with { KeepStacksApart = keepStacksApart })));
     }
 
     private static KitBagItemMoveExecutionReceipt RequireReceipt(

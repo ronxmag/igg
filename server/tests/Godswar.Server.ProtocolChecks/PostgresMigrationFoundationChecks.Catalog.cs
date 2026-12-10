@@ -14,7 +14,7 @@ internal static partial class PostgresMigrationFoundationChecks
     private static void CheckForwardOnlyCatalog()
     {
         Check.Equal(
-            206, // W14: reviewed main through session health (242) and the stale login-flag clean-up (243); MEDUSA-TITLES order swap (244); W23 outpost NPC camp (245).
+            226, // W14: reviewed main through session health (242) and the stale login-flag clean-up (243); MEDUSA-TITLES order swap (244); W23 outpost NPC camp (245); MONSTER-CURVES table (246); BAGS-RETAIL (247, 248); IG2 system alerts (249); IG3B boss respawn override (250); SOFTDEL-NAMES (252; 251 unused); E4 monster template percent (253); MULTICHAR slots 0..15 (254); NODELETE account deletions kept (255); MULTICHAR mc3 Holy Box storage per character (256); RECONNECT W51 Atlantis forfeited members (257); MULTILOGIN-POLICY run rewards per character (258); WARDROBE-JADES pet audit verb (259); ATLANTIS-POINTS W64 Atlantis reward currency (260); TITLE-REWARDS W65 claims (261); MAIL-PARCEL letters (262); TITLE-EXPIRY grant end dates (263); MAIL-PARCEL attachments (264); MAIL-RULES letters never expire (265); SAFE-ZONES-DB safe zones from the database (266).
             PostgresSchemaMigrationCatalog.All.Count,
             "migration catalog entry count");
         var baseline = PostgresSchemaMigrationCatalog.All[0];

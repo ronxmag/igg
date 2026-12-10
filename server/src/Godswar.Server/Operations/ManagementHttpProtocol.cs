@@ -21,7 +21,11 @@ internal static class ManagementHttpProtocol
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var buffer = ArrayPool<byte>.Shared.Rent(maximumHeaderBytes + 1);
+        // MGMT-READ (Monster curve, 25 Nov): headers and a body may arrive in one segment. The buffer holds the header
+        // cap plus the admin body cap, and only the header part is measured against maximumHeaderBytes; an admin POST
+        // of up to 8 KiB no longer answers 431 because its body came with its headers.
+        var capacity = maximumHeaderBytes + 1 + MaximumAdminBodyBytes;
+        var buffer = ArrayPool<byte>.Shared.Rent(capacity);
         try
         {
             using var deadline =
@@ -31,12 +35,12 @@ internal static class ManagementHttpProtocol
 
             var count = 0;
             var headerEnd = -1;
-            while (count <= maximumHeaderBytes)
+            while (count < capacity)
             {
                 var read = await stream.ReadAsync(
                     buffer.AsMemory(
                         count,
-                        maximumHeaderBytes + 1 - count),
+                        capacity - count),
                     deadline.Token);
                 if (read == 0)
                 {
@@ -44,14 +48,20 @@ internal static class ManagementHttpProtocol
                 }
 
                 count += read;
-                if (count > maximumHeaderBytes)
+                headerEnd = FindHeaderEnd(buffer.AsSpan(0, Math.Min(count, maximumHeaderBytes + 1)));
+                if (headerEnd > maximumHeaderBytes)
                 {
                     return ManagementHttpRequestReadResult.HeadersTooLarge;
                 }
-                headerEnd = FindHeaderEnd(buffer.AsSpan(0, count));
+
                 if (headerEnd >= 0)
                 {
                     break;
+                }
+
+                if (count > maximumHeaderBytes)
+                {
+                    return ManagementHttpRequestReadResult.HeadersTooLarge;
                 }
             }
 
@@ -264,9 +274,9 @@ internal static class ManagementHttpProtocol
                         continue;
                     }
 
-                    // ROUND2: a body only on POST /admin/*, at most 8 KiB.
+                    // ROUND2: a body only on POST /admin/* (and MONSTER-CURVES' POST /monsters/reload), at most 8 KiB.
                     if (method != "POST" ||
-                        !pathBytes.StartsWith("/admin/"u8) ||
+                        (!pathBytes.StartsWith("/admin/"u8) && !pathBytes.SequenceEqual("/monsters/reload"u8)) ||
                         !int.TryParse(
                             value,
                             NumberStyles.None,

@@ -79,16 +79,22 @@ internal sealed partial class GameClientHandler
             return "[sort] Sorting is not available on this connection.";
         }
 
-        var entries = new string[SortKitBagSlotCount];
+        // BAGS-RETAIL: sort only within the open bag pages (locked pages are empty and never take an item).
+        var entries = new string[Math.Min(SortKitBagSlotCount, KitBagCapacity.OpenSlots(character))];
         for (var slot = 0; slot < entries.Length; slot++)
         {
             entries[slot] = KitBagSlots.GetEntry(character.KitBag, slot);
         }
 
+        // W52 (the admin 26 Nov, od1): part-stacks of the same item are combined first (up to the stack cap, never above 99),
+        // by the same merge a drag onto the same item does; then the usual sort runs on what is left.
+        var templates = RequireItemContent().Templates;
+        var merges = InventorySortPlanner.PlanMerges(entries, entry =>
+            templates.TryGet(entry.Id, out var template) ? ItemStackRule.ReadCap(template.StatsJson) : (short)1);
         var swaps = InventorySortPlanner.PlanSwaps(
             entries,
-            InventorySortOrder.Default(RequireItemContent().Templates));
-        if (swaps.Count == 0)
+            InventorySortOrder.Default(templates));
+        if (swaps.Count == 0 && merges.Count == 0)
         {
             return "[sort] Your bag is already sorted.";
         }
@@ -101,6 +107,48 @@ internal sealed partial class GameClientHandler
         }
 
         var subject = new CommandSubject(_account!.Id, character.Id);
+        var kitBagBefore = _character!.KitBag ?? string.Empty;
+        var combined = 0;
+        foreach (var merge in merges)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var mergeSource = KitBagSlots.GetItem(_character!.KitBag, merge.Source);
+            var mergeTarget = KitBagSlots.GetItem(_character.KitBag, merge.Destination);
+            if (!await TrySortSwapAsync(subject, ownership, new InventorySortPlanner.Swap(merge.Source, merge.Destination),
+                    durable, cancellationToken, merge: true))
+            {
+                break;
+            }
+
+            // Mirror the stored result (the durable path leaves our copy alone; the legacy one already replaced it).
+            if (durable &&
+                ItemStackRule.TryMerge(mergeSource, mergeTarget,
+                    templates.TryGet(mergeSource.Id, out var mergeTemplate) ? ItemStackRule.ReadCap(mergeTemplate.StatsJson) : (short)1,
+                    out var sourceAfter, out var targetAfter))
+            {
+                _character.KitBag = KitBagSlots.SetSlot(
+                    sourceAfter.IsEmpty
+                        ? KitBagSlots.ClearSlot(_character.KitBag, merge.Source)
+                        : KitBagSlots.SetSlot(_character.KitBag, merge.Source, sourceAfter.ToCompactString()),
+                    merge.Destination, targetAfter.ToCompactString());
+            }
+            combined++;
+        }
+
+        if (combined > 0)
+        {
+            // The sort must plan on what the merges left (counts changed, cells emptied).
+            var current = new string[entries.Length];
+            for (var slot = 0; slot < current.Length; slot++)
+            {
+                current[slot] = KitBagSlots.GetEntry(_character!.KitBag, slot);
+            }
+
+            swaps = combined == merges.Count
+                ? InventorySortPlanner.PlanSwaps(current, InventorySortOrder.Default(templates))
+                : [];
+        }
+
         var moved = 0;
         foreach (var swap in swaps)
         {
@@ -115,10 +163,13 @@ internal sealed partial class GameClientHandler
             // FINALISE2 (P5, found with the real exe under gwhost): the full refresh below repaints every filled
             // cell but never clears one that became empty, so the client kept a ghost of the last item. Each
             // committed swap now gets the same move acknowledgement a drag gets, so the client moves its icons too.
-            await _session.SendAsync(
-                PacketBuilder.StorageItemKitBagMove(swap.Source, swap.Destination),
-                cancellationToken,
-                "SortKitBagMoveAck");
+            if (merges.Count == 0)
+            {
+                await _session.SendAsync(
+                    PacketBuilder.StorageItemKitBagMove(swap.Source, swap.Destination),
+                    cancellationToken,
+                    "SortKitBagMoveAck");
+            }
 
             // Mirror the stored result so the next swap's preconditions describe what is now in the database.
             character.KitBag = KitBagSlots.SetSlot(
@@ -135,10 +186,26 @@ internal sealed partial class GameClientHandler
             await ReloadDurableKitBagMoveProjectionAsync(ownership, cancellationToken);
         }
 
+        if (merges.Count > 0)
+        {
+            // W52: the client still shows the bag as it was. Each changed occupied cell gets the native delete ack before
+            // the full bag repaints it (the drag merge's rule), so an emptied cell never keeps a ghost icon.
+            foreach (var acknowledgement in PacketBuilder.KitBagMutationDeletionAcknowledgements(
+                         kitBagBefore, _character!.KitBag ?? string.Empty))
+            {
+                await _session.SendAsync(acknowledgement, cancellationToken, "SortStackMergeKitBagDeleteAck");
+            }
+        }
+
         await SendKitBagRefreshAsync(cancellationToken);
-        return moved == swaps.Count
-            ? $"[sort] Bag sorted ({moved} move{(moved == 1 ? string.Empty : "s")})."
-            : $"[sort] Sorting stopped after {moved} of {swaps.Count} moves because your bag changed. Nothing was lost; type /sort again.";
+        var combinedNote = combined > 0
+            ? $", {combined} stack{(combined == 1 ? string.Empty : "s")} combined"
+            : string.Empty;
+        return combined < merges.Count
+            ? $"[sort] Sorting stopped after combining {combined} of {merges.Count} stacks because your bag changed. Nothing was lost; type /sort again."
+            : moved == swaps.Count
+                ? $"[sort] Bag sorted ({moved} move{(moved == 1 ? string.Empty : "s")}{combinedNote})."
+                : $"[sort] Sorting stopped after {moved} of {swaps.Count} moves because your bag changed. Nothing was lost; type /sort again.";
     }
 
     /// <summary>
@@ -266,7 +333,8 @@ internal sealed partial class GameClientHandler
         PlayerOwnershipFence ownership,
         InventorySortPlanner.Swap swap,
         bool durable,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool merge = false) // W52: a combine step (the drag's same-item merge) instead of a permutation swap
     {
         if (durable)
         {
@@ -276,9 +344,12 @@ internal sealed partial class GameClientHandler
                 swap.Destination,
                 Guid.NewGuid(),
                 ownership,
-                cancellationToken);
+                cancellationToken,
+                keepStacksApart: !merge); // ITEM-STACKS: the sort's permutation never merges; W52: a combine step does
             return execution.Disposition == KitBagItemMoveExecutionDisposition.Committed &&
-                execution.Receipt is { Status: KitBagItemMoveResultStatus.Moved or KitBagItemMoveResultStatus.Swapped };
+                (merge
+                    ? execution.Receipt is { Status: KitBagItemMoveResultStatus.Stacked }
+                    : execution.Receipt is { Status: KitBagItemMoveResultStatus.Moved or KitBagItemMoveResultStatus.Swapped });
         }
 
         // Local-development raw sessions only (the same gate the legacy drag uses).
@@ -287,15 +358,18 @@ internal sealed partial class GameClientHandler
             subject.CharacterId,
             swap.Source,
             swap.Destination,
-            cancellationToken);
+            cancellationToken,
+            mergeStacks: merge); // W52: the combine step merges; a permutation swap never does
         if (updated is null)
         {
             return false;
         }
 
+        var destinationBefore = merge ? KitBagSlots.GetItem(_character!.KitBag, swap.Destination).Stack : 0;
         InstallUpdatedCharacter(updated);
         _registry.UpdateCharacter(_session, _character!, advanceWorldRevision: false);
-        return true;
+        // A combine step only counts when the target really grew (the move can also leave both cells as they were).
+        return !merge || KitBagSlots.GetItem(_character!.KitBag, swap.Destination).Stack > destinationBefore;
     }
 
     private async Task TryRefreshAfterSortFailureAsync(CancellationToken cancellationToken)

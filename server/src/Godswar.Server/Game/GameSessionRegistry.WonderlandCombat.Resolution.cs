@@ -58,6 +58,25 @@ internal sealed partial class GameSessionRegistry
         GameSessionContext target, MonsterCombatProfile profile, RuntimeIncomingDamageMitigation mitigation,
         ulong eventId, DateTimeOffset now)
     {
+        if (runtime.MapId == TitanIslesPolicy.MapId) // ENDGAME: the run's difficulty, class-skill abilities
+        {
+            // Map 41 is tuned only by the titans.<difficulty>_{hp,attack}_percent sliders: no monster curve and no
+            // MonsterTemplatePercent row applies here (those cover the code-built maps 200/204/205/207 only).
+            var titan = ScaleTitanIslesProfile(runtime.InstanceId, profile);
+            if (attack.WonderlandAbility is { } titanSkill)
+            {
+                var titanAttacker = titan.ToAttackerStats() with { Profession = titanSkill.Magical ? (byte)3 : (byte)0 };
+                return AuthoredCombatPveCurrent.ResolveSkillDamage(titanAttacker,
+                    MonsterIncomingCombatPolicy.ResolveTargetStats(target.Character, mitigation),
+                    titanSkill.Magical ? 1 : 0, titanSkill.DamageMultiplier - 1m, 0m, eventId);
+            }
+            return MonsterIncomingCombatPolicy.ResolveAttack(titan, target.Character, mitigation, eventId);
+        }
+        if (runtime.MapId == HemlockIslePolicy.MapId) // HEMLOCK: hemlock.attack_percent, no curve or template percent
+        {
+            return MonsterIncomingCombatPolicy.ResolveAttack(ScaleHemlockIsleProfile(profile), target.Character,
+                mitigation, eventId);
+        }
         if (runtime.MapId != 207)
         {
             var ordinary = MonsterIncomingCombatPolicy.ResolveAttack(profile, target.Character, mitigation, eventId);
@@ -65,10 +84,11 @@ internal sealed partial class GameSessionRegistry
             return ordinary.Damage == 0 ? ordinary : ordinary with
             {
                 // ATL-SLIDERS: the Atlantis rank damage % slider (default 100), every hit an Atlantis wave monster lands.
-                Damage = AtlantisRankScale.ScaleDamage(attack.Monster.Definition.MapId, attack.Monster.ObjectId,
-                    attack.Monster.Definition.TemplateKey,
+                // MONSTER-CURVES: then the attack curve of Atlantis (per rank) or Medusa (map 200 / 204) at the attacker's level.
+                Damage = CurveCodeBuiltHit(attack, profile.Level, AtlantisRankScale.ScaleDamage(attack.Monster.Definition.MapId,
+                    attack.Monster.ObjectId, attack.Monster.Definition.TemplateKey,
                     AetherSanctumBossScale.ScaleDamage(attack.Monster.Definition.MapId,
-                        attack.Monster.Definition.TemplateKey, ordinary.Damage))
+                        attack.Monster.Definition.TemplateKey, ordinary.Damage)))
             };
         }
         var targetStats = MonsterIncomingCombatPolicy.ResolveTargetStats(target.Character, mitigation);
@@ -94,9 +114,32 @@ internal sealed partial class GameSessionRegistry
             : AuthoredCombatPveCurrent.ResolveBasicAttack(attacker, targetStats, eventId);
         // WL-SLIDERS: the attacker's island damage % slider (100 = stock), for every hit a Wonderland monster lands.
         var island = runtime.Map.TryGetWonderlandSpawnPolicy(attack.Monster.ObjectId, out var source) ? source.Stage : 0;
+        // MONSTER-CURVES: then the island's attack curve at the monster's level.
+        var curveLevel = source?.Stats.Level ?? profile.Level;
         if (attack.WonderlandReflectedDamage is { } reflected)
-            return resolution with { Damage = WonderlandIslandScale.ScaleDamage(island, reflected), Outcome = CombatHitOutcome.Normal };
-        return resolution.Damage == 0 ? resolution : resolution with { Damage = WonderlandIslandScale.ScaleDamage(island, resolution.Damage) };
+            return resolution with
+            {
+                Damage = Godswar.Server.Application.World.MonsterTemplatePercent.ScaleAttack(207, attack.Monster.Definition.TemplateKey,
+                    WonderlandIslandScale.CurveDamage(island, curveLevel, WonderlandIslandScale.ScaleDamage(island, reflected))),
+                Outcome = CombatHitOutcome.Normal
+            };
+        return resolution.Damage == 0 ? resolution : resolution with
+        {
+            Damage = Godswar.Server.Application.World.MonsterTemplatePercent.ScaleAttack(207, attack.Monster.Definition.TemplateKey,
+                WonderlandIslandScale.CurveDamage(island, curveLevel, WonderlandIslandScale.ScaleDamage(island, resolution.Damage)))
+        };
+    }
+
+    private static uint CurveCodeBuiltHit(MonsterRuntimeUpdate attack, int level, uint damage)
+    {
+        var mapId = attack.Monster.Definition.MapId;
+        if (mapId == 205)
+            return AtlantisRankScale.CurveDamage(mapId, attack.Monster.ObjectId, attack.Monster.Definition.TemplateKey, level, damage);
+        if (mapId is not (200 or 204)) return damage;
+        var rank = Godswar.Server.Application.World.MonsterCurves.RankOf(mapId, attack.Monster.Definition.TemplateKey);
+        return Godswar.Server.Application.World.MonsterCurves.ScaleHitDamage(mapId,
+            Godswar.Server.Application.World.MonsterCurves.RankGroup(rank.IsElite, rank.IsBoss), level, damage,
+            attack.Monster.Definition.TemplateKey);
     }
 
     private bool IsWonderlandIncomingAttackAllowedLocked(WorldInstanceRuntime runtime, MonsterRuntimeUpdate attack,

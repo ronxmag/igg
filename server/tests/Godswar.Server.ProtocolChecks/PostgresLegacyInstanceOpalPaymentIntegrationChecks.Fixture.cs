@@ -33,9 +33,9 @@ internal static partial class
                 VALUES (@username, 'test')
                 RETURNING id
             ), character AS (
-                INSERT INTO public.character_base (
+                INSERT INTO public.character_base (bag_num,
                     account_id, server_id, name, "Map")
-                SELECT id, 1, @characterName, 0
+                SELECT 4, id, 1, @characterName, 0
                 FROM account
                 RETURNING id, account_id
             )

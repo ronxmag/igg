@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,24 +47,29 @@ type guiApp struct {
 	cfg *Config
 	win window
 
-	mu        sync.Mutex
-	status    string
-	detail    string
-	progress  float64 // 0..1, <0 = hidden
-	busy      bool
-	root      string // installed client root once ready
-	failed    bool
-	news      []NewsItem
-	sel       int // selected news item
-	server    string
-	hover     string
-	press     string
-	settings  bool
-	setModels string
-	setEngine string
-	started   bool
-	buttons   []guiButton
-	dirty     chan struct{}
+	mu         sync.Mutex
+	status     string
+	detail     string
+	progress   float64 // 0..1, <0 = hidden
+	busy       bool
+	root       string // installed client root once ready
+	failed     bool
+	news       []NewsItem
+	sel        int // selected news item
+	server     string
+	hover      string
+	press      string
+	settings   bool
+	setModels  string
+	setEngine  string
+	setSize    string // DISPLAY (1.0.6)
+	setSound   string
+	setMusic   string // VOLUME (1.0.7)
+	setEffect  string
+	volTouched bool // review: volumes are stored only when the player pressed - / +
+	started    bool
+	buttons    []guiButton
+	dirty      chan struct{}
 }
 
 type guiButton struct {
@@ -81,7 +87,7 @@ var (
 	rUpdate   = image.Rect(462, 452, 576, 488)
 	rStart    = image.Rect(592, 440, 741, 495)
 	rClose    = image.Rect(664, 94, 738, 126)
-	rPanel    = image.Rect(212, 160, 574, 420)
+	rPanel    = image.Rect(150, 34, 636, 508) // 1.0.7: display mode, sizes that fit, sound and volumes
 )
 
 func leftButton(i int) image.Rectangle { return image.Rect(10, 162+31*i, 72, 189+31*i) }
@@ -91,6 +97,8 @@ func newGUIApp(cfg *Config) *guiApp {
 	a := &guiApp{cfg: cfg, progress: -1, server: "checking", status: "Checking for updates...", dirty: make(chan struct{}, 1)}
 	a.setModels = a.currentModels(st)
 	a.setEngine = cfg.Engine
+	a.setSize, a.setSound = a.currentDisplay(st)
+	a.setMusic, a.setEffect = a.currentVolumes(st)
 	return a
 }
 
@@ -101,6 +109,81 @@ func (a *guiApp) currentModels(st State) string {
 		return st.Models
 	}
 	return installedModels(st, a.cfg.Platform, a.cfg.Engine)
+}
+
+// currentDisplay: the Settings choice if one was made, else what the installed game uses (DISPLAY, 1.0.6).
+func (a *guiApp) currentDisplay(st State) (string, string) {
+	size, sound := installedDisplay(st, a.cfg.Platform, a.cfg.Engine)
+	if st.Display != "" {
+		size = st.Display
+	}
+	size = a.fitSize(size)
+	if st.Sound != "" {
+		sound = st.Sound
+	}
+	return size, sound
+}
+
+// currentVolumes: the Settings choice if one was made, else what the game's SystemSetup.xml holds (VOLUME, 1.0.7).
+func (a *guiApp) currentVolumes(st State) (string, string) {
+	music, effects := installedVolumes(st, a.cfg.Platform, a.cfg.Engine)
+	if st.Music != "" {
+		music = st.Music
+	}
+	if st.Effects != "" {
+		effects = st.Effects
+	}
+	return music, effects
+}
+
+// stepVolume moves a percent string by d (clamped 0..100, steps of 10).
+func stepVolume(v string, d int) string {
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		n = 100
+	}
+	n = (n+5)/10*10 + d
+	return strconv.Itoa(min(100, max(0, n)))
+}
+
+// windowSizes: the window sizes offered on this screen (DISPLAY 1.0.7). Native cannot open below 1024x768 (uisize >= 100).
+func (a *guiApp) windowSizes() []struct{ ID, Label string } {
+	sw, sh := gameScreenSize()
+	all := sizesThatFit(sw, sh, a.cfg.Platform == "mac")
+	if a.cfg.Platform == "mac" && a.cfg.Engine == EngineNative {
+		var out []struct{ ID, Label string }
+		for _, d := range all {
+			if w, _, _ := sizeWH(d.ID); w >= 1024 {
+				out = append(out, d)
+			}
+		}
+		if len(out) > 0 {
+			return out
+		}
+	}
+	return all
+}
+
+// fitSize turns a saved or installed size that this screen cannot show into the largest one it can (review: a size saved
+// on a bigger monitor, or a 1.0.6 choice, would otherwise be written and then shrunk or clipped).
+func (a *guiApp) fitSize(size string) string {
+	if size == "full" || size == "" {
+		return size
+	}
+	sizes := a.windowSizes()
+	for _, d := range sizes {
+		if d.ID == size {
+			return size
+		}
+	}
+	w, _, _ := sizeWH(size)
+	best := sizes[0].ID
+	for _, d := range sizes {
+		if dw, _, _ := sizeWH(d.ID); dw <= w {
+			best = d.ID
+		}
+	}
+	return best
 }
 
 func (a *guiApp) set(f func()) {
@@ -373,14 +456,44 @@ func (a *guiApp) drawSettings(img *image.RGBA, add func(string, image.Rectangle,
 	drawText(img, fb, p.Min.X+18, y, "Character models", solid(color.RGBA{0x10, 0x30, 0x58, 255}))
 	radio("models1", "V1", a.setModels == ModelsOriginal, p.Min.X+30, y+26) // review d144: "V1 / V2"
 	radio("models2", "V2", a.setModels == ModelsNew, p.Min.X+170, y+26)
-	y += 40
-	drawText(img, face(11, false), p.Min.X+30, y+12, "Takes effect the next time the game starts.", solid(color.RGBA{0x50, 0x68, 0x80, 255}))
+	y += 52
+	head := color.RGBA{0x10, 0x30, 0x58, 255}
+	drawText(img, fb, p.Min.X+18, y, "Display", solid(head)) // DISPLAY 1.0.7
+	full := "Full screen"
+	if a.cfg.Platform == "mac" && a.setEngine == EngineNative {
+		full = "Largest that fits"
+	}
+	radio("modeWindow", "Window", a.setSize != "full", p.Min.X+30, y+26)
+	radio("modeFull", full, a.setSize == "full", p.Min.X+170, y+26)
+	y += 52
+	drawText(img, fb, p.Min.X+18, y, "Window size", solid(head))
+	sizes := a.windowSizes()
+	for i, d := range sizes { // only sizes that fit this screen; picking one switches to Window
+		radio("size:"+d.ID, d.Label, a.setSize == d.ID, p.Min.X+30+(i%3)*150, y+26+(i/3)*28)
+	}
+	y += 26 + 28*((len(sizes)+2)/3) + 4
+	drawText(img, fb, p.Min.X+18, y, "Sound", solid(head))
+	radio("soundOn", "On", a.setSound != SoundOff, p.Min.X+30, y+26)
+	radio("soundOff", "Off", a.setSound == SoundOff, p.Min.X+120, y+26)
+	vol := func(label, val, down, up string, x int) { // VOLUME 1.0.7: [-] 70% [+]
+		drawText(img, f, x, y+26, label, solid(head))
+		lx := x + 64 // one column for both rows
+		dr := image.Rect(lx, y+10, lx+26, y+32)
+		pill(img, dr, "-", 14, add(down, dr, true), true)
+		drawText(img, fb, lx+34, y+26, val+"%", solid(head))
+		ur := image.Rect(lx+82, y+10, lx+108, y+32)
+		pill(img, ur, "+", 14, add(up, ur, true), true)
+	}
+	vol("Music", a.setMusic, "musicDown", "musicUp", p.Min.X+200)
+	y += 30
+	vol("Effects", a.setEffect, "effDown", "effUp", p.Min.X+200)
 	if a.cfg.Platform == "mac" {
-		y += 44
+		y += 46
 		drawText(img, fb, p.Min.X+18, y, "Run the game with", solid(color.RGBA{0x10, 0x30, 0x58, 255}))
 		radio("engineWine", "Wine (recommended)", a.setEngine != EngineNative, p.Min.X+30, y+26)
 		radio("engineNative", "Native (Beta)", a.setEngine == EngineNative, p.Min.X+200, y+26)
 	}
+	drawText(img, face(11, false), p.Min.X+18, p.Max.Y-24, "Takes effect the next time the game starts.", solid(color.RGBA{0x50, 0x68, 0x80, 255}))
 	cr := image.Rect(p.Max.X-176, p.Max.Y-46, p.Max.X-100, p.Max.Y-12)
 	xr := image.Rect(p.Max.X-90, p.Max.Y-46, p.Max.X-14, p.Max.Y-12)
 	pill(img, cr, "Save", 14, add("confirm", cr, true), true)
@@ -471,20 +584,51 @@ func (a *guiApp) click(id string) {
 		a.set(func() { a.sel = i })
 	case id == "settings":
 		a.set(func() {
-			a.settings = true
-			a.setModels = a.currentModels(readState(a.cfg.DataDir))
+			a.settings, a.volTouched = true, false
+			st := adoptGameDisplay(a.cfg.DataDir, a.root, a.cfg.Platform, a.cfg.Engine)
+			if defaultModelsOnce(st, a.root, a.cfg.Platform, a.cfg.Engine) { // before Settings shows the models (review L1)
+				st.ModelsDefaulted = true
+				writeState(a.cfg.DataDir, st)
+			}
+			a.setModels = a.currentModels(st)
 			a.setEngine = a.cfg.Engine
+			a.setSize, a.setSound = a.currentDisplay(st)
+			a.setMusic, a.setEffect = a.currentVolumes(st)
 		})
 	case id == "models1":
 		a.set(func() { a.setModels = ModelsOriginal })
 	case id == "models2":
 		a.set(func() { a.setModels = ModelsNew })
+	case strings.HasPrefix(id, "size:"):
+		a.set(func() { a.setSize = strings.TrimPrefix(id, "size:") })
+	case id == "modeWindow":
+		a.set(func() {
+			if a.setSize == "full" || a.setSize == "" {
+				a.setSize = a.windowSizes()[len(a.windowSizes())-1].ID // the largest that fits
+			}
+		})
+	case id == "modeFull":
+		a.set(func() { a.setSize = "full" })
+	case id == "musicDown", id == "musicUp", id == "effDown", id == "effUp":
+		a.set(func() {
+			a.volTouched = true
+			d := map[bool]int{true: 10, false: -10}[strings.HasSuffix(id, "Up")]
+			if strings.HasPrefix(id, "music") {
+				a.setMusic = stepVolume(a.setMusic, d)
+			} else {
+				a.setEffect = stepVolume(a.setEffect, d)
+			}
+		})
+	case id == "soundOn":
+		a.set(func() { a.setSound = SoundOn })
+	case id == "soundOff":
+		a.set(func() { a.setSound = SoundOff })
 	case id == "engineWine":
 		a.set(func() { a.setEngine = EngineWine })
 	case id == "engineNative":
 		a.set(func() { a.setEngine = EngineNative })
 	case id == "cancel":
-		a.set(func() { a.settings = false })
+		a.set(func() { a.settings, a.volTouched = false, false })
 	case id == "confirm":
 		a.confirmSettings()
 	case id == "update":
@@ -496,11 +640,24 @@ func (a *guiApp) click(id string) {
 
 func (a *guiApp) confirmSettings() {
 	a.mu.Lock()
-	models, engine := a.setModels, a.setEngine
+	models, engine, size, sound, music, effects, touched := a.setModels, a.setEngine, a.setSize, a.setSound, a.setMusic, a.setEffect, a.volTouched
+	a.volTouched = false
 	a.settings = false
+	root := a.root
 	a.mu.Unlock()
 	st := readState(a.cfg.DataDir)
 	st.Models = models
+	if size != st.Display {
+		// newer than any in-game choice made so far, even if the game's clock ran ahead of ours
+		st.DisplaySavedAt = time.Now().Unix()
+		if _, at := gameDisplayChoice(root, a.cfg.Platform, a.cfg.Engine); at >= st.DisplaySavedAt {
+			st.DisplaySavedAt = at + 1
+		}
+	}
+	st.Display, st.Sound = size, sound
+	if touched { // the game's own System > Sound window owns the volumes; Settings writes them once, at the next START
+		st.Music, st.Effects = music, effects
+	}
 	changed := a.cfg.Platform == "mac" && engine != a.cfg.Engine
 	if changed {
 		st.Engine = engine
@@ -576,7 +733,8 @@ func (a *guiApp) checkServer() {
 func (a *guiApp) start() {
 	a.mu.Lock()
 	root := a.root
-	models := readState(a.cfg.DataDir).Models // only a choice made in Settings is written; "" leaves the game as it is
+	stNow := adoptGameDisplay(a.cfg.DataDir, root, a.cfg.Platform, a.cfg.Engine)
+	models := stNow.Models // only a choice made in Settings is written; "" leaves the game as it is
 	if root == "" || a.busy || a.started {
 		a.mu.Unlock()
 		return
@@ -585,9 +743,33 @@ func (a *guiApp) start() {
 	a.status = "Starting GodsWar..."
 	a.mu.Unlock()
 	a.redraw()
+	if defaultModelsOnce(stNow, root, a.cfg.Platform, a.cfg.Engine) {
+		if st := readState(a.cfg.DataDir); !st.ModelsDefaulted {
+			st.ModelsDefaulted = true
+			writeState(a.cfg.DataDir, st)
+		}
+	}
 	env, err := applyModels(root, a.cfg.Platform, a.cfg.Engine, models)
 	if err != nil && a.cfg.Logf != nil {
 		a.cfg.Logf("could not set the character models: %v", err)
+	}
+	if err := applyDisplay(root, a.cfg.Platform, a.cfg.Engine, a.fitSize(stNow.Display), stNow.Sound); err != nil && a.cfg.Logf != nil {
+		a.cfg.Logf("could not set the window size or sound: %v", err)
+	}
+	if err := applyUI(root, a.cfg.Platform, a.cfg.Engine, stNow.UI); err != nil && a.cfg.Logf != nil {
+		a.cfg.Logf("could not set the interface size: %v", err)
+	}
+	if stNow.Music != "" || stNow.Effects != "" {
+		err := applyVolumes(root, a.cfg.Platform, a.cfg.Engine, stNow.Music, stNow.Effects)
+		if err != nil && a.cfg.Logf != nil {
+			a.cfg.Logf("could not set the volumes: %v", err)
+		}
+		// One-shot: later changes in the game's own Sound window are not overwritten at the next START. Kept when nothing
+		// was written (a Mac Wine app's prefix appears only on its first run), so the choice lands at the next START.
+		if st := readState(a.cfg.DataDir); err == nil && len(volumeFiles(root, a.cfg.Platform, a.cfg.Engine)) > 0 && (st.Music != "" || st.Effects != "") {
+			st.Music, st.Effects = "", ""
+			writeState(a.cfg.DataDir, st)
+		}
 	}
 	ensureRuntime(a.cfg, false)
 	if err := LaunchEnv(root, a.cfg.Platform, a.cfg.Engine, env); err != nil {

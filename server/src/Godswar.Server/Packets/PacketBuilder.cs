@@ -157,8 +157,10 @@ internal static partial class PacketBuilder
         (38, "431a9578b218ef804c03d7e7a6eb0d90"),
         (39, "d004300f7c9c97f7ffd23b4dfd4b205c"),
         (40, "5374ee745ea6f10e50aee2da29e75b50"),
+        // Stock Alcatraz_Island. ENDGAME: while instance.titans_entry = 1, AfterLogin swaps in TitanIslesMapHash.
         (41, "cb39f985fa69a9aacadbdd399c251805"),
         (42, "b599e41d1950710f6e06675b3a9b6540"),
+        // Stock Guardwa2. HEMLOCK: while instance.hemlock_entry = 1, AfterLogin swaps in HemlockIsleMapHash.
         (43, "0e2c21e07f4c89c03a408819821cad8f"),
         (44, "4822aa76a4ec1aba9315f5f133078f53"),
         (45, "09d7a12b378edd30bbd2c2e6d029bfc9"),

@@ -63,6 +63,7 @@ internal sealed partial class GameClientHandler
             state.Character,
             receipt?.InventoryRevision ?? 0);
 
+        var landingSlots = new List<int>(); // ITEM-STACKS: bag cells the vacate acks below make the client fill
         if (receipt?.Succeeded == true)
         {
             foreach (var sourceSlot in receipt.Mutations
@@ -114,11 +115,26 @@ internal sealed partial class GameClientHandler
                 {
                     continue;
                 }
-                var resolvedKitBagSlot =
-                    receipt.ActualKitBagSlot !=
-                        WarehouseCapacityPolicy.AutomaticKitBagSlot
-                        ? receipt.ActualKitBagSlot
-                        : intent.KitBagSlot;
+                var resolvedKitBagSlot = ResolveWarehouseVacateLandingSlot(
+                    intent.Operation,
+                    receipt.ActualKitBagSlot,
+                    intent.KitBagSlot,
+                    _character?.KitBag ?? string.Empty,
+                    _character?.BagPages ?? 1,
+                    landingSlots);
+                if (resolvedKitBagSlot == WarehouseCapacityPolicy.AutomaticKitBagSlot &&
+                    intent.Operation == WarehouseTransferOperation.InternalMove)
+                {
+                    // ITEM-STACKS: a full bag has no cell to stage the clear in, so no ack: the vacated warehouse cell
+                    // keeps its icon until the warehouse is reopened (as on main). Tried on the real client: a
+                    // withdraw-shaped ack onto an occupied bag cell, or an echo of the internal move, does not clear it.
+                    continue;
+                }
+
+                if (intent.Operation == WarehouseTransferOperation.InternalMove)
+                {
+                    landingSlots.Add(resolvedKitBagSlot); // a withdrawal's ack names the empty cell the item landed in
+                }
                 await _session.SendAsync(
                     PacketBuilder.WarehouseTransferAcknowledgement(
                         new WarehouseTransferIntent(
@@ -131,6 +147,20 @@ internal sealed partial class GameClientHandler
                     cancellationToken,
                     "WarehouseTransferSourceClear");
             }
+        }
+
+        // ITEM-STACKS (real-client retest, 26 Nov): the vacate acknowledgement is the native "warehouse cell -> bag
+        // cell" withdrawal, so the client puts a copy of the warehouse item in that bag cell. For a withdrawal that is
+        // the item itself (it always lands in an empty cell). For an internal move or merge (nothing reaches the bag)
+        // it is a phantom ("5" in bag slot 0) the client then tries to use, and drags stall until a relog. Every bag
+        // cell an internal move's ack filled is cleared with the native delete ack, so the bag pages below repaint it
+        // from the server's rows.
+        foreach (var landingSlot in landingSlots.Where(slot => slot >= 0).Distinct().Order())
+        {
+            await _session.SendAsync(
+                PacketBuilder.StorageItemKitBagDelete(landingSlot),
+                cancellationToken,
+                "WarehouseTransferLandingClear");
         }
 
         // The client presents one physical 40-cell view over the selected
@@ -194,6 +224,39 @@ internal sealed partial class GameClientHandler
                 WarehouseTransferExecutionDisposition.RequestHashConflict
             ? SecureLegacyCommandDisposition.Conflict
             : SecureLegacyCommandDisposition.Rejected;
+    }
+
+    /// <summary>
+    /// ITEM-STACKS: the bag cell named in the vacate acknowledgement for a warehouse cell that emptied.
+    /// A withdrawal names the bag cell the item really went to. An internal move (or a merge inside the warehouse)
+    /// sends nothing to the bag, so it names an empty open bag cell the server knows is free (not one already used
+    /// by this projection); the caller clears it again before the bag pages. -1 when the bag has no free open cell.
+    /// </summary>
+    internal static int ResolveWarehouseVacateLandingSlot(
+        WarehouseTransferOperation operation,
+        int actualKitBagSlot,
+        int requestedKitBagSlot,
+        string kitBag,
+        int bagPages,
+        IReadOnlyCollection<int> alreadyUsed)
+    {
+        if (operation != WarehouseTransferOperation.InternalMove)
+        {
+            return actualKitBagSlot != WarehouseCapacityPolicy.AutomaticKitBagSlot
+                ? actualKitBagSlot
+                : requestedKitBagSlot;
+        }
+
+        for (var slot = 0; slot < Godswar.Server.State.KitBagCapacity.OpenSlots(bagPages); slot++)
+        {
+            if (!alreadyUsed.Contains(slot) &&
+                Godswar.Server.State.KitBagSlots.GetItem(kitBag, slot).IsEmpty)
+            {
+                return slot;
+            }
+        }
+
+        return WarehouseCapacityPolicy.AutomaticKitBagSlot;
     }
 
     private void ValidateWarehouseTransferReceipt(

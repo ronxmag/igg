@@ -25,7 +25,22 @@ internal static class MonsterLootChannelChecks
         CheckCapturedCorpseClickReply();
         CheckBindOnPickupRule();
         CheckAreaKeyedTables();
+        CheckIdOnlyClaimNeedsOpenedDrop();
         return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// IG6: a 10056 bag-record echo names an item the player already carries; it must not claim a drop of that item the
+    /// player never opened (AFK auto-loot skipped it, or the player left it). An opened drop or an exact ground key still
+    /// claims; GODSWAR_LOOT_ID_CLAIM_ANY=1 restores the old rule.
+    /// </summary>
+    private static void CheckIdOnlyClaimNeedsOpenedDrop()
+    {
+        Check.True(!GroundLootClaim.Accepts(false, true, false, false), "id-only claim of an unopened drop was accepted");
+        Check.True(GroundLootClaim.Accepts(false, true, true, false), "id-only claim of an opened drop was refused");
+        Check.True(GroundLootClaim.Accepts(true, false, false, false), "exact ground-key claim was refused");
+        Check.True(!GroundLootClaim.Accepts(false, false, true, false), "a different item was accepted");
+        Check.True(GroundLootClaim.Accepts(false, true, false, true), "GODSWAR_LOOT_ID_CLAIM_ANY=1 did not restore the old rule");
     }
 
     /// <summary>

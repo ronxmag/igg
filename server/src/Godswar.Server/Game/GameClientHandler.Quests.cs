@@ -1095,6 +1095,8 @@ internal sealed partial class GameClientHandler
             await SendQuestRefreshAsync(rewarded.QuestId, cancellationToken);
         }
         await TryGrantQuestTitleAsync(rewarded.QuestId, cancellationToken); // TITLES: quest titles
+        // EXP-GAIN-MSG: "Obtain exp:N" for the EXP this hand-in really added, after the whole captured burst.
+        await SendExperienceGainMessageAsync(paidExperience, "QuestHandIn", cancellationToken, progression?.TalentExperienceGained ?? 0);
         // FINALISE2 F-24 (the admin 2026-11-05): the quest window shows the client's base numbers; the personal info line
         // (lower right) says what this hand-in really paid, after the appraisal, the rates and the caps. Sent after
         // the whole captured hand-in burst. A reward item the client picks is logged when it is paid.
@@ -1188,7 +1190,10 @@ internal sealed partial class GameClientHandler
          characterLevel <= Domain.World.Content.QuestLevelCapRaise.RaisedMaximumLevel) ||
         // ROUND3 F-70: scroll quests 646/1646 stay open up to Lv200 under the F-123 switch.
         (Domain.World.Content.QuestLevelCapRaiseF70Scroll.Applies(step.QuestId) &&
-         characterLevel <= Domain.World.Content.QuestLevelCapRaiseF70Scroll.RaisedMaximumLevel);
+         characterLevel <= Domain.World.Content.QuestLevelCapRaiseF70Scroll.RaisedMaximumLevel) ||
+        // F-123 b (the admin 25 Nov): the ticked cap-120 scroll and side quests stay open up to Lv200 under the same switch.
+        (Domain.World.Content.QuestLevelCapRaise120.Applies(step.QuestId) &&
+         characterLevel <= Domain.World.Content.QuestLevelCapRaise120.RaisedMaximumLevel);
 
     internal const int NineLevelBand = 9;
     internal const int QuestLevelLead = 5;

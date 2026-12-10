@@ -72,9 +72,7 @@ internal sealed partial class GameSessionRegistry
         if (current is not null)
         {
             await current.Session.SendAsync(
-                PacketBuilder.MedusaDesignationInfo(
-                    current.Character.SelectedTitleId,
-                    current.Character.OwnedTitleIds),
+                PacketBuilder.MedusaDesignationInfo(current.Character),
                 cancellationToken,
                 "DeveloperMedusaTitleOwnership");
             var titlePacket = PacketBuilder.PlayerTitleInfo(

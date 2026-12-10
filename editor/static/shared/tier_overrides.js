@@ -61,18 +61,18 @@
         const data = this.data, body = this.body;
         GW.clear(body); this.inputs = []; this.buttons = []; this.checks = [];
         body.append(h("p", null, drop ? "Chance that a kill drops any loot, in percent (15 = 15%)." : "How long a monster takes to come back: a random time between the minimum and the maximum, in seconds (1800 = 30 minutes)."));
-        body.append(h("p", { class: "gw-dim" }, "Use All maps (-1) or a specific map. Saved settings need a compatible game-data reload. Removing a row restores the game's default for that scope. After Undo, reload game data too."));
+        body.append(h("p", { class: "gw-dim" }, "Set a rule for All maps or for one map. The game picks up a saved rule when it reloads its data. Removing a rule puts back the game's default; after an Undo, reload the game data too."));
         if (this.notice) body.append(h("p", { role: "status", class: this.notice.ok ? "gw-dim" : "gw-tier-warning" }, this.notice.message));
         if (!data.table) { body.append(h("p", { role: "alert", class: "tt-bad" }, data.why_missing)); return; }
         if (!data.writable) body.append(h("p", { role: "status", class: "gw-tier-warning" }, "This editor connection is read-only."));
         const reload = h("button", { type: "button", class: "gw-btnx", onclick: () => this.write("reload", {}) }, "Reload game data");
         this.buttons.push(reload); body.append(reload);
-        const columns = drop ? ["Map", "Tier", "Chance (%)", "Note", ""] : ["Map", "Tier", "Minimum seconds", "Maximum seconds", "Note", ""];
+        const columns = drop ? ["Map", "Rank", "Chance (%)", "Note", ""] : ["Map", "Rank", "Minimum seconds", "Maximum seconds", "Note", ""];
         const table = h("table", { class: "gw-w-table gw-tier-table" }, h("tr", null, columns.map(text => h("th", null, text))));
         for (const row of data.rows) this.form(table, row, data);
         body.append(table);
         if (!data.rows.length) body.append(h("p", { class: "gw-dim" }, "No overrides saved. The game uses its defaults."));
-        body.append(h("h3", null, "Add override")); this.form(body, null, data);
+        body.append(h("h3", null, "Add a rule")); this.form(body, null, data);
         if (data.groups) this.everyMap(body, data);
         this.updateControls();
       },
@@ -97,7 +97,7 @@
               const mc = m.monsters || {};
               const edit = h("button", { type: "button", class: "gw-btnx small", onclick: () => this.pick(m.id) }, "Set");
               this.buttons.push(edit);
-              table.append(h("tr", null, h("td", null, m.name, h("div", { class: "gw-dim" }, "Map " + m.id + (m.scene ? " · " + m.scene : "") + (m.town ? " · town" : ""))),
+              table.append(h("tr", null, h("td", null, m.name, h("div", { class: "gw-dim", "data-help": m.scene ? "Scene file: " + m.scene : null }, "Map " + m.id + (m.town ? " · town" : ""))),
                 h("td", null, (mc.normal || 0) + " / " + (mc.elite || 0) + " / " + (mc.boss || 0)),
                 ...data.tiers.map(t => h("td", null, show(t, (m.effective || {})[t]))), h("td", null, edit)));
             }
@@ -105,7 +105,7 @@
           }
         };
         filter.oninput = draw;
-        body.append(h("h3", null, "Every map"), h("p", { class: "gw-dim" }, "What each map uses now: its own row, else the All maps row, else the default (" + (data.default_text || "stock behaviour") + "). Monster counts are published and GM spawns, by the tier the server uses (key contains _boss / _elite)."), filter, box);
+        body.append(h("h3", null, "Every map"), h("p", { class: "gw-dim" }, "What each map uses now: its own row, else the All maps row, else the default (" + (data.default_text || "stock behaviour") + "). Monster counts include GM spawns, by rank (normal, elite, boss)."), filter, box);
         draw();
       },
       pick(mapId) {
@@ -117,7 +117,7 @@
       form(parent, row, snapshot) {
         const adding = !row, value = row || {};
         const opt = item => h("option", { value: String(item.id) }, item.name + " (" + item.id + ")");
-        const map = adding ? h("select", { "aria-label": "Map" }, [h("option", { value: "-1" }, "All maps (-1)"),
+        const map = adding ? h("select", { "aria-label": "Map" }, [h("option", { value: "-1" }, "All maps"),
           ...(snapshot.groups ? snapshot.groups.map(g => h("optgroup", { label: g.title }, g.maps.map(opt))) : snapshot.maps.map(opt))]) : null;
         if (adding) this.addMap = map;
         const tier = adding ? h("select", { "aria-label": "Monster tier" }, snapshot.tiers.map(name => h("option", { value: name }, name))) : null;
@@ -139,7 +139,7 @@
           if (drop) payload.any_drop_basis_points = Math.round(Number(chance.value) * 100);
           else { payload.minimum_seconds = Number(minimum.value); payload.maximum_seconds = Number(maximum.value); }
           await this.write("save", payload);
-        } }, adding ? "Add override" : "Save");
+        } }, adding ? "Add the rule" : "Save");
         let touched = false;
         const check = () => {
           error.textContent = valid() || !touched ? "" : drop ? "Enter a percent from 0 to 100, with at most 2 decimals." : "Use whole seconds from 15 to 86400 (24 hours), with the minimum no greater than the maximum.";
@@ -153,7 +153,7 @@
         if (!adding) { remove = h("button", { type: "button", class: "gw-btnx small", onclick: () => this.remove(row, snapshot) }, "Remove"); this.buttons.push(remove); }
         if (adding) {
           const label = (text, input) => h("label", null, h("span", null, text), input);
-          parent.append(h("div", { class: "gw-tier-new" }, label("Map", map), label("Tier", tier),
+          parent.append(h("div", { class: "gw-tier-new" }, label("Map", map), label("Rank", tier),
             ...(drop ? [label("Chance (%)", chance)] : [label("Minimum seconds", minimum), label("Maximum seconds", maximum)]), label("Note", note), save, error, preview));
         } else parent.append(h("tr", null, h("td", null, row.map_name, h("div", { class: "gw-dim" }, "Map " + row.map_id)), h("td", null, row.tier),
           ...(drop ? [h("td", null, chance, preview)] : [h("td", null, minimum), h("td", null, maximum, preview)]), h("td", null, note, error), h("td", null, save, remove)));

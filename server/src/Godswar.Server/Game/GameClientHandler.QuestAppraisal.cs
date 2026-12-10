@@ -170,6 +170,14 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        if (Godswar.Server.Application.SystemAlerts.SystemAlerts.TryOverride(
+                Godswar.Server.Application.SystemAlerts.SystemAlertIds.QuestAppraisal, out var alert)) // IG2: the admin's row
+        {
+            await _registry.DeliverSystemAlertAsync(alert, text, null, "QuestAppraisalBroadcast", cancellationToken,
+                allSessions: true); // the same sessions as BroadcastToAllSessionsAsync
+            return;
+        }
+
         await _registry.BroadcastToAllSessionsAsync(
             PacketBuilder.CenteredGreenAnnouncement(text),
             cancellationToken,

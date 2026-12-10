@@ -85,9 +85,17 @@ func TestApplyModels(t *testing.T) {
 	if installedModels(State{NativeRoot: root}, "mac", EngineNative) != ModelsOriginal {
 		t.Fatal("native read-back")
 	}
-	// Nothing set yet: the client's own defaults (original on Windows/Wine, new on Native)
-	if installedModels(State{}, "windows", EngineWine) != ModelsOriginal || installedModels(State{}, "mac", EngineNative) != ModelsNew {
+	// Nothing set yet (1.0.8): new models everywhere; the old shipped Avatar=0 is not a choice either
+	if installedModels(State{}, "windows", EngineWine) != ModelsNew || installedModels(State{}, "mac", EngineNative) != ModelsNew {
 		t.Fatal("defaults")
+	}
+	os.WriteFile(filepath.Join(root, "config.ini"), []byte("[SYSTEM]\r\nAvatar=0\r\n"), 0o644)
+	if installedModels(State{ClientRoot: root}, "windows", EngineWine) != ModelsNew {
+		t.Fatal("Avatar=0 should read as the default")
+	}
+	os.WriteFile(filepath.Join(root, "config.ini"), []byte("[SYSTEM]\r\nAvatar=1\r\n"), 0o644)
+	if installedModels(State{ClientRoot: root}, "windows", EngineWine) != ModelsOriginal {
+		t.Fatal("a chosen 1 must stay")
 	}
 }
 

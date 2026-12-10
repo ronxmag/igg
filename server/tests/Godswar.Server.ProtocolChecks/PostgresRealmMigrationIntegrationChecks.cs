@@ -113,13 +113,13 @@ internal static partial class PostgresRealmMigrationIntegrationChecks
                 VALUES (@username, '')
                 RETURNING id
             )
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name
             )
             SELECT
-                account_row.id,
+                4, account_row.id,
                 NULL,
                 @characterName
             FROM account_row
@@ -376,12 +376,12 @@ internal static partial class PostgresRealmMigrationIntegrationChecks
         string description)
     {
         await using var command = dataSource.CreateCommand($"""
-            INSERT INTO public.character_base (
+            INSERT INTO public.character_base (bag_num,
                 account_id,
                 server_id,
                 name
             )
-            VALUES (
+            VALUES (4,
                 @accountId,
                 {realmExpression},
                 @name

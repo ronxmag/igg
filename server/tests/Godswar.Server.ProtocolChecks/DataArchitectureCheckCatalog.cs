@@ -253,6 +253,9 @@ internal static class DataArchitectureCheckCatalog
             "W14 server log faults: unowned final flush, Hermes Hood timer, session-health prune",
             GameHandlerCheckpointLifecycleChecks.RunW14Async),
         (
+            GameHandlerCheckpointLifecycleChecks.TimedItemsCheckName, // TIMED-ITEMS
+            GameHandlerCheckpointLifecycleChecks.RunTimedItemsAsync),
+        (
             "Replacement-session leave ownership",
             PlayerOwnershipSessionRaceChecks.RunAsync),
         (

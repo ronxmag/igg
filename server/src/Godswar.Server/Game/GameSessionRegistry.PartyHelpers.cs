@@ -304,10 +304,15 @@ internal sealed partial class GameSessionRegistry
         }
     }
 
+    // O27: expired invitations stay until the invite's own timer removes them
+    // (it tells the inviter); this only clears entries whose timer never ran.
+    private static readonly TimeSpan PartyInvitationPruneGrace =
+        TimeSpan.FromMinutes(5);
+
     private void PrunePartyInvitationsLocked(DateTimeOffset now)
     {
         foreach (var key in _partyInvitations
-                     .Where(pair => pair.Value <= now)
+                     .Where(pair => pair.Value + PartyInvitationPruneGrace <= now)
                      .Select(static pair => pair.Key)
                      .ToArray())
         {

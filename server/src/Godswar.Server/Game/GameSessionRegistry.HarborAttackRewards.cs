@@ -70,7 +70,8 @@ internal sealed partial class GameSessionRegistry
         DateTimeOffset startedAt,
         IReadOnlyList<GameSessionContext> members,
         string endReason,
-        DateTimeOffset endedAt)
+        DateTimeOffset endedAt,
+        IReadOnlyCollection<int>? entrants = null)
     {
         if (_harborAttackRewards is null ||
             !_harborAttackRewardFrozen.TryAdd(runtime.InstanceId, 0))
@@ -80,7 +81,8 @@ internal sealed partial class GameSessionRegistry
         if (members.Count == 0)
         {
             Console.WriteLine(
-                $"[harbor] reward instance={runtime.InstanceId} reason={endReason}: nobody inside, nothing paid");
+                $"[harbor] reward instance={runtime.InstanceId} reason={endReason}: nobody inside, nothing paid" +
+                HarborAttackForfeitSuffix(entrants, []));
             return null;
         }
 
@@ -108,8 +110,20 @@ internal sealed partial class GameSessionRegistry
         Console.WriteLine(
             $"[harbor] reward frozen instance={runtime.InstanceId} reason={endReason} " +
             $"score={cleared}/{total} clearance={request.ClearanceBasisPoints / 100.0:0.##}% " +
-            $"percent={request.PercentOfLevel} members={string.Join(',', request.CharacterIds)}");
+            $"percent={request.PercentOfLevel} members={string.Join(',', request.CharacterIds)}" +
+            HarborAttackForfeitSuffix(entrants, request.CharacterIds));
         return runReservationId;
+    }
+
+    /// <summary>
+    /// LEAVE-FORFEIT (the admin 27 Nov, console lv1): an entrant who is not inside when the run ends (left, or dropped
+    /// and did not log back in) forfeits the completion EXP, like Atlantis, Medusa and the Training Grounds. The
+    /// payout already freezes only the members present; this names the forfeits in the frozen line.
+    /// </summary>
+    private static string HarborAttackForfeitSuffix(IReadOnlyCollection<int>? entrants, IReadOnlyCollection<int> paid)
+    {
+        var forfeited = (entrants ?? []).Except(paid).Order().ToArray();
+        return forfeited.Length == 0 ? "" : $" forfeited={string.Join(',', forfeited)}";
     }
 
     /// <summary>Settles every frozen reward still owed (one at a time per run).</summary>

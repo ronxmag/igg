@@ -7,6 +7,38 @@ internal interface IWorldBossAreaControlStore
         CancellationToken cancellationToken = default);
 }
 
+/// <summary>IG3: the editor's World bosses page (GET /admin/world-bosses, respawn now, reset timer).</summary>
+internal interface IWorldBossAdminStore
+{
+    /// <summary>Every area whose control is still running at <paramref name="readAtUtc"/>: its area bonus
+    /// (<c>expires_at</c>) or its boss's return (IG3B: <c>respawn_at</c>, else <c>expires_at</c>) is ahead.</summary>
+    Task<IReadOnlyList<WorldBossAdminTimer>> ReadTimersAsync(DateTimeOffset readAtUtc, CancellationToken cancellationToken = default);
+
+    /// <summary>IG3B: moves a running timer's boss return (<c>respawn_at</c>) only; the end of the area bonus
+    /// (<c>expires_at</c>) never changes. False when the boss's return is not ahead.</summary>
+    Task<bool> SetTimerEndAsync(short mapId, string bossTemplateKey, DateTimeOffset endsAtUtc, DateTimeOffset readAtUtc,
+        CancellationToken cancellationToken = default);
+}
+
+/// <param name="ExpiresAtUtc">The end of the killers' area EXP bonus (and the natural return).</param>
+/// <param name="RespawnAtUtc">IG3B: a GM-moved return (Respawn now / Reset timer); null = at <paramref name="ExpiresAtUtc"/>.</param>
+internal sealed record WorldBossAdminTimer(short MapId, string BossTemplateKey, byte ControllingCamp, int BonusBasisPoints,
+    DateTimeOffset ActivatedAtUtc, DateTimeOffset ExpiresAtUtc, DateTimeOffset? RespawnAtUtc = null)
+{
+    /// <summary>When the boss returns.</summary>
+    public DateTimeOffset ReturnsAtUtc => RespawnAtUtc ?? ExpiresAtUtc;
+}
+
+/// <summary>IG3: set at start-up by the PostgreSQL runtime; null = no database (the admin routes answer 503).</summary>
+internal static class WorldBossAdmin
+{
+    public static IWorldBossAdminStore? Store { get; set; }
+
+    /// <summary>Set at start-up: the published world content, so the boss list can tell a map that places its boss
+    /// from one that has no spawn point for it, without opening the map.</summary>
+    public static IWorldContentReader? Content { get; set; }
+}
+
 internal interface IWorldBossRespawnReader
 {
     Task<WorldBossRespawnSnapshot?> ReadActiveAsync(

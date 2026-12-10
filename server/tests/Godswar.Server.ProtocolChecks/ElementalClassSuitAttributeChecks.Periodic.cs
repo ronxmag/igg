@@ -22,17 +22,33 @@ internal static partial class ElementalClassSuitAttributeChecks
     {
         await using var socket =
             await RuntimePolicySessionSocket.CreateAsync();
+        await using var sourceSocket =
+            await RuntimePolicySessionSocket.CreateAsync();
+        // PVP-FACTION (K): every player Burn tick is admitted again through the PvP gate, so the fixture needs a
+        // real, admitted source: an online Spartan on Olympia (field map 7, switch on) burning an Athenian.
         var registry = new GameSessionRegistry(
             store: null,
             zodiacEnergyOptions: null,
             MonsterRuntimeMode.Legacy,
-            PlayerRuntimeMode.Ecs);
+            PlayerRuntimeMode.Ecs,
+            gameplayCatalogs: GameplayContentTestFixtures.Runtime);
         var ownership = new PlayerOwnershipFence(
             Guid.Parse("abababab-abab-abab-abab-abababababab"),
             1);
         var character = ElementalLiveCharacter(1_405, 45, ownership);
         character.CurrentHp = 350;
         character.MaxHp = 1_000;
+        character.CurrentMap = 7;
+        character.Level = 120;
+        character.Camp = GameDefaults.AthensCamp;
+        var sourceOwnership = new PlayerOwnershipFence(
+            Guid.Parse("abababab-abab-abab-abab-abababab9405"),
+            1);
+        var sourceCharacter = ElementalLiveCharacter(9_405, 9_405, sourceOwnership);
+        sourceCharacter.CurrentMap = 7;
+        sourceCharacter.Level = 120;
+        sourceCharacter.Camp = GameDefaults.SpartaCamp;
+        sourceCharacter.PositionX = 2;
         var appliedAt = new DateTimeOffset(
             2026, 8, 14, 0, 0, 0, TimeSpan.Zero);
         BindElementalLiveSession(
@@ -40,6 +56,12 @@ internal static partial class ElementalClassSuitAttributeChecks
             socket.Session,
             character,
             ownership,
+            appliedAt);
+        BindElementalLiveSession(
+            registry,
+            sourceSocket.Session,
+            sourceCharacter,
+            sourceOwnership,
             appliedAt);
         ApplyLiveBurn(
             registry,
@@ -85,6 +107,8 @@ internal static partial class ElementalClassSuitAttributeChecks
 
         registry.Remove(socket.Session);
         registry.RemoveAccountSession(character.AccountId, socket.Session);
+        registry.Remove(sourceSocket.Session);
+        registry.RemoveAccountSession(sourceCharacter.AccountId, sourceSocket.Session);
     }
 
     private static async Task CheckMonsterBurnClockAsync()

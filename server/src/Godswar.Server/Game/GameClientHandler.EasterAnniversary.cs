@@ -72,7 +72,7 @@ internal sealed partial class GameClientHandler
         CancellationToken token) => SendFinalise2ReplyAsync(npc, function, reply, reason, token);
 
     /// <summary>Empty kit-bag slots (checked before a page whose submit grants items: Index 3 has no bag-full line).</summary>
-    private int EasterSeasonFreeBagSlots() => Enumerable.Range(0, 96)
+    private int EasterSeasonFreeBagSlots() => Enumerable.Range(0, KitBagCapacity.OpenSlots(_character!)) // BAGS-RETAIL
         .Count(slot => KitBagSlots.GetItemId(_character!.KitBag, slot) == 0);
 
     // ---- Easter Envoy, function 99 ----------------------------------------------------------------------------------

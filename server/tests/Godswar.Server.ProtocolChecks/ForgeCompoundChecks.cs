@@ -29,7 +29,7 @@ internal static class ForgeCompoundChecks
         Check.True(templates.TryGet(4211, out _) && templates.TryGet(2800, out _) && templates.TryGet(2801, out _),
             "fixture publishes 4211, 2800 and 2801 (so the branches below run)");
         var bag = Bag((0, Gem(4210, 6)));
-        var plan = ForgeCompoundPlanner.PlanGemCompound(templates, bag, Units((0, 6, Gem(4210, 6))));
+        var plan = ForgeCompoundPlanner.PlanGemCompound(templates, bag, Units((0, 6, Gem(4210, 6))), openSlots: KitBagCapacity.TotalSlots);
         if (templates.TryGet(4211, out _))
         {
             Check.True(plan.Committed, "6 x L1 Sapphire compounds");
@@ -41,7 +41,7 @@ internal static class ForgeCompoundChecks
             // Two stacks, one bound: the result is bound; both stacks shrink.
             bag = Bag((3, Gem(4210, 5)), (7, Gem(4210, 2, bound: 1)), (9, Gem(4211, 1)));
             plan = ForgeCompoundPlanner.PlanGemCompound(
-                templates, bag, Units((3, 4, Gem(4210, 5)), (7, 2, Gem(4210, 2, bound: 1))));
+                templates, bag, Units((3, 4, Gem(4210, 5)), (7, 2, Gem(4210, 2, bound: 1))), openSlots: KitBagCapacity.TotalSlots);
             Check.True(plan.Committed, "mixed stacks compound");
             Check.Equal((short)1, plan.Result.Bound, "any bound input binds the result");
             Check.Equal((short)1, Find(plan, 3).After.Stack, "four taken from the 5-stack");
@@ -51,33 +51,33 @@ internal static class ForgeCompoundChecks
             // Bag full apart from the gems themselves.
             var full = Enumerable.Range(0, 96).Select(static _ => Gear(1000)).ToArray();
             full[5] = Gem(4210, 7);
-            plan = ForgeCompoundPlanner.PlanGemCompound(templates, full, Units((5, 6, Gem(4210, 7))));
+            plan = ForgeCompoundPlanner.PlanGemCompound(templates, full, Units((5, 6, Gem(4210, 7))), openSlots: KitBagCapacity.TotalSlots);
             Check.True(plan.Status == ForgeCompoundStatus.InsufficientCapacity, "no room for the result");
             Check.Equal(0, plan.Mutations.Count, "a refusal changes nothing");
         }
 
-        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4210, 5))), Units((0, 6, Gem(4210, 5))));
+        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4210, 5))), Units((0, 6, Gem(4210, 5))), openSlots: KitBagCapacity.TotalSlots);
         Check.True(plan.Status == ForgeCompoundStatus.StaleSelection, "six units from a stack of five are refused");
-        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4230, 6))), Units((0, 6, Gem(4230, 6))));
+        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4230, 6))), Units((0, 6, Gem(4230, 6))), openSlots: KitBagCapacity.TotalSlots);
         Check.True(plan.Status == ForgeCompoundStatus.NotCompoundable, "crystals cannot be compounded");
-        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4252, 6))), Units((0, 6, Gem(4252, 6))));
+        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4252, 6))), Units((0, 6, Gem(4252, 6))), openSlots: KitBagCapacity.TotalSlots);
         Check.True(plan.Status == ForgeCompoundStatus.NotCompoundable, "L3 amethyst has no NextID");
-        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(10107, 6))), Units((0, 6, Gem(10107, 6))));
+        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(10107, 6))), Units((0, 6, Gem(10107, 6))), openSlots: KitBagCapacity.TotalSlots);
         // FINALISE2 (F-109): pet waters (type 8/9) compound like gems while item.finalise2_pet_items is 1 (default).
         // The test catalogue does not hold Juice of Rebirth 10145, so the planner stops at TargetUnpublished; the
         // full compound is covered on the p4 rig (test_p4_more.py).
         Check.True(plan.Status is ForgeCompoundStatus.Succeeded or ForgeCompoundStatus.TargetUnpublished,
             "pet waters (type 8) are compoundable now");
         plan = ForgeCompoundPlanner.PlanGemCompound(
-            templates, Bag((0, Gem(4210, 3)), (1, Gem(4220, 3))), Units((0, 3, Gem(4210, 3)), (1, 3, Gem(4220, 3))));
+            templates, Bag((0, Gem(4210, 3)), (1, Gem(4220, 3))), Units((0, 3, Gem(4210, 3)), (1, 3, Gem(4220, 3))), openSlots: KitBagCapacity.TotalSlots);
         Check.True(plan.Status == ForgeCompoundStatus.MixedMaterials, "sapphire and emerald do not mix");
-        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4210, 6))), Units((0, 5, Gem(4210, 6))));
+        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4210, 6))), Units((0, 5, Gem(4210, 6))), openSlots: KitBagCapacity.TotalSlots);
         Check.True(plan.Status == ForgeCompoundStatus.InvalidSelection, "five units are refused");
-        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4210, 7))), Units((0, 6, Gem(4210, 6))));
+        plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(4210, 7))), Units((0, 6, Gem(4210, 6))), openSlots: KitBagCapacity.TotalSlots);
         Check.True(plan.Status == ForgeCompoundStatus.StaleSelection, "a stack that changed since staging is refused");
         foreach (var (source, next) in new (uint, uint)[] { (4250, 4251), (4251, 4252), (3800, 3806), (4105, 4107), (4200, 4201), (4220, 4221) })
         {
-            plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(source, 6))), Units((0, 6, Gem(source, 6))));
+            plan = ForgeCompoundPlanner.PlanGemCompound(templates, Bag((0, Gem(source, 6))), Units((0, 6, Gem(source, 6))), openSlots: KitBagCapacity.TotalSlots);
             Check.True(
                 templates.TryGet(next, out _)
                     ? plan.Committed && plan.Result.Id == next

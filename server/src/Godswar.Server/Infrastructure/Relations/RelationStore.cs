@@ -99,6 +99,7 @@ internal static class RelationStore
             WHERE lower(name) = lower(@name)
               AND server_id = @realm
               AND lifecycle_state = 'active'
+              AND name_released_at IS NULL -- SOFTDEL-NAMES: the name's current holder only
             """,
             connection);
         command.Parameters.AddWithValue("name", name);
@@ -382,6 +383,8 @@ internal static class RelationStore
               AND r.kind = @kind
               AND lower(c.name) = lower(@name)
               AND c.lifecycle_state = 'active'
+            -- SOFTDEL-NAMES: no name_released_at filter on purpose: while a soft-deleted account's character and
+            -- a new one share a name, removing that name from the friend window removes both entries.
             """,
             connection);
         command.Parameters.AddWithValue("owner", ownerCharacterId);

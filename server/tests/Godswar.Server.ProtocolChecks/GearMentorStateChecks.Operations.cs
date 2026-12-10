@@ -27,7 +27,7 @@ internal static partial class GearMentorStateChecks
         var (eligibleBag, eligibleRequest) = StageDecomposition(
             (4, Gear(1004, quality: 2, grade: 1, attribute1: 0)));
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, eligibleBag, 29, eligibleRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, eligibleBag, 29, eligibleRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             eligibleBag,
             GearMentorStatus.PlayerLevelTooLow,
             "characters below Level 30 cannot decompose");
@@ -35,7 +35,7 @@ internal static partial class GearMentorStateChecks
         var (invalidBag, invalidRequest) = StageDecomposition(
             (4, Material(9900, stack: 1)));
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, invalidBag, 30, invalidRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, invalidBag, 30, invalidRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             invalidBag,
             GearMentorStatus.InvalidEquipment,
             "materials cannot be decomposed as gear");
@@ -43,7 +43,7 @@ internal static partial class GearMentorStateChecks
         var (stackedBag, stackedRequest) = StageDecomposition(
             (4, Gear(1004, quality: 2, grade: 1, stack: 2, attribute1: 0)));
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, stackedBag, 30, stackedRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, stackedBag, 30, stackedRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             stackedBag,
             GearMentorStatus.InvalidEquipment,
             "stacked equipment records cannot be decomposed");
@@ -51,7 +51,7 @@ internal static partial class GearMentorStateChecks
         var (lowGearBag, lowGearRequest) = StageDecomposition(
             (4, Gear(1003, quality: 2, grade: 1, attribute1: 0)));
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, lowGearBag, 30, lowGearRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, lowGearBag, 30, lowGearRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             lowGearBag,
             GearMentorStatus.EquipmentLevelTooLow,
             "Level 40 gear cannot be decomposed");
@@ -59,7 +59,7 @@ internal static partial class GearMentorStateChecks
         var (plainBag, plainRequest) = StageDecomposition(
             (4, Gear(1004, quality: 1, grade: 1, attribute1: 0)));
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, plainBag, 30, plainRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, plainBag, 30, plainRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             plainBag,
             GearMentorStatus.InsufficientEquipmentQuality,
             "common Grade 1 gear cannot be decomposed");
@@ -67,7 +67,7 @@ internal static partial class GearMentorStateChecks
         var (classSuitBag, classSuitRequest) = StageDecomposition(
             (4, Gear(1032, quality: 2, grade: 1, attribute1: 0)));
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, classSuitBag, 30, classSuitRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, classSuitBag, 30, classSuitRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             classSuitBag,
             GearMentorStatus.ClassSuit,
             "Class Suit I cannot be decomposed");
@@ -79,7 +79,7 @@ internal static partial class GearMentorStateChecks
                  })
         {
             var (kitBag, request) = StageDecomposition((4, qualifyingGear));
-            var result = GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, kitBag, 30, request, static _ => 0);
+            var result = GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, kitBag, 30, request, static _ => 0, openSlots: KitBagCapacity.TotalSlots);
             Check.True(result.Committed, "Enhanced quality or Grade 2 independently qualifies");
         }
 
@@ -100,7 +100,7 @@ internal static partial class GearMentorStateChecks
                 kitBag,
                 30,
                 request,
-                candidateCount => candidateCount - 1);
+                candidateCount => candidateCount - 1, openSlots: KitBagCapacity.TotalSlots);
 
             Check.True(result.Committed, $"decomposition accepts exactly {count} selected gear item(s)");
             Check.Equal(count, result.Outputs.Count, $"{count}-gear decomposition output record count");
@@ -125,14 +125,14 @@ internal static partial class GearMentorStateChecks
         };
         var (fourBag, fourRequest) = StageDecomposition(fourSelections);
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, fourBag, 30, fourRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, fourBag, 30, fourRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             fourBag,
             GearMentorStatus.SelectionMissing,
             "decomposition rejects more than three selections");
 
         var noSelection = new GearMentorRequest(GearMentorOperation.Decompose, []);
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, GameDefaults.EmptyKitBag, 30, noSelection, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, GameDefaults.EmptyKitBag, 30, noSelection, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             GameDefaults.EmptyKitBag,
             GearMentorStatus.SelectionMissing,
             "decomposition rejects an empty selection");
@@ -146,7 +146,7 @@ internal static partial class GearMentorStateChecks
             GearMentorOperation.Decompose,
             [duplicateSelection, duplicateSelection]);
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, duplicateBag, 30, duplicateRequest, static _ => 0),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, duplicateBag, 30, duplicateRequest, static _ => 0, openSlots: KitBagCapacity.TotalSlots),
             duplicateBag,
             GearMentorStatus.DuplicateKitBagSlot,
             "decomposition rejects duplicate bag slots");
@@ -161,7 +161,7 @@ internal static partial class GearMentorStateChecks
             {
                 Check.Equal(2, candidateCount, "decomposition limits random candidates to appended attributes");
                 return 1;
-            });
+            }, openSlots: KitBagCapacity.TotalSlots);
         Check.Equal(9911u, matchedResult.Outputs.Single().ItemId, "second matched attribute yields Psychic Dust");
 
         var (fallbackBag, fallbackRequest) = StageDecomposition(
@@ -174,7 +174,7 @@ internal static partial class GearMentorStateChecks
             {
                 Check.Equal(21, candidateCount, "attribute-free gear uses the complete native Dust table");
                 return candidateCount - 1;
-            });
+            }, openSlots: KitBagCapacity.TotalSlots);
         Check.Equal(9921u, fallbackResult.Outputs.Single().ItemId, "attribute-free fallback can select Penetration Dust");
 
         var progression = new (short Quality, short Grade)[]
@@ -191,7 +191,7 @@ internal static partial class GearMentorStateChecks
         {
             var (kitBag, request) = StageDecomposition(
                 (4, Gear(1004, quality, grade, attribute1: 0)));
-            var result = GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, kitBag, 30, request, static _ => 0);
+            var result = GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, kitBag, 30, request, static _ => 0, openSlots: KitBagCapacity.TotalSlots);
             Check.True(result.Committed, $"quality {quality}/grade {grade} decomposition commits");
             quantities.Add(result.Outputs.Single().Quantity);
         }
@@ -238,7 +238,7 @@ internal static partial class GearMentorStateChecks
                 oneSlotSnapshot.Single().KitBagSlot,
                 oneSlotSnapshot.Single().ExpectedItem)]);
         AssertRejected(
-            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, replacedDustBag, 200, staleDustRequest),
+            GearMentorPlanner.Create(Godswar.Server.ProtocolChecks.TestItemContent.Catalog, replacedDustBag, 200, staleDustRequest, openSlots: KitBagCapacity.TotalSlots),
             replacedDustBag,
             GearMentorStatus.StaleSelection,
             "a replacement Dust stack in a staged native slot is rejected");

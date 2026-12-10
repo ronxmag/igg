@@ -1,4 +1,5 @@
 using Godswar.Server.Application.Rates;
+using Godswar.Server.Application.Titles;
 using Godswar.Server.State;
 
 namespace Godswar.Server.Game;
@@ -19,11 +20,16 @@ internal sealed partial class GameSessionRegistry
         {
             do
             {
+                var shared = false;
                 try
                 {
                     var days = (int)Math.Clamp(
                         ServerRates.Current.Absolute(ServerRateKeys.BattlefieldTitleDays), 0, 3650);
-                    var tick = await store.AdvanceBattlefieldRoundsAsync(DateTimeOffset.UtcNow, days, cancellationToken);
+                    // TITLE-EXPIRY: while title.shared_expiry is on the shared sweep below removes battlefield titles
+                    // (by their stamped end date) and tells online players; the old granted_at delete is skipped.
+                    shared = TitleExpiryPolicy.IsEnabled;
+                    var now = DateTimeOffset.UtcNow;
+                    var tick = await store.AdvanceBattlefieldRoundsAsync(now, shared ? 0 : days, cancellationToken);
                     if (tick.Settled + tick.TitlesExpired > 0)
                     {
                         Console.WriteLine(
@@ -34,6 +40,19 @@ internal sealed partial class GameSessionRegistry
                 catch (Exception error) when (error is not OperationCanceledException)
                 {
                     Console.Error.WriteLine($"[battlefield] round clock tick failed: {error.Message}");
+                }
+
+                if (shared && store is ITitleExpiryStore titles)
+                {
+                    try
+                    {
+                        await SweepTimedTitlesAsync(titles, DateTimeOffset.UtcNow, TitleExpiryPolicy.BattlefieldDays(),
+                            cancellationToken);
+                    }
+                    catch (Exception error) when (error is not OperationCanceledException)
+                    {
+                        Console.Error.WriteLine($"[title-expiry] sweep failed: {error.Message}");
+                    }
                 }
             }
             while (await timer.WaitForNextTickAsync(cancellationToken));

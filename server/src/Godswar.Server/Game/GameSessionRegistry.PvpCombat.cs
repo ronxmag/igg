@@ -100,8 +100,13 @@ internal sealed partial class GameSessionRegistry
                 attacker.Character);
             var attackRange = PlayerCombatRules.ResolveBasicAttackRange(
                 sourceStats.BasicAttackRange);
-            if (eligibility.EntitlementKind ==
-                    PvpEntitlementKind.TrainingDummy &&
+            // DUEL-ARENA: a real client stops at the same player collision stand-off in front of an arena
+            // opponent (26 Nov rig: every swing at 3 units was OutOfRange), so the arena's MutualDuel grant
+            // gets the dummies' allowance too.
+            // FACTION-PVP (27 Nov): the same stand-off applies to faction PvP on the field maps.
+            if (eligibility.EntitlementKind is
+                    PvpEntitlementKind.TrainingDummy or PvpEntitlementKind.MutualDuel or
+                    PvpEntitlementKind.OpposingFaction &&
                 eligibility.Admits(
                     attacker.CharacterId,
                     target.CharacterId,

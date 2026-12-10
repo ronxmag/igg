@@ -11,6 +11,8 @@ internal sealed partial class PostgresFactionCrierCommandExecutor
         int characterId,
         CancellationToken cancellationToken)
     {
+        // BAGS-RETAIL: read before the bag rows (one command at a time on this connection).
+        var openSlotsForBag = await Godswar.Server.State.KitBagCapacity.ReadOpenSlotsAsync(connection, transaction, characterId, cancellationToken);
         var items = new List<LockedBagItem>();
         await using var command = CreateCommand(
             """
@@ -79,7 +81,7 @@ internal sealed partial class PostgresFactionCrierCommandExecutor
             }
             items.Add(item);
         }
-        return new LockedKitBag(items, occupied);
+        return new LockedKitBag(items, occupied, openSlotsForBag); // BAGS-RETAIL
     }
 
     private static InventoryMutationPlan PlanInventoryMutation(
@@ -151,7 +153,7 @@ internal sealed partial class PostgresFactionCrierCommandExecutor
                     .Where(item => working[item.Id] > 0)
                     .Select(static item => (int)item.Slot)
                     .ToHashSet();
-                var emptySlot = Enumerable.Range(0, 96)
+                var emptySlot = Enumerable.Range(0, Math.Min(96, bag.OpenSlots)) // BAGS-RETAIL
                     .FirstOrDefault(
                         slot => !occupiedAfter.Contains(slot),
                         -1);
@@ -298,7 +300,8 @@ internal sealed partial class PostgresFactionCrierCommandExecutor
 
     private sealed record LockedKitBag(
         IReadOnlyList<LockedBagItem> Items,
-        bool[] Occupied);
+        bool[] Occupied,
+        int OpenSlots);
 
     private sealed record LockedBagItem(
         long Id,

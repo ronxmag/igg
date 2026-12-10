@@ -127,3 +127,11 @@
 .gw-mod-world .gw-w-price { color: var(--gw-ordinary-infocolor, #fff77c); }
 .gw-mod-world .gw-w-logs { max-height: 320px; overflow: auto; margin: 8px 0; padding: 8px; background: #020a10; border: 1px solid #1d3a4a; border-radius: 4px; font: 12px/1.35 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
 .gw-mod-world .gw-w-players { margin: 4px 0 8px; font-weight: bold; }
+.gw-mod-world .gw-w-crumb { margin: 2px 0 8px; font-size: 12px; color: #cfe6f2; }
+.gw-mod-world .gw-w-crumb a { color: #6bccfe; }
+.gw-mod-world .gw-kv { grid-template-columns: max-content minmax(0, 1fr); }
+.gw-mod-world .gw-kv .gw-value { overflow-wrap: break-word; min-width: 0; }
+.gw-mod-world .gw-w-cards { grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); }
+
+.gw-mod-world .gw-w-tile { min-width: 0; overflow: hidden; }
+.gw-mod-world .gw-w-tile .gw-chip { white-space: normal; max-width: 100%; }

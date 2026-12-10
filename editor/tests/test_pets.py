@@ -10,7 +10,7 @@ Phases (each ends with "ALL OK" or stops at the first failure):
   offline       every write route on a logged-out character (pet add / edit of every editable field / aptitude /
                 skills: learn, same-family replace, forget + compaction / shed / mounts: bag, ride, gear,
                 quality, unequip, delete), the refusals (wire ranges 400, read-only 403, stale revision 409,
-                species-only skill 400), then a headless client logs in and the test DECODES what the server sent
+                another species' skill accepted (PET-ANY-SKILL)), then a headless client logs in and the test DECODES what the server sent
                 (10237 owned pets: every field the editor wrote; 10019: the riding slot and its quality), then Undo of
                 every change, newest first, and a second login shows the original values.
   stock-online  (stock instance) a headless client stays in the world: a pet edit and a mount-to-bag are refused 423
@@ -401,8 +401,12 @@ if a.phase == "offline":
     step("stale revision refused (409: changed since the page read it)", st == 409, r.get("error"))
     st, r = api("/api/m/pets/pet/%d/edit" % cid, {"pet": pid, "fields": {"growth": {"1": "5"}}})
     step("growth total outside the bracket refused (server start-up check)", st == 400, r.get("error"))
+    # PET-ANY-SKILL (the admin 26 Nov): another species' family is accepted on any pet (with a note), then forgotten again
     st, r = api("/api/m/pets/pet/%d/skill" % cid, {"pet": pid, "action": "set", "skill": 405})
-    step("Life Totem I (Rock Elves only) refused on a Loyal Dog", st == 400 and "only" in r.get("error", ""), r.get("error"))
+    step("Life Totem I (Rock Elves' family) accepted on a Loyal Dog", st == 200, r.get("error"))
+    if st == 200:
+        st, r = api("/api/m/pets/pet/%d/skill" % cid, {"pet": pid, "action": "remove", "cell": 1})
+        step("... and forgotten again", st == 200, r.get("error"))
 
     # skills
     def skills_now():

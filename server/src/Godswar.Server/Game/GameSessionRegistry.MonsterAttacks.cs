@@ -112,7 +112,8 @@ internal sealed partial class GameSessionRegistry
                 runtime,
                 members,
                 targetCharacterId,
-                attack);
+                attack,
+                capturedWorldTime?.ToUniversalTime() ?? damageResolvedAt); // MONSTER-CONTROLS
             if (targetContext is null)
             {
                 damage = 0;

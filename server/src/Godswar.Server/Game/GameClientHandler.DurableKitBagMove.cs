@@ -111,6 +111,7 @@ internal sealed partial class GameClientHandler
         var receipt = execution.Receipt ??
             throw new InvalidDataException(
                 "A durable kit-bag move has no receipt.");
+        var kitBagBeforeReload = _character!.KitBag ?? string.Empty; // ITEM-STACKS: for the merge's delete acks
         try
         {
             ValidateDurableKitBagMoveReceipt(
@@ -151,7 +152,8 @@ internal sealed partial class GameClientHandler
             clientOperationId,
             receipt,
             execution.Disposition,
-            cancellationToken);
+            cancellationToken,
+            kitBagBeforeReload);
     }
 
     private async Task<KitBagItemMoveExecutionResult>
@@ -161,7 +163,8 @@ internal sealed partial class GameClientHandler
             int destinationKitBagSlot,
             Guid clientOperationId,
             PlayerOwnershipFence ownership,
-            CancellationToken cancellationToken)
+            CancellationToken cancellationToken,
+            bool keepStacksApart = false) // ITEM-STACKS: the bag sort's permutation keeps plain swaps
     {
         var sourceItem = KitBagSlots.GetItem(
             _character!.KitBag,
@@ -186,7 +189,7 @@ internal sealed partial class GameClientHandler
                 _commandConnectionId,
                 CommandTransportKind.SecureTlsLegacy),
             DateTimeOffset.UtcNow,
-            command) with
+            command with { KeepStacksApart = keepStacksApart }) with
         {
             Ownership = ownership
         };
@@ -266,14 +269,22 @@ internal sealed partial class GameClientHandler
         Guid clientOperationId,
         KitBagItemMoveExecutionReceipt receipt,
         KitBagItemMoveExecutionDisposition executionDisposition,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? kitBagBeforeReload = null)
     {
         var moved = receipt.Status is
             KitBagItemMoveResultStatus.Moved or
-            KitBagItemMoveResultStatus.Swapped;
+            KitBagItemMoveResultStatus.Swapped or
+            KitBagItemMoveResultStatus.Stacked;
+        // ITEM-STACKS: a full same-item target is stored as a rejection but answered like the legacy move: the
+        // client applies retail Bag::Move to the ACK, which leaves both cells as they are. Never on a replay.
+        var firstTargetFull =
+            executionDisposition == KitBagItemMoveExecutionDisposition.TerminalRejected &&
+            receipt.Status == KitBagItemMoveResultStatus.TargetFull;
         if (executionDisposition ==
                 KitBagItemMoveExecutionDisposition.Committed &&
-            moved)
+            moved ||
+            firstTargetFull)
         {
             await _session.SendAsync(
                 PacketBuilder.StorageItemKitBagMove(
@@ -281,6 +292,19 @@ internal sealed partial class GameClientHandler
                     receipt.DestinationKitBagSlot),
                 cancellationToken,
                 "DurableStorageItemKitBagMoveAck");
+        }
+
+        // ITEM-STACKS: the same stackable item on both cells (merged, or kept apart: bound/unbound, full target). The
+        // client applies its own retail merge to the move ACK, and detail pages do not evict an icon it already holds,
+        // so each changed cell gets the native delete ack before the full bag (the legacy move's stackCase rule).
+        if (kitBagBeforeReload is not null && IsDurableStackCase(receipt))
+        {
+            foreach (var acknowledgement in PacketBuilder.KitBagMutationDeletionAcknowledgements(
+                         kitBagBeforeReload,
+                         _character!.KitBag ?? string.Empty))
+            {
+                await _session.SendAsync(acknowledgement, cancellationToken, "DurableStackMergeKitBagDeleteAck");
+            }
         }
 
         // A replayed swap must not receive another non-idempotent move ACK.
@@ -299,6 +323,30 @@ internal sealed partial class GameClientHandler
             },
             receipt.InventoryRevision,
             cancellationToken);
+    }
+
+    /// <summary>
+    /// ITEM-STACKS: the legacy move's stackCase on the receipt's before states: a merge, or a swap of two cells that
+    /// held the same item (bound/unbound pair, full target). For an item that does not stack the extra delete acks are
+    /// only a clean repaint of two cells the server rewrote anyway.
+    /// </summary>
+    internal static bool IsDurableStackCase(KitBagItemMoveExecutionReceipt receipt)
+    {
+        if (receipt.Status is
+                KitBagItemMoveResultStatus.Stacked or
+                KitBagItemMoveResultStatus.TargetFull)
+        {
+            return true;
+        }
+
+        if (receipt.Status != KitBagItemMoveResultStatus.Swapped)
+        {
+            return false;
+        }
+
+        var source = CompactItemEntry.Parse(receipt.AuthoritativeSourceCompactItemState);
+        var destination = CompactItemEntry.Parse(receipt.AuthoritativeDestinationCompactItemState);
+        return !source.IsEmpty && source.Id == destination.Id;
     }
 
     private async Task RejectUnsupportedDurableKitBagItemMoveAsync(

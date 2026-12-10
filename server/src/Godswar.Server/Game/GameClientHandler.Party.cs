@@ -88,18 +88,63 @@ internal sealed partial class GameClientHandler
             Console.WriteLine(
                 $"[party] rejected opcode={packet.Opcode} " +
                 $"status={result.Status}");
+            // O27: a refused invite/accept may carry one game-log line telling
+            // the actor why (offline, already in a party, full, expired).
+            await PublishPartyDeliveriesAsync(
+                result.Deliveries,
+                cancellationToken);
             return true;
         }
 
         await PublishPartyDeliveriesAsync(
             result.Deliveries,
             cancellationToken);
+        if (result.Invitation is not null)
+        {
+            _ = ExpirePartyInvitationAfterLifetimeAsync(result.Invitation);
+        }
         // Joining a party no longer offers 美杜莎之岛 entry. The operator's rule is
         // that being in a party is not being invited into the run: a member who
         // should come in is named from inside the instance (the 10224 invitation
         // this same handler serves), and a party member who merely accepted an
         // invitation keeps his own daily attempt and stays outside.
         return true;
+    }
+
+    /// <summary>
+    /// O27: when the invitee neither accepts nor refuses in time, tell the
+    /// inviter once. The registry ignores the timer if the invitation was
+    /// answered, withdrawn by a logout, or replaced by a newer invite.
+    /// </summary>
+    private async Task ExpirePartyInvitationAfterLifetimeAsync(
+        PartyInvitationTicket invitation)
+    {
+        try
+        {
+            var delay = invitation.ExpiresAt - DateTimeOffset.UtcNow;
+            if (delay > TimeSpan.Zero)
+            {
+                await Task.Delay(delay, CancellationToken.None);
+            }
+            var notice = _registry.ExpirePartyInvitation(
+                invitation,
+                DateTimeOffset.UtcNow);
+            if (notice is not null)
+            {
+                await PublishPartyDeliveriesAsync(
+                    [notice],
+                    CancellationToken.None);
+                Console.WriteLine(
+                    "[party] invitation unanswered " +
+                    $"inviter={invitation.InviterCharacterId} " +
+                    $"target={invitation.TargetCharacterId}");
+            }
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(
+                $"[party] invitation timeout failed: {error.Message}");
+        }
     }
 
     private async Task LeavePartyForSessionExitAsync()

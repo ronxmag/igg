@@ -475,6 +475,7 @@ internal sealed partial class PostgresPetDurableCommandExecutor :
                 PetDurableReceiptStatus.PetSkillCellOpened or
                 PetDurableReceiptStatus.PetSkillUnlearned or
                 PetDurableReceiptStatus.PetStatSpellApplied or // W0 F-93
+                PetDurableReceiptStatus.PetWardrobeJadeTraded or // WARDROBE-JADES
                 PetDurableReceiptStatus.PetGrowthReset or
                 PetDurableReceiptStatus.PetGrowthPreviewed or
                 PetDurableReceiptStatus.PetGrowthAccepted or

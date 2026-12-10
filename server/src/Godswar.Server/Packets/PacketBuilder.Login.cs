@@ -104,7 +104,24 @@ internal static partial class PacketBuilder
         return ReferencePackets.BlankUser.ToArray();
     }
 
-    public static byte[] AfterLogin()
+    // ENDGAME (the admin 26 Nov): map 41 is the Isles of the Titans in a client with the Isles files (its Titan_Isles.hmp is a
+    // byte copy of the Cyclades, Labyrint2.hmp). The client checks each map's MD5 at login (0x464fb0, "Map data missing!"),
+    // so record 41 carries the Cyclades MD5 only while the Isles are open (instance.titans_entry = 1, read at each login);
+    // at 0 the manifest is byte-identical to the stock one and current clients log in exactly as before.
+    internal const string TitanIslesMapHash = "370382b5021b778dd879cb1df900cb25";
+
+    // HEMLOCK (the admin 28 Nov): map 43 is Hemlock Island in a client with the Hemlock files (its Hemlock_Isle.hmp is the same
+    // Cyclades byte copy), so record 43 carries the same Cyclades MD5 while Hemlock Island is open
+    // (instance.hemlock_entry = 1, read at each login); at 0 it keeps the stock Guardwa2 MD5.
+    internal const string HemlockIsleMapHash = TitanIslesMapHash;
+
+    public static byte[] AfterLogin() =>
+        AfterLogin(Godswar.Server.Application.WorldInstances.TitanIslesPolicy.IsOpen,
+            Godswar.Server.Application.WorldInstances.HemlockIslePolicy.IsOpen);
+
+    public static byte[] AfterLogin(bool titanIsles) => AfterLogin(titanIsles, hemlockIsle: false);
+
+    public static byte[] AfterLogin(bool titanIsles, bool hemlockIsle)
     {
         const int recordLength = 44;
         var packet = new byte[AfterLoginManifest.Length * recordLength];
@@ -113,6 +130,14 @@ internal static partial class PacketBuilder
         {
             var record = packet.AsSpan(recordIndex * recordLength, recordLength);
             var (id, hash) = AfterLoginManifest[recordIndex];
+            if (titanIsles && id == Godswar.Server.Application.WorldInstances.TitanIslesPolicy.MapId)
+            {
+                hash = TitanIslesMapHash;
+            }
+            if (hemlockIsle && id == Godswar.Server.Application.WorldInstances.HemlockIslePolicy.MapId) // HEMLOCK
+            {
+                hash = HemlockIsleMapHash;
+            }
             BinaryPrimitives.WriteUInt16LittleEndian(record.Slice(0, 2), recordLength);
             BinaryPrimitives.WriteUInt16LittleEndian(record.Slice(2, 2), AfterLoginOpcode);
             BinaryPrimitives.WriteInt32LittleEndian(record.Slice(4, 4), id);
@@ -222,6 +247,15 @@ internal static partial class PacketBuilder
     {
         var packet = CreateRoleSuccess();
         BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8), 5);
+        return packet;
+    }
+
+    // MULTICHAR: result 4 selects OnlyOneRole ("You can only create a character now") in the creation UI:
+    // the account already holds as many characters as the slot limit allows.
+    public static byte[] CreateRoleSlotsFull()
+    {
+        var packet = CreateRoleSuccess();
+        BinaryPrimitives.WriteUInt32LittleEndian(packet.AsSpan(8), 4);
         return packet;
     }
 
