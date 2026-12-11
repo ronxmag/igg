@@ -181,16 +181,17 @@ internal static partial class PacketBuilder
 
     public static byte[][] KitBagDeletionAcknowledgements(GameCharacter character)
     {
-        ArgumentNullException.ThrowIfNull(character);
-        // A full refresh replaces all client-side bag objects. Clear even
-        // server-empty slots because the client may retain a stale used item.
-        var packets = new byte[KitBagPageCount * KitBagSlotsPerPage][];
-        for (var slot = 0; slot < packets.Length; slot++)
+        var kitBag = KitBagItems(character);
+        var packets = new List<byte[]>();
+        for (var slot = 0; slot < KitBagPageCount * KitBagSlotsPerPage; slot++)
         {
-            packets[slot] = StorageItemKitBagDelete(slot);
+            if (slot < kitBag.Length && !kitBag[slot].IsEmpty)
+            {
+                packets.Add(StorageItemKitBagDelete(slot));
+            }
         }
 
-        return packets;
+        return packets.ToArray();
     }
 
     public static byte[][] KitBagMutationDeletionAcknowledgements(
