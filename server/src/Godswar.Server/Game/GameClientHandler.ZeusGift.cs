@@ -345,7 +345,7 @@ internal sealed partial class GameClientHandler
         GameCharacter character,
         IReadOnlyList<(int ItemId, int Quantity)> granted)
     {
-        var packets = PacketBuilder.KitBagDeletionAcknowledgements(character).ToList();
+        var packets = new List<byte[]>();
         var announces = granted.Any(grant => grant.ItemId > 0 && grant.Quantity > 0);
         if (announces)
         {
