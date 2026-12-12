@@ -14,6 +14,7 @@ internal sealed partial class GameClientHandler
     private readonly IWarehouseSnapshotReader? _warehouseSnapshots;
     private readonly IWarehouseTransferCommandExecutor?
         _warehouseTransferCommands;
+    private readonly IWarehouseMoneyCommandExecutor? _warehouseMoneyCommands;
     private readonly IWarehouseExpansionCommandExecutor?
         _warehouseExpansionCommands;
     private readonly WarehouseExpansionPolicySnapshot?

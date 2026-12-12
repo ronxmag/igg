@@ -113,6 +113,7 @@ internal sealed partial class GameClientHandler
         RealmCalendar? realmCalendar = null,
         IWarehouseSnapshotReader? warehouseSnapshots = null,
         IWarehouseTransferCommandExecutor? warehouseTransferCommands = null,
+        IWarehouseMoneyCommandExecutor? warehouseMoneyCommands = null,
         IWarehouseExpansionCommandExecutor? warehouseExpansionCommands = null,
         WarehouseExpansionPolicySnapshot? warehouseExpansionPolicy = null,
         IMedusaDailyEntryClaimStore? medusaDailyEntries = null,
@@ -245,6 +246,7 @@ internal sealed partial class GameClientHandler
         _onlineAwardBalance = onlineAwardBalance;
         _warehouseSnapshots = warehouseSnapshots;
         _warehouseTransferCommands = warehouseTransferCommands;
+        _warehouseMoneyCommands = warehouseMoneyCommands;
         _warehouseExpansionCommands = warehouseExpansionCommands;
         _warehouseExpansionPolicy = warehouseExpansionPolicy;
         _medusaDailyEntries = medusaDailyEntries;
@@ -314,6 +316,7 @@ internal sealed partial class GameClientHandler
                 _onlineAwardBalance,
                 _warehouseSnapshots,
                 _warehouseTransferCommands,
+                _warehouseMoneyCommands,
                 _warehouseExpansionCommands,
                 _warehouseExpansionPolicy,
                 _characterCheckpoints,
