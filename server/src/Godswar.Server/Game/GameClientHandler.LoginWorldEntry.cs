@@ -516,6 +516,7 @@ internal sealed partial class GameClientHandler
             await _session.SendAsync(packet, cancellationToken, "KitBagSlotIndex");
         }
 
+        _lastSentKitBagSnapshot = _character.KitBag;
         await _session.SendAsync(
             ownedPetList,
             cancellationToken,
