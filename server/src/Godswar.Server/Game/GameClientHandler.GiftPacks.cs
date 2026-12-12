@@ -23,6 +23,16 @@ internal sealed partial class GameClientHandler
         {
             var evidence = receipt.GiftPack ??
                 throw new InvalidDataException("A committed gift pack requires its durable evidence.");
+            if (GiftPackPolicy.TryResolve(
+                    RequireItemContent().Templates,
+                    evidence.PackTemplateId,
+                    out var giftPackDefinition) && giftPackDefinition.SkillId > 0)
+            {
+                await PublishBagItemSkillAttackAsync(
+                    giftPackDefinition.SkillId,
+                    "GiftPack",
+                    token);
+            }
             rewards = evidence.Rewards.Select(r => new WonderlandChestItemReward(r.ItemId, checked((short)r.Quantity), r.Bound)).ToArray();
         }
         await SendWonderlandRewardProjectionAsync(bagBefore, rewards, token);
