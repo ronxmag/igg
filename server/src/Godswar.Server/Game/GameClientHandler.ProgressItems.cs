@@ -69,6 +69,69 @@ internal sealed partial class GameClientHandler
     internal static uint[] FireworkImpactSkillIds(int skillId) =>
         skillId == 4825 ? [4827u, 4828u, 4829u] : [checked((uint)skillId)];
 
+    private async Task PublishPortalScrollCastSpellAsync(
+        int skillId,
+        CancellationToken token)
+    {
+        if (_character is not { } character) return;
+
+        var skill = checked((uint)skillId);
+        var x = character.PositionX;
+        var z = character.PositionZ;
+        var localId = LocalPlayerObjectId;
+        var worldId = CurrentPlayerObjectId;
+
+        await _session.SendAsync(
+            PacketBuilder.BagConsumableSkillCastVisual(
+                localId, localId, skill, x, z, x, z),
+            token,
+            "PortalScrollCastSpellSelf");
+        await _registry.BroadcastToMapAsync(
+            character.CurrentMap,
+            PacketBuilder.BagConsumableSkillCastVisual(
+                worldId, worldId, skill, x, z, x, z),
+            token,
+            _session,
+            "PortalScrollCastSpellWorld");
+    }
+
+    private async Task PublishBagItemSkillAttackAsync(
+        int skillId,
+        string actionName,
+        CancellationToken token)
+    {
+        if (_character is not { } character) return;
+
+        var skill = checked((uint)skillId);
+        var x = character.PositionX;
+        var z = character.PositionZ;
+        var localId = LocalPlayerObjectId;
+        var worldId = CurrentPlayerObjectId;
+
+        await _session.SendAsync(
+            PacketBuilder.BagConsumableSkillCastVisual(
+                localId, localId, skill, x, z, x, z),
+            token,
+            $"{actionName}CastSelf");
+        await _registry.BroadcastToMapAsync(
+            character.CurrentMap,
+            PacketBuilder.BagConsumableSkillCastVisual(
+                worldId, worldId, skill, x, z, x, z),
+            token,
+            _session,
+            $"{actionName}CastWorld");
+        await _session.SendAsync(
+            PacketBuilder.SkillCastImpact(localId, localId, skill, x, z),
+            token,
+            $"{actionName}ImpactSelf");
+        await _registry.BroadcastToMapAsync(
+            character.CurrentMap,
+            PacketBuilder.SkillCastImpact(worldId, worldId, skill, x, z),
+            token,
+            _session,
+            $"{actionName}ImpactWorld");
+    }
+
     private async Task<bool> SendProgressItemProjectionAsync(PetDurableReceipt receipt,
         PetDurableExecutionDisposition disposition, string previousKitBag, CancellationToken token)
     {
@@ -101,7 +164,12 @@ internal sealed partial class GameClientHandler
                 await SendGainLogAsync($"Obtained {Amount(evidence.Amount)} {unit}", token);
             if (evidence.Kind == ProgressItemKind.Title)
                 await _registry.PublishItemTitleAsync(_session, checked((uint)evidence.Amount), evidence.NewRevision, token);
-            if (firstCommit && evidence.Kind == ProgressItemKind.Firework &&
+            if (firstCommit && evidence.Kind == ProgressItemKind.TalentPoints &&
+                ProgressItemPolicy.TryResolve(RequireItemContent().Templates, evidence.ItemTemplateId, out var talentStone))
+            {
+                await PublishBagItemSkillAttackAsync(talentStone.SkillId, "TalentStone", token);
+            }
+            else if (firstCommit && evidence.Kind == ProgressItemKind.Firework &&
                 ProgressItemPolicy.TryResolve(RequireItemContent().Templates, evidence.ItemTemplateId, out var firework))
             {
                 var worldId = CurrentPlayerObjectId;
@@ -144,6 +212,8 @@ internal sealed partial class GameClientHandler
             {
                 if (TeleportItemPolicy.TryResolve(RequireItemContent().Templates, evidence.ItemTemplateId, out var scroll))
                 {
+                    await PublishPortalScrollCastSpellAsync(scroll.SkillId, token);
+                    await Task.Delay(TimeSpan.FromSeconds(6), token);
                     if (scroll.MapId != TeleportItemPolicy.RandomMapId)
                         await OperatorTeleportSelfAsync(scroll.MapId, scroll.X, scroll.Z, token);
                     else if (TeleportItemPolicy.TryPickRandom(_character.CurrentMap, out var x, out var z))
