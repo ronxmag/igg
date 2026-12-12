@@ -99,6 +99,7 @@ internal sealed partial class GameClientHandler : IClientHandler
         _legacyAuthenticationAccess;
     private AccountIdentity? _account;
     private GameCharacter? _character;
+    private string? _lastSentKitBagSnapshot;
     private HydratedCharacterLoadSnapshot? _characterLoadSnapshot;
     private bool _characterSnapshotLoaded;
     private bool _characterSnapshotBootstrapPending;
