@@ -108,6 +108,7 @@ internal sealed partial class GameClientHandler
                 await DeliverPrivateChatAsync(
                     channelWord,
                     text,
+                    packet.Buffer,
                     cancellationToken);
                 break;
             default:
@@ -270,6 +271,7 @@ internal sealed partial class GameClientHandler
     private async Task DeliverPrivateChatAsync(
         uint channelWord,
         string text,
+        byte[] originalPacket,
         CancellationToken cancellationToken)
     {
         var character = _character!;
@@ -319,32 +321,28 @@ internal sealed partial class GameClientHandler
             return;
         }
 
-        // One copy per side, and nothing else: the same text, the recipient's as
-        // a received private line (0x01), the speaker's as "Sent to->" (0x83).
-        var body = ChatChannelProtocol.BuildPrivateBody(
-            targetName,
-            character.Name,
-            message);
+        // Keep the original text bytes so linked items and client markup survive
+        // the private relay. Only the private type and name-length word is changed.
         await target.SendAsync(
             PacketBuilder.ChatMessage(
+                originalPacket,
                 CurrentPlayerObjectId,
                 ChatChannelProtocol.BuildPrivateWord(
                     ChatChannelProtocol.PrivateType,
                     targetName,
                     character.Name,
-                    channelWord),
-                body),
+                    channelWord)),
             cancellationToken,
             "ChatPrivate");
         await _session.SendAsync(
             PacketBuilder.ChatMessage(
+                originalPacket,
                 CurrentPlayerObjectId,
                 ChatChannelProtocol.BuildPrivateWord(
                     ChatChannelProtocol.PrivateSentType,
                     targetName,
                     character.Name,
-                    channelWord),
-                body),
+                    channelWord)),
             cancellationToken,
             "ChatPrivateEcho");
         Console.WriteLine(
