@@ -108,7 +108,6 @@ internal sealed partial class GameClientHandler
                 await DeliverPrivateChatAsync(
                     channelWord,
                     text,
-                    packet.Buffer,
                     cancellationToken);
                 break;
             default:
