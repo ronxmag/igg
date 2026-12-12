@@ -7,16 +7,14 @@ using Npgsql;
 
 namespace Godswar.Server.Infrastructure.Warehouse;
 
-internal sealed class PostgresWarehouseSnapshotReader :
-    IWarehouseSnapshotReader
+internal sealed class PostgresWarehouseSnapshotReader : IWarehouseSnapshotReader
 {
     private readonly NpgsqlDataSource _dataSource;
     private readonly PostgresPlayerOwnershipGuard _ownershipGuard;
 
     public PostgresWarehouseSnapshotReader(NpgsqlDataSource dataSource)
     {
-        _dataSource = dataSource ??
-            throw new ArgumentNullException(nameof(dataSource));
+        _dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
         _ownershipGuard = new PostgresPlayerOwnershipGuard(dataSource);
     }
 
@@ -25,48 +23,31 @@ internal sealed class PostgresWarehouseSnapshotReader :
         PlayerOwnershipFence ownership,
         CancellationToken cancellationToken = default)
     {
-        await using var connection =
-            await _dataSource.OpenConnectionAsync(cancellationToken);
+        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(
             IsolationLevel.RepeatableRead,
             cancellationToken);
         var validation = await _ownershipGuard.LockCurrentAsync(
-            connection,
-            transaction,
-            subject,
-            ownership,
-            cancellationToken);
-        if (validation.Status ==
-            PlayerOwnershipValidationStatus.CharacterNotFound)
+            connection, transaction, subject, ownership, cancellationToken);
+        if (validation.Status == PlayerOwnershipValidationStatus.CharacterNotFound)
         {
             await transaction.RollbackAsync(cancellationToken);
             return null;
         }
         validation.RequireCurrent();
 
-        var header = await ReadHeaderAsync(
-            connection,
-            transaction,
-            subject,
-            cancellationToken);
+        var header = await ReadHeaderAsync(connection, transaction, subject, cancellationToken);
         if (header is null)
         {
             await transaction.RollbackAsync(cancellationToken);
             return null;
         }
         var items = await ReadItemsAsync(
-            connection,
-            transaction,
-            subject.CharacterId,
-            header.Capacity,
-            cancellationToken);
+            connection, transaction, subject.CharacterId, header.Capacity, cancellationToken);
         var snapshot = new WarehouseSnapshot(
-            subject.AccountId,
-            subject.CharacterId,
-            header.Capacity,
-            header.WarehouseRevision,
-            header.InventoryRevision,
-            items);
+            subject.AccountId, subject.CharacterId, header.Capacity,
+            header.WarehouseRevision, header.InventoryRevision, items,
+            header.StoredSilver);
         snapshot.Validate();
         await transaction.CommitAsync(cancellationToken);
         return snapshot;
@@ -81,7 +62,7 @@ internal sealed class PostgresWarehouseSnapshotReader :
         await using var command = new NpgsqlCommand(
             """
             SELECT warehouse_capacity, warehouse_revision,
-                   inventory_revision
+                   inventory_revision, warehouse_silver
             FROM public.character_base
             WHERE account_id = @accountId
               AND id = @characterId
@@ -90,37 +71,30 @@ internal sealed class PostgresWarehouseSnapshotReader :
             connection,
             transaction);
         command.Parameters.AddWithValue("accountId", subject.AccountId);
-        command.Parameters.AddWithValue(
-            "characterId",
-            subject.CharacterId);
-        await using var reader =
-            await command.ExecuteReaderAsync(cancellationToken);
+        command.Parameters.AddWithValue("characterId", subject.CharacterId);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         if (!await reader.ReadAsync(cancellationToken))
         {
             return null;
         }
         var header = new WarehouseHeader(
-            reader.GetInt16(0),
-            reader.GetInt64(1),
-            reader.GetInt64(2));
+            reader.GetInt16(0), reader.GetInt64(1), reader.GetInt64(2),
+            checked((int)reader.GetInt64(3)));
         if (!WarehouseCapacityPolicy.IsValidCapacity(header.Capacity) ||
-            header.WarehouseRevision < 0 ||
-            header.InventoryRevision < 0 ||
-            await reader.ReadAsync(cancellationToken))
+            header.WarehouseRevision < 0 || header.InventoryRevision < 0 ||
+            header.StoredSilver < 0 || await reader.ReadAsync(cancellationToken))
         {
-            throw new InvalidDataException(
-                "The character warehouse header is invalid.");
+            throw new InvalidDataException("The character warehouse header is invalid.");
         }
         return header;
     }
 
-    private static async Task<IReadOnlyList<WarehouseItemSnapshot>>
-        ReadItemsAsync(
-            NpgsqlConnection connection,
-            NpgsqlTransaction transaction,
-            int characterId,
-            int capacity,
-            CancellationToken cancellationToken)
+    private static async Task<IReadOnlyList<WarehouseItemSnapshot>> ReadItemsAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction,
+        int characterId,
+        int capacity,
+        CancellationToken cancellationToken)
     {
         await using var command = new NpgsqlCommand(
             $"""
@@ -134,20 +108,15 @@ internal sealed class PostgresWarehouseSnapshotReader :
             transaction);
         command.Parameters.AddWithValue("characterId", characterId);
         var items = new List<WarehouseItemSnapshot>(capacity);
-        await using var reader =
-            await command.ExecuteReaderAsync(cancellationToken);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
             var slot = reader.GetInt16(0);
             if (slot < 0 || slot >= capacity)
             {
-                throw new InvalidDataException(
-                    "A warehouse item is outside the accessible capacity.");
+                throw new InvalidDataException("A warehouse item is outside the accessible capacity.");
             }
-            items.Add(new(
-                slot,
-                WarehouseItemStateCodec.ReadCompactItem(reader, 1)
-                    .ToCompactString()));
+            items.Add(new(slot, WarehouseItemStateCodec.ReadCompactItem(reader, 1).ToCompactString()));
         }
         return items;
     }
@@ -155,5 +124,6 @@ internal sealed class PostgresWarehouseSnapshotReader :
     private sealed record WarehouseHeader(
         int Capacity,
         long WarehouseRevision,
-        long InventoryRevision);
+        long InventoryRevision,
+        int StoredSilver);
 }
