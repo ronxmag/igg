@@ -402,11 +402,28 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        var previousKitBag = _lastSentKitBagSnapshot;
+        var currentKitBag = _character.KitBag ?? string.Empty;
+        if (previousKitBag is not null)
+        {
+            foreach (var acknowledgement in
+                     PacketBuilder.KitBagMutationDeletionAcknowledgements(
+                         previousKitBag,
+                         currentKitBag))
+            {
+                await _session.SendAsync(
+                    acknowledgement,
+                    cancellationToken,
+                    "KitBagRefreshChangedSlotClear");
+            }
+        }
+
         foreach (var packet in PacketBuilder.KitBagDetailPages(_character))
         {
             await _session.SendAsync(packet, cancellationToken, "DeveloperItemKitBagDetail");
         }
 
+        _lastSentKitBagSnapshot = currentKitBag;
         foreach (var packet in PacketBuilder.KitBagSlotIndexes(_character))
         {
             await _session.SendAsync(packet, cancellationToken, "DeveloperItemKitBagSlotIndex");
