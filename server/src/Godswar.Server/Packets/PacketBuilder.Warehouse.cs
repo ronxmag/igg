@@ -90,7 +90,8 @@ internal static partial class PacketBuilder
                 WarehouseCapacityPolicy.SlotsPerBox,
                 snapshot.WarehouseRevision,
                 snapshot.InventoryRevision,
-                items),
+                items,
+                snapshot.StoredSilver),
             LocalPlayerObjectId);
         var pageMarker = WarehousePageProjectionUserMarker |
             checked((uint)unlockedBoxCount <<
@@ -175,8 +176,8 @@ internal static partial class PacketBuilder
             BinaryPrimitives.WriteUInt16LittleEndian(
                 packet.AsSpan(2, 2),
                 Opcodes.WarehouseSnapshot);
-            // Stored-money transfer is deliberately unsupported.
-            BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(4, 4), 0);
+            // The warehouse header carries the separate durable silver balance.
+            BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(4, 4), snapshot.StoredSilver);
             BinaryPrimitives.WriteUInt32LittleEndian(
                 packet.AsSpan(8, 4),
                 userObjectId);
@@ -216,7 +217,8 @@ internal static partial class PacketBuilder
     public static byte[] WarehouseTransferAcknowledgement(
         in WarehouseTransferIntent intent)
     {
-        if (!WarehouseWireProtocol.IsValidIntent(intent))
+        var isMoneyIntent = WarehouseWireProtocol.IsValidMoneyIntent(intent);
+        if (!isMoneyIntent && !WarehouseWireProtocol.IsValidIntent(intent))
         {
             throw new ArgumentException(
                 "The warehouse transfer intent is invalid.",
@@ -233,6 +235,14 @@ internal static partial class PacketBuilder
         BinaryPrimitives.WriteInt16LittleEndian(
             packet.AsSpan(4, 2),
             checked((short)intent.WarehouseSlot));
+
+        if (isMoneyIntent)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(packet.AsSpan(12, 4), intent.Money);
+            packet[16] = intent.Operation == WarehouseTransferOperation.Deposit ? (byte)1 : (byte)0;
+            BinaryPrimitives.WriteUInt16LittleEndian(packet.AsSpan(18, 2), (ushort)WarehouseStorageType.Normal);
+            return packet;
+        }
 
         switch (intent.Operation)
         {
@@ -267,7 +277,7 @@ internal static partial class PacketBuilder
         }
 
         // +10 and +17 are stock scratch; canonical server acknowledgements
-        // zero them. +12 stays zero because money movement is unsupported.
+        // zero them. Money transfer is acknowledged through its dedicated intent.
         BinaryPrimitives.WriteUInt16LittleEndian(
             packet.AsSpan(18, 2),
             (ushort)WarehouseStorageType.Normal);
