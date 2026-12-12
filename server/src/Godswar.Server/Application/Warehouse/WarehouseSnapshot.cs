@@ -13,7 +13,8 @@ internal sealed record WarehouseSnapshot(
     int Capacity,
     long WarehouseRevision,
     long InventoryRevision,
-    IReadOnlyList<WarehouseItemSnapshot> Items)
+    IReadOnlyList<WarehouseItemSnapshot> Items,
+    int StoredSilver = 0)
 {
     public void Validate()
     {
@@ -22,6 +23,7 @@ internal sealed record WarehouseSnapshot(
             !WarehouseCapacityPolicy.IsValidCapacity(Capacity) ||
             WarehouseRevision < 0 ||
             InventoryRevision < 0 ||
+            StoredSilver < 0 ||
             Items is null ||
             Items.Count > Capacity ||
             Items.Select(static item => item.Slot).Distinct().Count() !=
