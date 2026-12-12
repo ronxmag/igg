@@ -267,6 +267,7 @@ internal sealed class PostgresApplicationDataRuntime :
                 _dataSource,
                 outboxOptions,
                 itemContent.Templates);
+        WarehouseMoneyCommands = new PostgresWarehouseMoneyCommandExecutor(_dataSource);
         WarehouseExpansionCommands =
             new PostgresWarehouseExpansionCommandExecutor(
                 _dataSource,
@@ -464,6 +465,8 @@ internal sealed class PostgresApplicationDataRuntime :
 
     public IWarehouseTransferCommandExecutor WarehouseTransferCommands
     { get; }
+
+    public IWarehouseMoneyCommandExecutor WarehouseMoneyCommands { get; }
 
     public IWarehouseExpansionCommandExecutor WarehouseExpansionCommands
     { get; }
