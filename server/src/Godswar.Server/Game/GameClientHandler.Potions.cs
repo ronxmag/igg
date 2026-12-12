@@ -139,11 +139,43 @@ internal sealed partial class GameClientHandler
                     receipt.KitBagSlot, LocalPlayerObjectId), token, "PotionActivation");
             if (KitBagSlots.GetItem(_character.KitBag, receipt.KitBagSlot).IsEmpty)
                 await _session.SendAsync(PacketBuilder.StorageItemKitBagDelete(receipt.KitBagSlot), token, "PotionConsumedSlotClear");
+            if (disposition == PetDurableExecutionDisposition.Committed &&
+                BagConsumableEffectCatalog.TryResolve(evidence.SkillId, out var potionEffect) &&
+                potionEffect.Kind is BagConsumableEffectKind.RestoreHitPoints or
+                    BagConsumableEffectKind.RestoreManaPoints)
+            {
+                await PublishBagItemSkillAttackAsync(
+                    evidence.SkillId,
+                    potionEffect.Kind == BagConsumableEffectKind.RestoreHitPoints
+                        ? "HealingPotion"
+                        : "ManaPotion",
+                    token);
+            }
         }
         await SendKitBagRefreshAsync(token);
         await _session.SendAsync(PacketBuilder.PlayerVitalsUpdate(LocalPlayerObjectId,
             _character.CurrentHp, _character.CurrentMp), token, "PotionCurrentVitals");
+        if (receipt.Status == PetDurableReceiptStatus.PotionUsed && receipt.Potion is { } healed &&
+            BagConsumableEffectCatalog.TryResolve(healed.SkillId, out var effect) &&
+            effect.Kind == BagConsumableEffectKind.RestoreHitPoints && healed.AppliedAmount > 0)
+        {
+            await PublishPotionHealingCombatTextAsync(healed, token);
+        }
         // A refused potion (cooling down, already full, state changed) stays silent: clicking one must not interrupt play.
         return true;
+    }
+    private async Task PublishPotionHealingCombatTextAsync(PotionUseEvidence evidence, CancellationToken token)
+    {
+        if (_character is not { } character || evidence.AppliedAmount <= 0) return;
+        var worldObjectId = CurrentPlayerObjectId;
+        var x = character.PositionX;
+        var z = character.PositionZ;
+        await _session.SendAsync(PacketBuilder.SkillHealing(
+            LocalPlayerObjectId, LocalPlayerObjectId, evidence.AppliedAmount,
+            checked((uint)evidence.SkillId), x, z), token, "PotionHealingCombatTextSelf");
+        await _registry.BroadcastToMapAsync(character.CurrentMap,
+            PacketBuilder.SkillHealing(worldObjectId, worldObjectId, evidence.AppliedAmount,
+                checked((uint)evidence.SkillId), x, z),
+            token, _session, "PotionHealingCombatTextWorld");
     }
 }
