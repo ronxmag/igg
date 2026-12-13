@@ -158,6 +158,8 @@ internal sealed class GameClientHandlerFactory(
                 postgresRuntime?.WarehouseSnapshots,
             warehouseTransferCommands:
                 postgresRuntime?.WarehouseTransferCommands,
+            warehouseMoneyCommands:
+                postgresRuntime?.WarehouseMoneyCommands,
             warehouseExpansionCommands:
                 postgresRuntime?.WarehouseExpansionCommands,
             warehouseExpansionPolicy:
