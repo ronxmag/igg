@@ -409,6 +409,7 @@ internal static partial class PostgresSchemaMigrationCatalog
         CreateTitleGrantExpiry(), // TITLE-EXPIRY one end date per timed title grant (263)
         CreateMailAttachments(), // MAIL-PARCEL silver and item attachments, location 5 (264)
         CreateMailNoExpiry(), // MAIL-RULES letters never expire (265)
-        CreatePvpSafeZones() // SAFE-ZONES-DB PvP safe rectangles + arrival circles from the database (266)
+        CreatePvpSafeZones(), // SAFE-ZONES-DB PvP safe rectangles + arrival circles from the database (266)
+        CreateWarehouseStoredSilver() // durable warehouse bank balance (267)
     ];
 }
