@@ -75,7 +75,7 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 short? level = retail.AppendLevel > 0 ? retail.AppendLevel : (short)1;
                 var entry = CompactItemEntry.Empty with
                 {
-                    Id = reward.ItemId, Quality = 1, Grade = 1, Bound = reward.Bound,
+                    Id = reward.ItemId, Quality = retail.Quality, Grade = retail.Grade, Bound = reward.Bound,
                     Stack = (short)Math.Clamp(reward.Quantity, 1, Math.Max((short)1, reward.StackCap)),
                     Attribute1 = a.Length > 0 ? a[0] : null, AttributeLevel1 = a.Length > 0 ? level : null,
                     Attribute2 = a.Length > 1 ? a[1] : null, AttributeLevel2 = a.Length > 1 ? level : null,
@@ -146,11 +146,50 @@ internal sealed partial class PostgresPetDurableCommandExecutor
             if (await credit.ExecuteNonQueryAsync(token) != 1)
                 throw new InvalidDataException("The gift pack B-Gold credit did not land exactly once.");
         }
+        var experienceGranted = 0;
+        var previousLevel = 0;
+        if (definition.ExperienceMinimum > 0 && definition.ExperienceMaximum >= definition.ExperienceMinimum)
+        {
+            var amount = Random.Shared.Next(definition.ExperienceMinimum, checked(definition.ExperienceMaximum + 1));
+            long currentExperience;
+            bool sealedLevel;
+            long progressionRevision;
+            await using (var read = CreateCommand("""
+                SELECT fighter_job_exp, fighter_level_sealed, progression_reward_revision
+                FROM public.character_base WHERE id = @characterId FOR UPDATE;
+                """, connection, transaction))
+            {
+                read.Parameters.AddWithValue("characterId", characterId);
+                await using var reader = await read.ExecuteReaderAsync(token);
+                if (!await reader.ReadAsync(token)) throw new InvalidDataException("The locked EXP recipient disappeared.");
+                currentExperience = reader.GetInt64(0);
+                sealedLevel = reader.GetBoolean(1);
+                progressionRevision = reader.GetInt64(2);
+            }
+            if (PlayerExperienceItemPolicy.TryApply(character.Level, currentExperience, sealedLevel, amount, out var progression))
+            {
+                previousLevel = character.Level;
+                experienceGranted = progression.ExperienceGained;
+                await using var update = CreateCommand("""
+                    UPDATE public.character_base SET fighter_job_lv = @level, fighter_job_exp = @experience,
+                        progression_reward_revision = @revision
+                    WHERE id = @characterId AND progression_reward_revision = @expectedRevision;
+                    """, connection, transaction);
+                update.Parameters.AddWithValue("level", progression.Level);
+                update.Parameters.AddWithValue("experience", progression.Experience);
+                update.Parameters.AddWithValue("revision", checked(progressionRevision + 1));
+                update.Parameters.AddWithValue("characterId", characterId);
+                update.Parameters.AddWithValue("expectedRevision", progressionRevision);
+                if (await update.ExecuteNonQueryAsync(token) != 1)
+                    throw new InvalidDataException("The gift-pack EXP progression revision did not advance exactly once.");
+            }
+        }
         foreach (var itemId in rewards.Select(r => r.ItemId).Distinct())
             mutations.AddRange(await GrantWonderlandSackRewardAsync(connection, transaction, characterId,
                 bag, planned, itemId, bagSlot, pack.Stack == 1, revision, token, "gift_pack_reward"));
         var evidence = new GiftPackOpenEvidence(pack.ItemId, checked((uint)pack.PropId), bagSlot,
-            GiftPackOpenEvidence.Format(rewards.Select(r => (r.ItemId, r.Quantity, r.Bound))), bindingGold);
+            GiftPackOpenEvidence.Format(rewards.Select(r => (r.ItemId, r.Quantity, r.Bound))), bindingGold,
+            experienceGranted, previousLevel);
         if (!evidence.IsValid) throw new InvalidDataException("Invalid gift pack settlement evidence.");
         return new(PetDurableReceiptStatus.GiftPackOpened, KitBagSlot: bagSlot, InventoryMutations: mutations, GiftPack: evidence);
     }
