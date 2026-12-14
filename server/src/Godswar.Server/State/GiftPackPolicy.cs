@@ -7,7 +7,7 @@ namespace Godswar.Server.State;
 // ClassMask: bit per Profession (0 Warrior, 1 Champion, 2 Priest, 3 Mage). Weight applies inside a pick.
 // W0 F-111: Appends/AppendLevel = a retail dial record's fixed appended attributes; RetailBound = its Binding.
 internal readonly record struct GiftPackReward(uint ItemId, int Quantity, uint MaleItemId = 0, byte ClassMask = 15, int Weight = 1,
-    int[]? Appends = null, short AppendLevel = 0, short RetailBound = 0);
+    int[]? Appends = null, short AppendLevel = 0, short RetailBound = 0, short Quality = 1, short Grade = 1);
 
 internal readonly record struct GiftPackPick(int Count, GiftPackReward[] Options);
 
@@ -15,7 +15,8 @@ internal readonly record struct GiftPackPick(int Count, GiftPackReward[] Options
 // BindingGoldMinimum..BindingGoldMaximum (F-150): B-Gold credited on open, a flat roll; 0 = none.
 internal sealed record GiftPackDefinition(int SkillId, GiftPackReward[] Rewards, GiftPackPick[]? Picks = null,
     int MinimumLevel = 0, int MaximumLevel = 0, uint KeyItemId = 0, int TitleId = 0,
-    int BindingGoldMinimum = 0, int BindingGoldMaximum = 0);
+    int BindingGoldMinimum = 0, int BindingGoldMaximum = 0,
+    int ExperienceMinimum = 0, int ExperienceMaximum = 0);
 
 /// <summary>
 /// Bag packs whose exact contents are stated in the client's EquipDescription.dat.
