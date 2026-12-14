@@ -18,6 +18,16 @@ internal sealed partial class GameClientHandler
         GameCharacter character,
         CancellationToken cancellationToken)
     {
+        if (!CharacterLifecycleCommandContract.IsValidCreateName(character.Name))
+        {
+            Console.WriteLine(
+                $"[characters] create refused account={_account?.Id ?? 0}: invalid name");
+            await _session.SendAsync(
+                PacketBuilder.CreateRoleNameUnavailable(),
+                cancellationToken,
+                "CreateRoleInvalidName");
+            return;
+        }
         if (packet.ClientOperationId is { } operationId)
         {
             await HandleDurableCharacterCreateAsync(
