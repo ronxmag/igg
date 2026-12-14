@@ -49,6 +49,27 @@ internal sealed partial class GameClientHandler
         // status frame carries the new balance.
         if (bindingGold > 0)
             await _session.SendAsync(BuildLocalPlayerStatusUpdate(), token, "GiftPackBindingGold");
+        if (receipt.GiftPack is { ExperienceGranted: > 0 } experience &&
+            disposition == PetDurableExecutionDisposition.Committed)
+        {
+            if (_character.Level != experience.PreviousLevel)
+            {
+                await RefreshLevelUpStatsAsync(_character, token);
+                var maximum = PlayerExperienceCatalog.GetClientExperienceMaximum(_character.Level, _character.FighterLevelSealed);
+                await _session.SendAsync(PacketBuilder.PlayerLevelUp(LocalPlayerObjectId, _character.Level,
+                    maximum, _character.Experience, _character.MaxHp, _character.CurrentHp,
+                    _character.MaxMp, _character.CurrentMp), token, "GiftPackExperienceLevelUp");
+                await _registry.BroadcastToMapAsync(_character.CurrentMap,
+                    PacketBuilder.PlayerLevelUp(CurrentPlayerObjectId, _character.Level, maximum,
+                        _character.Experience, _character.MaxHp, _character.CurrentHp,
+                        _character.MaxMp, _character.CurrentMp), token, _session, "GiftPackExperienceLevelUpWorld");
+                await SendQuestLevelUpRefreshAsync(token);
+            }
+            await _session.SendAsync(PacketBuilder.ExperienceGain(experience.ExperienceGranted,
+                _character.Experience), token, "GiftPackExperienceGain");
+            await SendGainLogAsync($"Obtained {experience.ExperienceGranted:N0} EXP", token);
+            await _session.SendAsync(BuildLocalPlayerStatusUpdate(), token, "GiftPackExperienceStatus");
+        }
         if (receipt.GiftPack is { } opened &&
             GiftPackPolicy.TryResolve(RequireItemContent().Templates, opened.PackTemplateId, out var pack) && pack.TitleId != 0)
             await _registry.PublishItemTitleAsync(_session, checked((uint)pack.TitleId), 0, token);
