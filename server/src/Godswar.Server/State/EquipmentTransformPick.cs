@@ -16,8 +16,8 @@ namespace Godswar.Server.State;
 /// <para>
 /// Wire value below 24 = button index into the unfiltered preview list. A value
 /// of 1000 or more is accepted as an item id (a possible patched client); item
-/// ids and indices cannot collide. GODSWAR_AMETHYST_PICK=0 (or unset) ignores the
-/// value and keeps the old random pick.
+/// ids and indices cannot collide. The clicked target is honored by default;
+/// GODSWAR_AMETHYST_PICK=0 explicitly restores random selection.
 /// </para>
 /// </remarks>
 internal static class EquipmentTransformPick
@@ -25,7 +25,9 @@ internal static class EquipmentTransformPick
     public const int PreviewButtonCount = 24;
 
     public static readonly bool Enabled =
-        Environment.GetEnvironmentVariable("GODSWAR_AMETHYST_PICK") == "1"; // RELEASE: opt-in
+        IsEnabled(Environment.GetEnvironmentVariable("GODSWAR_AMETHYST_PICK"));
+
+    internal static bool IsEnabled(string? value) => value != "0";
 
     /// <summary>
     /// The target item the player clicked, or 0 when the value names no
