@@ -45,7 +45,7 @@ internal static class CharacterCreateCommandEnvelope
         command.RealmId.IsValid &&
         command.CharacterSlot ==
             CharacterLifecycleCommandContract.SingleCharacterSlot &&
-        CharacterLifecycleCommandContract.IsValidName(command.Name) &&
+        CharacterLifecycleCommandContract.IsValidCreateName(command.Name) &&
         command.Gender <= 1 &&
         command.Camp <= 1 &&
         command.Profession <= 3 &&
