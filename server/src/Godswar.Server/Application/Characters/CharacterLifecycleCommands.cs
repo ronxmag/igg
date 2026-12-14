@@ -73,6 +73,10 @@ internal static class CharacterLifecycleCommandContract
         return Encoding.UTF8.GetByteCount(name) <= MaximumNameUtf8Bytes;
     }
 
+    public static bool IsValidCreateName(string? name) =>
+        IsValidName(name) &&
+        !name!.StartsWith("GM", StringComparison.OrdinalIgnoreCase) &&
+        name.All(static character => char.IsAsciiLetterOrDigit(character));
     public static bool IsTrustedTransport(CommandTransportKind transport) =>
         transport is CommandTransportKind.SecureTlsLegacy or
             CommandTransportKind.SecureCommand;
