@@ -7,10 +7,13 @@ namespace Godswar.Server.Application.Pets;
 // BindingGold (F-150, Sacred Sealer chests): the B-Gold this open credited. It is left out of the JSON when 0, so
 // every receipt stored before it existed keeps its exact canonical encoding.
 internal sealed record GiftPackOpenEvidence(long ItemInstanceId, uint PackTemplateId, int KitBagSlot, string Contents,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int BindingGold = 0)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int BindingGold = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int ExperienceGranted = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int PreviousLevel = 0)
 {
     public bool IsValid => ItemInstanceId > 0 && PackTemplateId > 0 && KitBagSlot is >= 0 and < 96 &&
-        BindingGold >= 0 && TryParse(Contents, out var rewards) && rewards.Count > 0;
+        BindingGold >= 0 && ExperienceGranted >= 0 && PreviousLevel >= 0 &&
+        (ExperienceGranted == 0 || PreviousLevel > 0) && TryParse(Contents, out var rewards) && rewards.Count > 0;
 
     public IReadOnlyList<(uint ItemId, int Quantity, short Bound)> Rewards =>
         TryParse(Contents, out var rewards) ? rewards : throw new InvalidDataException("Invalid gift pack contents.");
