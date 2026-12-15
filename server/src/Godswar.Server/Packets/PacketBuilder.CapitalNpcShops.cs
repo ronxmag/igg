@@ -12,37 +12,403 @@ internal static partial class PacketBuilder
     private const int ShopCatalogHeaderBytes = 16;
     private const int ShopCatalogItemBytes = 88;
 
-    // These captured records have no ItemBaseAttribute entry in the local
-    // client. Advertising them makes Origin dereference a missing definition
-    // while constructing the vendor window.
+    // Explicit rows keep the compiled stock auditable. Packet framing is built
+    // from these rows; only item/price and the few retained native modifiers vary.
+    private readonly record struct SimpleCatalogItem(
+        uint ItemId,
+        uint Price,
+        byte StackMarker = 1,
+        byte Quality = 1,
+        byte Grade = 1,
+        byte Bound = 1,
+        byte Caption = 0,
+        int[]? Attributes = null);
+
+    private sealed record SimpleCatalogFrame(
+        byte Category,
+        bool StartsNewListing,
+        SimpleCatalogItem[] Items,
+        int SlotCount = 16);
+
     private static readonly uint[] UnsupportedBoundGoldVendorItemIds =
         [4064, 4177, 4515, 10059];
 
-    // Exact opcode-10071 catalog streams captured from the reference server on
-    // 2026-08-28. Only the authoritative NPC ID and live B-Gold balance are
-    // patched at egress; every item record, category, order, and price remains
-    // byte-identical to the capture.
-    private const string BoundGoldVendorCatalogGzip =
-        "H4sIAAAAAAAEAO3bz2sTQRQH8EnS2Ji0Nm2RUsFALZiKnqLWqhV7qgc9pIqKtQrSatIKXuqPtGoVQfEi9qpehEL9BXqwF/8EQUR68qDiQSsUT+JJlLib5DljdjJMeO9dyjwM6UL2k3E6+3U2L85Gj6YPrxVChJOhh7dCYjkihPdHZL1Hj/coVirklbCpULGYTCuHlefpqHT7Cd35VUJ0eM/D3mOB0I03SpdyvL0xIZq957z3mCN0F73xdomyfY/QfRAru9Tj/RMrrwd/jVHO76nV5d8btbspLkROlOe3i9C947mDDO6PuJzfLLEL8ztM6B5JCJER5bnIEbqvEnJuKd31TXKsBUJ3VuaxUPP4pvg/kyMRYfU+bZFi8XZ78H0gj8GFawXrQh77rprJWBfyGFyq8UIe+66acVgX8th31UzGupDH1OOFPPZdNTuxLuQxtQt5XJ2dWLc6j+8TuZDH/t9fzWQKt0NxIZOxrprH/u8OshPr+nkM14SayVhXzeO7QmYy1u2r5HEo3FLaHzcnZdarZZv767zc/x0Lvs9EGu8mlGM4qZVgvCmN28Y03nYCVzfejUzjTTONdxfTeHczjfcAkztJ4A4or4QfRwncG5rxnidwD2ncJMF1vKRxLzKts1mZm6V97AWC9zmneZ9pAlc3L5eYxlsgcNdo1vMU03g/tODdjMb9SOCOa9xPBG6d62HU1q1zfq3dOufX2q1zfq1d3fwa9inWru7fD0POW7u6nI9uxq+z75r9JldBHofD8VIeD3bjxp/yxv9Gk0P7mNwsgTupHMNJQwSubj0fJHBfhoPuMJN7nMBdiAbdEQI3r2ww4KQTBG5/T9A9SeCO9QddV67Uqs7jMaYcOs3knmFyc0xunskdZ3InmNyzTG6ByZ1icl25UkvmcayUx9NM6+4yk3uFyb3K5M4wudeY3OfIz9989/2xoPuCwH03I1/q8s3VSqjq/fEXguukWzmGk74yuUtM7jcmd4jAVV8IPz9Dfl6YqvG53jzBeHU5/4jJfczkPmFyXblSS+ZxuJTHbwnWXaNyDCctMrmuXLlytVIK8jhS2R/3Etz3ZpvkMZy0g8D9tSHo9hG4O/cE3ZGa+0377wHq9kNzrXj3p6avaejnddq4tfp5hn6CtVtnPwHlGvoJKNfQT0C5rlypVZ3Hhn4Tat0Z+k0o19BvQrmGfhPKNfSbUK6h34RyDf0ElGvoJ6BcQz8B5Rr6CS6PXZFVdR4b+k2odWfoN6Hcz8jvsaZq/D+T/cjvCfvuFs0+NkMwDx3KMbhbCVzd9/62Ebh7Nfvu7QTu9Yaga7i/s3brvL+zdnX3d65cqSXzuKGUx4b7f+t1p7v/f1o7N61d5TL5574mcHV9rAGCz0E6NTnvypUrV7XqL5yJVYP4RwAA";
-
-    private const string BindingGoldShopCatalogGzip =
-        "H4sIAAAAAAAEAO3Zz0tUURTA8ffG0VGwZiSdmugXSElBG7MCy0aIWrQICiOicmMTKdgipU0/cDVlKzeVREaLaJEQkQT9CWlaWkGRVosg+oGbaOEimHzD3ObBO8nIPV8heGc1F+Z+3uHMfYcz7w2UH21oq3McJ5pw72ZdJ5twnJwQ7nw4JcQqN5er9q3NpisK7gnBvargDvm+aT72K7iDZUF3gfqmSnUXWd+S3UXWt2RXqu8ZhfpuFvLtVHC7BLdLwU1Egu45qA49UB16oTpchOpwCarDZagOA3/7cdzx+vHYJvvrtAjXeQ6545A7AbkvIPcl5E5C7hTkvoLcrwpuj29tNn1TcJPRoPtdwZ2tCboVDfZuujLo3lbob/VCHWIK+f4S5gkqTD92C/Px4xq7/CNeXXxrs2lEwd0vuDcV3JnyoPtEwb0l/I4P4vauNB8PK7jrBPcZlO8olO8Nhd9tn+BOWvYLz40J7hTkvofcacidgdxPCm5ccMehfIv9uCo/H09A13kLue8g9wPkfoTOR2O9vbtScLcpuNJc2KTgpoU5druC2yfMWWGEsRRR7MexfD/erXCeq3xrs6lFwd0puHsU3C+Cm1ZwR4R+8cPyf6TnDjYH3bkt9u5BId8F3A4bN+zHYYQRDNOPI4XnFa3r7c5zcv487/KtzaZ7Cu604B6A8n0I5ZuF8n0K5Tuq4B4T3DEFd5nwPOg1lO8bKN82KN/jUL7tUL4ZKN9uy+dintso5Htawe0U3GI/rsjPx2cVriPNmx1QXU5BdclAdVizwd79LbwPaYbcMMIIY+nC9OOywnzcv8Luvk79476+DrlDkPsIcg/VMu5JyM1AbjfkpuoYdyPkboXcVsidg9xoknGrIfczVIdiP16en4+vKfShPt8LdbPpDuTeh9xhyD2s0Ick9wjU385D+V6A3NUK94nkroXuvx2QuxdyZ6H6/oTc/y3+ANMqFmwQMgAA";
-
     private static readonly Lazy<byte[]> BoundGoldVendorCatalog = new(
-        () => FilterUnsupportedCatalogItems(
-            InflateCatalog(
-                BoundGoldVendorCatalogGzip,
-                expectedLength: 18_424,
-                expectedPacketCount: 13,
-                expectedCapturedNpcId: 5_461),
-            UnsupportedBoundGoldVendorItemIds));
+        () => BuildSimpleShopCatalog(
+            capturedNpcId: 5461,
+            currency: 4,
+            frames:
+            [
+                new SimpleCatalogFrame(3, true,
+                    [
+                    ]),
+                new SimpleCatalogFrame(3, false,
+                    [
+                    ]),
+                new SimpleCatalogFrame(0, true,
+                    [
+                        new(4109, 2300, Caption: 26),
+                        new(10090, 11, Caption: 26),
+                        new(4113, 30, Caption: 26),
+                        new(10002, 11, Caption: 26),
+                        new(10003, 30, Caption: 26),
+                        new(10022, 11, Caption: 26),
+                        new(10023, 30, Caption: 26),
+                        new(10042, 11, Caption: 26),
+                        new(10043, 30, Caption: 26),
+                        new(10060, 30, Caption: 26),
+                        new(10099, 320, Caption: 26),
+                        new(10083, 130, Caption: 26),
+                        new(10100, 83, Caption: 26),
+                        new(4112, 230, Caption: 26),
+                        new(10102, 11, Caption: 26),
+                     ],
+                    SlotCount: 15),
+                new SimpleCatalogFrame(0, false,
+                    [
+                        new(10101, 110, Caption: 26),
+                        new(10106, 230, Caption: 26),
+                        new(10103, 110, Caption: 26),
+                        new(10104, 270, Caption: 26),
+                        new(10105, 110, Caption: 26),
+                        new(4060, 50, Caption: 26),
+                        new(4061, 105, Caption: 26),
+                        new(4062, 230, Caption: 26),
+                        new(10103, 110, StackMarker: 99, Caption: 26),
+                        new(4060, 50, StackMarker: 99, Caption: 26),
+                        new(4061, 105, StackMarker: 99, Caption: 26),
+                        new(4062, 230, StackMarker: 99, Caption: 26),
+                        new(4113, 30, StackMarker: 99, Caption: 26),
+                        new(10083, 130, StackMarker: 99, Caption: 26),
+                        new(11013, 5100, Caption: 26),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(9030, 460, Caption: 30),
+                        new(9031, 460, Caption: 30),
+                        new(9040, 115, Caption: 30),
+                        new(9041, 230, Caption: 30),
+                        new(9042, 691, Caption: 30),
+                        new(9050, 691, Caption: 30),
+                        new(9051, 1460, Caption: 30),
+                        new(9052, 2920, Caption: 30),
+                        new(9053, 10300, Caption: 30),
+                        new(9054, 15460, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(9060, 230, Caption: 30),
+                        new(9061, 230, Caption: 30),
+                        new(9062, 230, Caption: 30),
+                        new(9063, 230, Caption: 30),
+                        new(9064, 230, Caption: 30),
+                        new(9065, 230, Caption: 30),
+                        new(9066, 230, Caption: 30),
+                        new(9067, 230, Caption: 30),
+                        new(9080, 230, Caption: 30),
+                        new(9081, 230, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(9082, 230, Caption: 30),
+                        new(9083, 230, Caption: 30),
+                        new(9084, 230, Caption: 30),
+                        new(9085, 230, Caption: 30),
+                        new(9086, 230, Caption: 30),
+                        new(9087, 230, Caption: 30),
+                        new(4270, 23000, Caption: 30),
+                        new(4271, 98000, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(4324, 35, Caption: 30),
+                        new(4325, 35, Caption: 30),
+                        new(4326, 35, Caption: 30),
+                        new(4327, 35, Caption: 30),
+                        new(4177, 1, Caption: 30),
+                        new(4011, 30, StackMarker: 99, Caption: 30),
+                        new(4262, 230, Caption: 30),
+                        new(4263, 230, Caption: 30),
+                        new(4264, 230, Caption: 30),
+                        new(4265, 230, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(4302, 7, Caption: 30),
+                        new(4306, 7, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(2, false,
+                    [
+                        new(9014, 3152, Caption: 30),
+                        new(9015, 8954, Caption: 30),
+                        new(9016, 15673, Caption: 30),
+                        new(3932, 230, Bound: 0, Caption: 18),
+                        new(4515, 500, Bound: 0, Caption: 18),
+                        new(9050, 691, StackMarker: 25, Caption: 30),
+                        new(9060, 230, StackMarker: 25, Caption: 30),
+                        new(9061, 230, StackMarker: 25, Caption: 30),
+                        new(9062, 230, StackMarker: 25, Caption: 30),
+                        new(9063, 230, StackMarker: 25, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(2, false,
+                    [
+                        new(9064, 230, StackMarker: 25, Caption: 30),
+                        new(9065, 230, StackMarker: 25, Caption: 30),
+                        new(9066, 230, StackMarker: 25, Caption: 30),
+                        new(9067, 230, StackMarker: 25, Caption: 30),
+                        new(9080, 230, StackMarker: 25, Caption: 30),
+                        new(9081, 230, StackMarker: 25, Caption: 30),
+                        new(9082, 230, StackMarker: 25, Caption: 30),
+                        new(9083, 230, StackMarker: 25, Caption: 30),
+                        new(9084, 230, StackMarker: 25, Caption: 30),
+                        new(9085, 230, StackMarker: 25, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(2, false,
+                    [
+                        new(9086, 230, StackMarker: 25, Caption: 30),
+                        new(9087, 230, StackMarker: 25, Caption: 30),
+                        new(4064, 2300, Caption: 30),
+                        new(10059, 300, Caption: 30),
+                        new(9010, 23, StackMarker: 25, Caption: 30),
+                        new(9011, 115, StackMarker: 25, Caption: 30),
+                        new(9012, 575, StackMarker: 25, Caption: 30),
+                        new(9013, 1152, StackMarker: 25, Caption: 30),
+                        new(9014, 3152, StackMarker: 25, Caption: 30),
+                        new(9015, 8954, StackMarker: 25, Caption: 30),
+                    ]),
+                new SimpleCatalogFrame(2, false,
+                    [
+                        new(9016, 15673, StackMarker: 25, Caption: 30),
+                        new(4010, 12, StackMarker: 25, Caption: 30),
+                        new(4041, 30, StackMarker: 25, Caption: 30),
+                        new(9024, 2073, Caption: 30),
+                    ]),
+            ], excludedItemIds: UnsupportedBoundGoldVendorItemIds));
 
     private static readonly Lazy<byte[]> BindingGoldShopCatalog = new(
-        () => InflateCatalog(
-            BindingGoldShopCatalogGzip,
-            expectedLength: 12_816,
-            expectedPacketCount: 9,
-            expectedCapturedNpcId: 5_460));
+        () => BuildSimpleShopCatalog(
+            capturedNpcId: 5460,
+            currency: 4,
+            frames:
+            [
+                new SimpleCatalogFrame(0, true,
+                    [
+                        new(4230, 12, Caption: 24),
+                        new(4231, 92, Caption: 24),
+                        new(4232, 413, Caption: 24),
+                        new(4233, 920, Caption: 24),
+                        new(4230, 12, StackMarker: 25, Caption: 24),
+                        new(4231, 92, StackMarker: 25, Caption: 24),
+                        new(4232, 413, StackMarker: 25, Caption: 24),
+                        new(4200, 41, Caption: 24),
+                        new(4201, 106, Caption: 24),
+                        new(4202, 528, Caption: 24),
+                        new(4210, 41, Caption: 24),
+                        new(4211, 106, Caption: 24),
+                        new(4212, 528, Caption: 24),
+                        new(4220, 41, Caption: 24),
+                        new(4221, 106, Caption: 24),
+                        new(4222, 528, Caption: 24),
+                    ]),
+                new SimpleCatalogFrame(0, false,
+                    [
+                        new(9930, 573, Caption: 24),
+                        new(9931, 573, Caption: 24),
+                        new(9932, 573, Caption: 24),
+                        new(9933, 573, Caption: 24),
+                        new(9934, 573, Caption: 24),
+                        new(9935, 573, Caption: 24),
+                        new(9936, 573, Caption: 24),
+                        new(9937, 573, Caption: 24),
+                        new(9938, 573, Caption: 24),
+                        new(9960, 115, Caption: 24),
+                        new(9961, 1046, Caption: 24),
+                        new(9962, 4589, Caption: 24),
+                        new(9990, 2111, Caption: 24),
+                        new(4252, 1059, Caption: 24),
+                        new(9991, 500, Caption: 24),
+                    ]),
+                new SimpleCatalogFrame(1, true,
+                    [
+                        new(4530, 35, Caption: 2),
+                        new(4531, 70, Caption: 2),
+                        new(4503, 1500, Caption: 2),
+                        new(4533, 410, Caption: 2),
+                        new(4010, 12, Caption: 2),
+                        new(4011, 30, Caption: 2),
+                        new(4040, 12, Caption: 2),
+                        new(4041, 30, Caption: 2),
+                        new(4502, 69, Caption: 2),
+                        new(4304, 7, Caption: 2),
+                        new(4305, 7, Caption: 2),
+                        new(4314, 7, Caption: 2),
+                        new(4315, 7, Caption: 2),
+                        new(4316, 7, Caption: 2),
+                        new(4319, 15, Caption: 2),
+                        new(4300, 7, Caption: 2),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(4301, 7, Caption: 2),
+                        new(4311, 7, Caption: 2),
+                        new(4312, 7, Caption: 2),
+                        new(4317, 7, Caption: 2),
+                        new(4318, 15, Caption: 2),
+                        new(9010, 23, Caption: 2),
+                        new(9011, 115, Caption: 2),
+                        new(9012, 575, Caption: 2),
+                        new(9013, 1152, Caption: 2),
+                    ]),
+                new SimpleCatalogFrame(1, false,
+                    [
+                        new(9020, 9, Caption: 2),
+                        new(9021, 55, Caption: 2),
+                        new(9022, 230, Caption: 2),
+                        new(9023, 691, Caption: 2),
+                        new(9963, 15000, Caption: 2),
+                        new(11000, 590, Caption: 2),
+                        new(11000, 590, StackMarker: 99, Caption: 2),
+                    ]),
+                new SimpleCatalogFrame(2, true,
+                    [
+                        new(8000, 59, Caption: 22),
+                        new(8100, 219, Caption: 22),
+                        new(8010, 59, Caption: 22),
+                        new(8110, 219, Caption: 22),
+                        new(8070, 59, Caption: 22),
+                        new(8120, 219, Caption: 22),
+                        new(8137, 89, Caption: 22),
+                        new(8138, 269, Caption: 22),
+                        new(8147, 89, Caption: 22),
+                        new(8148, 269, Caption: 22),
+                        new(8020, 89, Caption: 22),
+                        new(8027, 269, Caption: 22),
+                        new(8030, 89, Caption: 22),
+                        new(8037, 269, Caption: 22),
+                        new(3949, 50, Caption: 22),
+                        new(3942, 105, Caption: 22),
+                    ]),
+                new SimpleCatalogFrame(2, false,
+                    [
+                        new(3950, 230, Caption: 22),
+                        new(3939, 50, Caption: 22),
+                        new(3940, 105, Caption: 22),
+                        new(3941, 230, Caption: 22),
+                        new(8220, 2300, Caption: 22),
+                        new(8250, 2300, Caption: 22),
+                    ]),
+                new SimpleCatalogFrame(3, true,
+                    [
+                        new(5001, 2300, Caption: 25),
+                        new(5013, 2300, Caption: 25),
+                        new(5021, 2300, Caption: 25),
+                        new(5040, 2300, Caption: 25),
+                        new(5201, 2300, Caption: 25),
+                        new(5213, 2300, Caption: 25),
+                        new(5221, 2300, Caption: 25),
+                        new(5229, 2300, Caption: 25),
+                        new(5401, 2300, Caption: 25),
+                        new(5413, 2300, Caption: 25),
+                        new(5421, 2300, Caption: 25),
+                        new(5440, 2300, Caption: 25),
+                        new(5624, 2300, Caption: 25),
+                        new(5636, 2300, Caption: 25),
+                        new(5644, 2300, Caption: 25),
+                        new(5603, 2300, Caption: 25),
+                    ]),
+                new SimpleCatalogFrame(3, false,
+                    [
+                        new(5002, 3200, Caption: 25),
+                        new(5022, 3200, Caption: 25),
+                        new(5030, 3200, Caption: 25),
+                        new(5035, 3200, Caption: 25),
+                        new(5202, 3200, Caption: 25),
+                        new(5205, 2300, Caption: 25),
+                        new(5238, 3200, Caption: 25),
+                        new(5243, 3200, Caption: 25),
+                        new(5402, 3200, Caption: 25),
+                        new(5405, 2300, Caption: 25),
+                        new(5430, 2300, Caption: 25),
+                        new(5443, 2300, Caption: 25),
+                        new(5613, 3200, Caption: 25),
+                        new(5618, 3200, Caption: 25),
+                    ]),
+            ]));
+
+    private static byte[] BuildSimpleShopCatalog(
+        uint capturedNpcId,
+        byte currency,
+        IReadOnlyList<SimpleCatalogFrame> frames,
+        uint[]? excludedItemIds = null)
+    {
+        const int frameCapacity = 16;
+        const int capturedBalance = 100_000;
+        using var output = new MemoryStream();
+        foreach (var catalogFrame in frames)
+        {
+            var items = excludedItemIds is null
+                ? catalogFrame.Items
+                : catalogFrame.Items.Where(item =>
+                    Array.IndexOf(excludedItemIds, item.ItemId) < 0).ToArray();
+            if (catalogFrame.SlotCount is < 1 or > frameCapacity ||
+                items.Length > catalogFrame.SlotCount)
+            {
+                throw new InvalidDataException(
+                    "Simple capital shop frame exceeds its item capacity.");
+            }
+
+            var frame = new byte[ShopCatalogHeaderBytes +
+                (catalogFrame.SlotCount * ShopCatalogItemBytes)];
+            BinaryPrimitives.WriteUInt16LittleEndian(frame,
+                checked((ushort)frame.Length));
+            BinaryPrimitives.WriteUInt16LittleEndian(frame.AsSpan(2),
+                Opcodes.NpcShopCatalog);
+            BinaryPrimitives.WriteUInt32LittleEndian(frame.AsSpan(4),
+                capturedNpcId);
+            frame[8] = catalogFrame.Category;
+            frame[9] = currency;
+            frame[10] = checked((byte)items.Length);
+            frame[11] = catalogFrame.StartsNewListing ? (byte)1 : (byte)0;
+            BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(12),
+                capturedBalance);
+
+            for (var index = 0; index < items.Length; index++)
+            {
+                WriteSimpleShopItem(frame.AsSpan(ShopCatalogHeaderBytes +
+                    (index * ShopCatalogItemBytes), ShopCatalogItemBytes), items[index]);
+            }
+            output.Write(frame);
+        }
+        return output.ToArray();
+    }
+
+    private static void WriteSimpleShopItem(
+        Span<byte> record,
+        SimpleCatalogItem item)
+    {
+        BinaryPrimitives.WriteUInt32LittleEndian(record, item.ItemId);
+        var attributes = item.Attributes ?? [-1, -1, -1, -1, -1];
+        if (attributes.Length != 5)
+        {
+            throw new InvalidDataException(
+                "Simple capital shop item must have five attribute slots.");
+        }
+        for (var index = 0; index < attributes.Length; index++)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(
+                record.Slice(4 + (index * sizeof(int))), attributes[index]);
+        }
+        record[24] = item.Quality;
+        record[25] = item.Grade;
+        record[26] = item.Bound;
+        record[27] = item.StackMarker;
+        record[64] = item.Caption;
+        record[65] = 1;
+        record[66] = byte.MaxValue;
+        record[67] = byte.MaxValue;
+        BinaryPrimitives.WriteUInt32LittleEndian(record.Slice(68), item.Price);
+        BinaryPrimitives.WriteUInt32LittleEndian(record.Slice(80), 1);
+    }
 
     public static byte[] CapitalNpcShopCatalog(
         uint npcId,
