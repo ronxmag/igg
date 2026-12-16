@@ -139,6 +139,9 @@ internal sealed partial class GameClientHandler
             if (packet.Length == 48 && packet.Buffer.Length == 48 &&
                 CanUseDuelArenaWarehouseNpc(npc))
             {
+                // Reset the lease and visible box whenever the warehouse is reopened.
+                IssueWarehouseAccess(npc);
+                _warehouseShownPage = 0;
                 await _session.SendAsync(
                     PacketBuilder.WarehouseDialogOpenAck(
                         npc.InteractionId,
