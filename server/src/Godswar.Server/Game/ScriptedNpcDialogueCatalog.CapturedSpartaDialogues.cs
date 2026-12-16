@@ -24,7 +24,7 @@ internal sealed partial class GameClientHandler
     /// 01:58:58). The reference advertised <c>[200, 100, 101, 102]</c> and
     /// answered every click:
     ///
-    ///   100 -> 200  <c>Summer_Page2_T1</c> "put the summer gift certificate in"
+    ///   100 -> 200  <c>Summer_Page2_T1</c> (generic fallback; voucher handler sends page-3 success separately)
     ///   101 -> 201  <c>Summer_Page2_T2</c> plus the 兑换魔幻灵玉 button
     ///   102 -> 202  <c>Summer_Page2_T3</c> "put in any dragon fragment"
     ///   201 -> 303  <c>Summer_Page3_T4</c> "你身上并没有一套龙之碎片哦！"
