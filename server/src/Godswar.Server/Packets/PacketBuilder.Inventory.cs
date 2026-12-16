@@ -194,6 +194,12 @@ internal static partial class PacketBuilder
         return packets.ToArray();
     }
 
+    public static byte[][] KitBagRefreshDeletionAcknowledgements(
+        string previousKitBag,
+        GameCharacter updatedCharacter) =>
+        KitBagMutationDeletionAcknowledgements(
+            previousKitBag,
+            updatedCharacter.KitBag ?? string.Empty);
     public static byte[][] KitBagMutationDeletionAcknowledgements(
         string previousKitBag,
         string updatedKitBag)
