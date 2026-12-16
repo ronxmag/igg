@@ -76,9 +76,9 @@ internal sealed partial class GameClientHandler
                 HolyStoneRedeemerFunction when Finalise2Rates.On(Finalise2RateKeys.Vouchers) && path.Length == 0 &&
                     !HolyStoneRedeemerPagesOn =>
                     await RedeemCarriedVouchersAsync([14053, HolyBoxTwoVoucher, HolyBoxThreeVoucher], cancellationToken),
-                SummerGiftEnvoyFunction when Finalise2Rates.On(Finalise2RateKeys.Vouchers) && path.Length == 0 &&
+                SummerGiftEnvoyFunction when Finalise2Rates.On(Finalise2RateKeys.Vouchers) && path is [100] &&
                     npc.NpcKey is "Athens_115" or "Sparta_115" =>
-                    await RedeemCarriedVouchersAsync([14013], cancellationToken),
+                    await RedeemMidAutumnGiftPackVoucherAsync(npc, cancellationToken),
                 _ when dialogIndex == GuildAltarDialogue.FunctionNumber && path.Length == 0 &&
                     npc.NpcKey is "Athens_050" or "Sparta_050" && Finalise2Rates.On(Finalise2RateKeys.Vouchers) =>
                     await OfferCarriedSacrificialBagAsync(cancellationToken),
@@ -297,6 +297,20 @@ internal sealed partial class GameClientHandler
 
     // ---- F-90 vouchers at their NPCs --------------------------------------------------------------------
     /// <summary>Redeems every carried voucher of the listed kinds (one at a time); returns false so the page opens.</summary>
+    private async Task<bool> RedeemMidAutumnGiftPackVoucherAsync(NpcSpawnDefinition npc,
+        CancellationToken cancellationToken)
+    {
+        var before = await CountCarriedAsync(14013, cancellationToken);
+        await RedeemCarriedVouchersAsync([14013], cancellationToken);
+        var after = await CountCarriedAsync(14013, cancellationToken);
+        var result = after < before ? 302 : 300; // Summer_Page3_T3 after an exchange; Summer_Page3_T1 otherwise.
+        await _session.SendAsync(
+            PacketBuilder.CapturedNpcFunctionActionResponse(npc.InteractionId, SummerGiftEnvoyFunction, result),
+            cancellationToken,
+            "MidAutumnGiftPackVoucher");
+        return true;
+    }
+
     private async Task<bool> RedeemCarriedVouchersAsync(int[] vouchers, CancellationToken cancellationToken)
     {
         foreach (var voucher in vouchers)
