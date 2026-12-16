@@ -313,6 +313,7 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        var previousKitBag = _character?.KitBag ?? character.KitBag ?? string.Empty;
         var characters = await _store.GetCharactersAsync(account.Id, cancellationToken);
         var updated = characters.FirstOrDefault(candidate => candidate.Id == character.Id);
         if (updated is null)
@@ -325,12 +326,12 @@ internal sealed partial class GameClientHandler
         InstallUpdatedCharacter(updated);
         _registry.UpdateCharacter(_session, _character!, advanceWorldRevision: false);
 
-        foreach (var packet in BuildZeusGiftAcquisitionProjection(_character!, granted))
+        foreach (var packet in BuildZeusGiftAcquisitionProjection(
+                     _character!, previousKitBag, granted))
         {
             await _session.SendAsync(packet, cancellationToken, "ZeusGiftAcquisition");
         }
     }
-
     /// <summary>
     /// The packets that announce the event's grants and then restore the bag.
     /// </summary>
@@ -343,9 +344,16 @@ internal sealed partial class GameClientHandler
     /// </remarks>
     internal static IReadOnlyList<byte[]> BuildZeusGiftAcquisitionProjection(
         GameCharacter character,
+        IReadOnlyList<(int ItemId, int Quantity)> granted) =>
+        BuildZeusGiftAcquisitionProjection(character, character.KitBag ?? string.Empty, granted);
+
+    internal static IReadOnlyList<byte[]> BuildZeusGiftAcquisitionProjection(
+        GameCharacter character,
+        string previousKitBag,
         IReadOnlyList<(int ItemId, int Quantity)> granted)
     {
-        var packets = new List<byte[]>();
+        var packets = PacketBuilder.KitBagRefreshDeletionAcknowledgements(
+            previousKitBag, character).ToList();
         var announces = granted.Any(grant => grant.ItemId > 0 && grant.Quantity > 0);
         if (announces)
         {
@@ -359,7 +367,7 @@ internal sealed partial class GameClientHandler
                 }
 
                 var item = Enumerable.Range(0, KitBagItemGrantPlanner.SlotCount)
-                    .Select(slot => KitBagSlots.GetItem(character.KitBag, slot))
+                    .Select(slot => KitBagSlots.GetItem(character.KitBag ?? string.Empty, slot))
                     .FirstOrDefault(candidate => candidate.Id == itemId);
                 // The event grants bound, and the planner writes quality and grade
                 // one, so a grant that already merged into an existing stack still
