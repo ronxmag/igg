@@ -93,6 +93,14 @@ internal sealed class PostgresEventsNpcStore
             PRIMARY KEY (character_id, day, counter)
         );
 
+        -- One-time account-level seasonal exchanges, shared across all characters on the account.
+        CREATE TABLE IF NOT EXISTS public.account_event_claims (
+            account_id integer NOT NULL,
+            claim_key text NOT NULL,
+            claimed_at timestamptz NOT NULL DEFAULT now(),
+            PRIMARY KEY (account_id, claim_key)
+        );
+
         -- W3 seasons halloween / may day: one Halloween suit per character and season year; each faction's May Day
         -- tree per year (row-locked, UPDATE .. RETURNING), the year's winner (first insert wins) and each character's
         -- Fertiliser and claim. Not a registered migration; no rows = nothing planted or claimed.
@@ -376,17 +384,17 @@ internal sealed class PostgresEventsNpcStore
         await EnsureAsync(cancellationToken);
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
         await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        int accountId;
         await using (var lockRow = new NpgsqlCommand(
-            "SELECT true FROM public.character_base WHERE id = @c FOR UPDATE;", connection, transaction))
+            "SELECT account_id FROM public.character_base WHERE id = @c FOR UPDATE;", connection, transaction))
         {
             lockRow.Parameters.AddWithValue("c", characterId);
-            if (await lockRow.ExecuteScalarAsync(cancellationToken) is null)
-            {
-                throw new InvalidOperationException($"Character {characterId} does not exist.");
-            }
+            accountId = await lockRow.ExecuteScalarAsync(cancellationToken) is int owner
+                ? owner
+                : throw new InvalidOperationException($"Character {characterId} does not exist.");
         }
 
-        var tx = new EventsNpcTransaction(connection, transaction, characterId, day, cancellationToken);
+var tx = new EventsNpcTransaction(connection, transaction, characterId, accountId, day, cancellationToken);
         await tx.LoadStateAsync();
         var result = await body(tx);
         if (tx.RolledBack)
