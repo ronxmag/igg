@@ -437,6 +437,7 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        offer = CapitalShopOffer.ForMallAcquisition(offer, _character.Level);
         var result = await _capitalShopPurchases.PurchaseCapitalShopItemAsync(
             _account.Id,
             _character.Id,
