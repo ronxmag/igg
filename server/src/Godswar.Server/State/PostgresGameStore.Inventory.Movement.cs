@@ -198,7 +198,7 @@ internal sealed partial class PostgresGameStore
         if (!equipEligibility.Allowed)
         {
             await transaction.CommitAsync(cancellationToken);
-            return await GetCharacterByIdAsync(characterId, cancellationToken);
+            return null;
         }
 
         long? previousEquipmentRowId = null;
@@ -225,7 +225,7 @@ internal sealed partial class PostgresGameStore
         if (requireEmptyEquipmentSlot && previousEquipmentRowId is not null)
         {
             await transaction.CommitAsync(cancellationToken);
-            return await GetCharacterByIdAsync(characterId, cancellationToken);
+            return null;
         }
 
         if (previousEquipmentRowId is null)
