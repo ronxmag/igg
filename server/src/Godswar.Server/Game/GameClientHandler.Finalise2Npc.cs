@@ -1,4 +1,5 @@
 using Godswar.Server.Application.Finalise2;
+using Godswar.Server.Application.SystemAlerts;
 using Godswar.Server.Domain.World.Content;
 using Godswar.Server.Infrastructure.EventsNpc;
 using Godswar.Server.Packets;
@@ -141,6 +142,14 @@ internal sealed partial class GameClientHandler
             // The client's MONEYCHANGE3 says 900; this line says what was really paid.
             await SendEventsNpcNoticeAsync($"You exchanged {BGoldTraderPrice} Gold for {amount} B-Gold.",
                 "BGoldTraderNotice", cancellationToken);
+
+            var announcement = SystemAlerts.Plain(
+                $"Congratulations, {_character!.Name} has just exchanged {BGoldTraderPrice} Gold for {amount} B-Gold! with the B-Gold Trader(102,-148)",
+                PacketBuilder.CenteredRedAnnouncementMaximumTextLength);
+            await _registry.BroadcastToAllSessionsAsync(
+                PacketBuilder.CenteredAnnouncement(announcement),
+                cancellationToken,
+                label: "BGoldTraderAnnouncement");
         }
 
         return true;
@@ -353,6 +362,17 @@ internal sealed partial class GameClientHandler
         {
             await RefreshAfterEventsNpcAsync([(reward, 1)], cancellationToken);
             await SendGainLogAsync("Obtained: " + GainItemList([((uint)reward, 1)]), cancellationToken);
+
+            if (voucher == 14013)
+            {
+                var announcement = SystemAlerts.Plain(
+                    $"Congratulations, {_character!.Name} has obtained Mid-autumn Festival Gift Pack (limited).",
+                    PacketBuilder.CenteredRedAnnouncementMaximumTextLength);
+                await _registry.BroadcastToAllSessionsAsync(
+                    PacketBuilder.CenteredAnnouncement(announcement),
+                    cancellationToken,
+                    label: "MidAutumnGiftPackExchangeAnnouncement");
+            }
         }
 
         return done;
