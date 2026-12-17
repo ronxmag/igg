@@ -7,6 +7,14 @@ internal readonly record struct CapitalShopOffer(
     int UnitPrice,
     CapitalNpcShopCurrency Currency)
 {
+    /// <summary>Applies the cash-mall acquisition binding rule for the buyer's level.</summary>
+    public static CapitalShopOffer ForMallAcquisition(
+        CapitalShopOffer offer,
+        int characterLevel) =>
+        characterLevel is >= 1 and <= 64
+            ? offer with { Item = offer.Item with { Bound = 1 } }
+            : offer;
+
     public bool IsValid =>
         !Item.IsEmpty &&
         Item.Quality > 0 &&
