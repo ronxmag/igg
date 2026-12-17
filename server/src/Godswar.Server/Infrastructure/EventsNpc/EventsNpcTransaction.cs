@@ -20,17 +20,20 @@ internal sealed class EventsNpcTransaction
     private readonly DateOnly _day;
 
     public EventsNpcTransaction(NpgsqlConnection connection, NpgsqlTransaction transaction, int characterId,
-        DateOnly day, CancellationToken token)
+        int accountId, DateOnly day, CancellationToken token)
     {
         _connection = connection;
         _transaction = transaction;
         CharacterId = characterId;
+        AccountId = accountId;
         _day = day;
         _token = token;
         State = EventsNpcState.Fresh(day);
     }
 
     public int CharacterId { get; }
+
+    public int AccountId { get; }
 
     /// <summary>MAIL-PARCEL: the mail collection (MailStore) writes ledger evidence on this same transaction.</summary>
     internal NpgsqlConnection Connection => _connection;
@@ -387,6 +390,18 @@ internal sealed class EventsNpcTransaction
         return (int)(await command.ExecuteScalarAsync(_token))!;
     }
 
+    /// <summary>Claims an account-wide event exchange once within the current transaction.</summary>
+    public async Task<bool> TryClaimAccountEventAsync(string claimKey)
+    {
+        await using var command = Command("""
+            INSERT INTO public.account_event_claims (account_id, claim_key) VALUES (@a, @k)
+            ON CONFLICT (account_id, claim_key) DO NOTHING
+            RETURNING true;
+            """);
+        command.Parameters.AddWithValue("a", AccountId);
+        command.Parameters.AddWithValue("k", claimKey);
+        return await command.ExecuteScalarAsync(_token) is true;
+    }
     /// <summary>FINALISE2: how often <paramref name="counter"/> was used today (realm day).</summary>
     public async Task<int> DailyUsedAsync(string counter)
     {
