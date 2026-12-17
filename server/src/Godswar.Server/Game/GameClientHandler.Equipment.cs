@@ -35,7 +35,6 @@ internal sealed partial class GameClientHandler
         }
 
         var previousEquipment = _character.Equipment;
-        var previousKitBagEntry = KitBagSlots.GetEntry(_character.KitBag, sourceSlot);
         var kitBagItemId = KitBagSlots.GetItemId(_character.KitBag, sourceSlot);
         if (kitBagItemId == 0)
         {
@@ -147,23 +146,6 @@ internal sealed partial class GameClientHandler
                 resolvedEquipmentSlot,
                 sourceSlot,
                 cancellationToken);
-            return;
-        }
-
-        if (string.Equals(
-                KitBagSlots.GetEntry(updatedCharacter.KitBag, sourceSlot),
-                previousKitBagEntry,
-                StringComparison.Ordinal))
-        {
-            InstallUpdatedCharacter(updatedCharacter);
-            Console.WriteLine(
-                $"[equip-re] StorageItem equip did not move item: character={_character.Name} sourceSlot={sourceSlot} requestedTarget={requestedEquipmentSlot} item={kitBagItemId}");
-            await SendEquipRejectionRefreshAsync(
-                requestedEquipmentSlot,
-                resolvedEquipmentSlot,
-                sourceSlot,
-                cancellationToken);
-
             return;
         }
 
