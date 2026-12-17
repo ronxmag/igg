@@ -73,7 +73,9 @@ internal sealed partial class GameClientHandler
         if (!TryBuildOwnTradeParty(out var self)) return;
         string? refusal = null;
         PlayerStallGoods? goods = null;
-        if (request.Silver < 0 || request.Gold < 0 || (request.Silver == 0 && request.Gold == 0))
+        if (request.Gold > 0 && !CanUsePlayerTradeGold(character.Level))
+            refusal = "Only Level 65+ player characters are able to make a deal using Gold.";
+        else if (request.Silver < 0 || request.Gold < 0 || (request.Silver == 0 && request.Gold == 0))
             refusal = "Set a price first.";
         var probe = refusal is null
             ? await ProbeTradableKitBagItemAsync(request.BagPage, request.BagGrid, cancellationToken)
@@ -192,7 +194,7 @@ internal sealed partial class GameClientHandler
             await SendTradeNoteAsync("There are not that many on sale.", cancellationToken);
             return;
         }
-        if (goods.GoldPerUnit > 0 && character.Level < PlayerTradeGoldMinimumLevel)
+        if (goods.GoldPerUnit > 0 && !CanUsePlayerTradeGold(character.Level))
         {
             PlayerTradeBook.Shared.ReleaseGoods(seller.CharacterId, goods, 0);
             await SendTradeNoteAsync("Only Level 65+ player characters are able to make a deal using Gold.", cancellationToken);
