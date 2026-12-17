@@ -28,6 +28,8 @@ internal sealed partial class GameClientHandler
     // 65+ too is an open question for the admin (review finding 11/20); see the README.
     internal const int PlayerTradeGoldMinimumLevel = 65;
 
+    internal static bool CanUsePlayerTradeGold(int level) => level >= PlayerTradeGoldMinimumLevel;
+
     // Generated rule (review finding 18): items handed out free by systems written before trade
     // existed, which the character could otherwise pool from alts. Only the Lelantine Farm wooden
     // tools (GENERATED handout, LelantineFarmToolPolicy) for now; extend after the admin decides.
@@ -229,7 +231,7 @@ internal sealed partial class GameClientHandler
         if (silver < 0 || gold < 0) refusal = "That amount cannot be traded.";
         else if (silver > character.Silver) refusal = "You do not have that much silver.";
         else if (gold > character.Gold) refusal = "Not enough Gold.";
-        else if (gold > 0 && character.Level < PlayerTradeGoldMinimumLevel)
+        else if (gold > 0 && !CanUsePlayerTradeGold(character.Level))
             refusal = "Only Level 65+ player characters are able to make a deal using Gold.";
         if (refusal is not null)
         {
@@ -320,8 +322,9 @@ internal sealed partial class GameClientHandler
         {
             refusal = "Trade failed: you are too far apart.";
         }
-        else if ((a.Gold > 0 && aContext.Character.Level < PlayerTradeGoldMinimumLevel) ||
-                 (b.Gold > 0 && bContext.Character.Level < PlayerTradeGoldMinimumLevel))
+        else if ((a.Gold > 0 || b.Gold > 0) &&
+                 (!CanUsePlayerTradeGold(aContext.Character.Level) ||
+                  !CanUsePlayerTradeGold(bContext.Character.Level)))
         {
             refusal = "Only Level 65+ player characters are able to make a deal using Gold.";
         }
