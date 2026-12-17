@@ -28,6 +28,8 @@ internal static class MidAutumnSeason
     public const string PetExperiencePerLevelKey = "season.mid_autumn_cake_pet_exp_per_level"; // GENERATED
     public const string ZodiacEnergyKey = "season.mid_autumn_cake_zodiac"; // GENERATED
 
+    public const string GiftPackVoucherClaimKey = "mid_autumn_gift_pack_voucher";
+
     public const uint DelicateMooncake = 3920;
     public const uint FirstPortion = 3800, LastPortion = 3805;
 
