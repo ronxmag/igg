@@ -1,6 +1,7 @@
 using Godswar.Server.Application.Characters;
 using Godswar.Server.Application.Commands;
 using Godswar.Server.Application.OnlineAwards;
+using Godswar.Server.Application.SystemAlerts;
 using Godswar.Server.Domain.World.Content;
 using Godswar.Server.Networking.Secure;
 using Godswar.Server.Packets;
@@ -141,6 +142,14 @@ internal sealed partial class GameClientHandler
 
         if (disposition == OnlineAwardExecutionDisposition.Committed)
         {
+            var announcement = SystemAlerts.Plain(
+                $"{_character!.Name} has claimed the Online Award!",
+                PacketBuilder.CenteredRedAnnouncementMaximumTextLength);
+            await _registry.BroadcastToAllSessionsAsync(
+                PacketBuilder.CenteredRedAnnouncement(announcement),
+                cancellationToken,
+                label: "OnlineAwardAnnouncement");
+
             var acquisitions = GetOnlineAwardAcquisitions(
                 bagBefore,
                 _character!.KitBag,
