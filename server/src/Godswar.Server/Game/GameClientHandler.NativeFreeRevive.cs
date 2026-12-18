@@ -66,7 +66,10 @@ internal sealed partial class GameClientHandler
         else if (TryResolveArenaReviveLanding(deathMap, out targetMap, out targetX, out targetZ)) // ARENA
         {
         }
-        else if (ReviveLandingCatalog.TryResolve(deathMap, out var landing))
+        else if (ReviveLandingCatalog.TryResolve(
+                     deathMap,
+                     _character.Camp,
+                     out var landing))
         {
             targetMap = landing.MapId;
             targetX = landing.X;
