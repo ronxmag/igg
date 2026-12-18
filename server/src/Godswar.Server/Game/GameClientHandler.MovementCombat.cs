@@ -312,7 +312,10 @@ internal sealed partial class GameClientHandler
     private static void ApplyFreeRevivalLanding(GameCharacter character)
     {
         var deathMap = character.CurrentMap;
-        if (ReviveLandingCatalog.TryResolve(deathMap, out var landing))
+        if (ReviveLandingCatalog.TryResolve(
+                deathMap,
+                character.Camp,
+                out var landing))
         {
             GameDefaults.NormalizeCamp(character);
             character.CurrentMap = landing.MapId;
