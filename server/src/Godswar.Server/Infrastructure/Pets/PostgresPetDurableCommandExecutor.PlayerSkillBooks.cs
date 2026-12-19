@@ -31,8 +31,9 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 "content revision.");
         }
 
+        var skillLevel = PlayerSkillBookLevel(book);
         if (item.Stack < 1 ||
-            book.SkillLevel is not (>= 1 and <= byte.MaxValue) ||
+            skillLevel is not (>= 1 and <= byte.MaxValue) ||
             book.SkillId < 0 ||
             string.IsNullOrWhiteSpace(book.BaseName))
         {
@@ -40,6 +41,7 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 PetDurableReceiptStatus.PlayerSkillBookInvalidState,
                 bagSlot);
         }
+        book = book with { SkillLevel = skillLevel };
         if (!book.ClassIds.Contains(
                 checked((short)character.Profession)))
         {
@@ -331,6 +333,17 @@ internal sealed partial class PostgresPetDurableCommandExecutor
                 "The player skill family was not replaced exactly once.");
         }
     }
+
+    private static short? PlayerSkillBookLevel(
+        PlayerSkillBookDefinition book) =>
+        (book.ItemId, book.SkillId) switch
+        {
+            (5800, 3064) => 1,
+            (5801, 3065) => 1,
+            _ => book.SkillLevel is >= 1 and <= byte.MaxValue
+                ? book.SkillLevel
+                : null
+        };
 
     private static PetTransition PlayerSkillBookRejection(
         PetDurableReceiptStatus status,
