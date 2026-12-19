@@ -1,4 +1,5 @@
 using Godswar.Server.Application.Finalise2;
+using Godswar.Server.Application.Seasons;
 using Godswar.Server.Application.SystemAlerts;
 using Godswar.Server.Domain.World.Content;
 using Godswar.Server.Infrastructure.EventsNpc;
@@ -349,6 +350,9 @@ internal sealed partial class GameClientHandler
     {
         var done = await RunEventsNpcAsync(async tx =>
         {
+            if (voucher == 14013 && !await tx.TryClaimAccountEventAsync(MidAutumnSeason.GiftPackVoucherClaimKey))
+                return false;
+
             if (!await tx.ConsumeAsync(voucher, 1) || !await tx.GrantAsync(reward, 1, bound: null))
             {
                 tx.Rollback();
