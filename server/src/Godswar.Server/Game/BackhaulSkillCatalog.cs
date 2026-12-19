@@ -42,6 +42,17 @@ internal static class BackhaulSkillCatalog
         var definitions = new[]
         {
             new BackhaulSkillDefinition(
+                FactionPortalSkillPolicy.AthensMarathonPortalSkillId,
+                "Marathon",
+                "FlyToMarathon",
+                GameDefaults.AthensCamp,
+                TargetMapId: 11,
+                TargetX: 9f,
+                TargetZ: -21f,
+                ManaCost: 50,
+                CastTime: TimeSpan.FromSeconds(6),
+                Cooldown: TimeSpan.FromSeconds(600)),
+            new BackhaulSkillDefinition(
                 FactionPortalSkillPolicy.AthensCapitalPortalSkillId,
                 "Athens City",
                 "FlyToAthens1",
@@ -82,6 +93,17 @@ internal static class BackhaulSkillCatalog
                 TargetMapId: 4,
                 TargetX: 102f,
                 TargetZ: -217f,
+                ManaCost: 50,
+                CastTime: TimeSpan.FromSeconds(6),
+                Cooldown: TimeSpan.FromSeconds(600)),
+            new BackhaulSkillDefinition(
+                FactionPortalSkillPolicy.SpartaPeloponnesusPortalSkillId,
+                "Peloponnesus",
+                "FlyToPeloponnesus",
+                GameDefaults.SpartaCamp,
+                TargetMapId: 13,
+                TargetX: 227.24f,
+                TargetZ: -125.18f,
                 ManaCost: 50,
                 CastTime: TimeSpan.FromSeconds(6),
                 Cooldown: TimeSpan.FromSeconds(600))
