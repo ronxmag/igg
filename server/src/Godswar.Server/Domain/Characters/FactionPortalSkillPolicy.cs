@@ -14,6 +14,10 @@ internal static class FactionPortalSkillPolicy
 
     public const uint SpartaSuburbPortalSkillId = 3063;
 
+    public const uint AthensMarathonPortalSkillId = 3064;
+
+    public const uint SpartaPeloponnesusPortalSkillId = 3065;
+
     public static uint ResolveCapitalPortalSkillId(byte camp) =>
         camp switch
         {
