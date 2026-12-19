@@ -38,7 +38,6 @@ internal static class PotionUsePolicy
         var missing = effect.Kind == BagConsumableEffectKind.RestoreHitPoints
             ? before.MaximumHp - before.Hp : before.MaximumMp - before.Mp;
         var amount = Math.Min(missing, ResolveRestoreCap(effect, maximum));
-        if (amount <= 0) return false;
         plan = new(before, effect, amount);
         return true;
     }
