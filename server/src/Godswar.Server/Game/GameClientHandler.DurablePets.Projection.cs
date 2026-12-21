@@ -267,18 +267,33 @@ internal sealed partial class GameClientHandler
                     "DurablePetBagActivationSlotClear");
             }
             await SendKitBagRefreshAsync(cancellationToken);
-            if (receipt.Status ==
-                PetDurableReceiptStatus.PetExperienceBoostActivated)
+            var timedBoostItem = previousKitBag is not null &&
+                receipt.KitBagSlot is >= 0 and < 96 &&
+                (PetExperienceBoostPolicy.TryResolveItem(
+                     RequireItemContent().Templates,
+                     KitBagSlots.GetItemId(previousKitBag, receipt.KitBagSlot),
+                     out _) ||
+                 StatusExperienceBoostPolicy.TryResolveItem(
+                     RequireItemContent().Templates,
+                     KitBagSlots.GetItemId(previousKitBag, receipt.KitBagSlot),
+                     out _) ||
+                 ExperienceBoostPotionPolicy.TryResolveItem(
+                     RequireItemContent().Templates,
+                     KitBagSlots.GetItemId(previousKitBag, receipt.KitBagSlot),
+                     out _));
+            if (timedBoostItem)
             {
-                // A pet-experience potion is a bag item, not a skill: it changes
-                // neither the pet nor any derived stat, and it casts nothing.
-                // The slot clear and kit-bag refresh above already answer the
-                // use; the only remaining work is to publish the recomposed
-                // status snapshot so the granted status and its countdown reach
-                // the status bar, instead of the pet-list fallback.
-                await SendExperienceBoostStatusAsync(
-                    "pet-experience-boost-potion",
-                    cancellationToken);
+                // Boost items only change timed status state, never pet records.
+                // Even a rejected/cooling use must not fall through to 10237,
+                // which rebuilds native pet selection and can trigger Recall.
+                if (receipt.Status ==
+                    PetDurableReceiptStatus.PetExperienceBoostActivated)
+                {
+                    await SendExperienceBoostStatusAsync(
+                        "timed-experience-boost-item",
+                        cancellationToken);
+                }
+                return true;
             }
             if (receipt.EquipmentSlot >= 0)
             {
