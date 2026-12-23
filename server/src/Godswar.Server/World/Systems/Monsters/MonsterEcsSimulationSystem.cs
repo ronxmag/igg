@@ -1,6 +1,7 @@
 using Godswar.Server.Application.WorldInstances;
 using Godswar.Server.Ecs;
 using Godswar.Server.Game;
+using Godswar.Server.Infrastructure.WorldContent;
 using Godswar.Server.World.Components.Monsters;
 
 namespace Godswar.Server.World.Systems.Monsters;
@@ -205,7 +206,9 @@ internal sealed class MonsterEcsSimulationSystem(
             }
 
             // ROUND3: stationary towers attack in place without idle patrol.
-            if (behaviorPolicy.Stationary) continue;
+            if (behaviorPolicy.Stationary ||
+                PostgresWorldContentReaderLoader.IsAuthoredPindusTurret(
+                    identity.Definition)) continue;
 
             frame.PositionsChanged |= MonsterEcsPatrolSimulation.Advance(
                 context.World,

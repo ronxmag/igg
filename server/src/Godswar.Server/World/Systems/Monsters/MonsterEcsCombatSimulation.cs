@@ -1,5 +1,6 @@
 using Godswar.Server.Ecs;
 using Godswar.Server.Game;
+using Godswar.Server.Infrastructure.WorldContent;
 using Godswar.Server.World.Components.Monsters;
 
 namespace Godswar.Server.World.Systems.Monsters;
@@ -93,7 +94,9 @@ internal static class MonsterEcsCombatSimulation
         }
 
         // ROUND3: stationary towers cannot chase a target beyond their reach.
-        if (behaviorPolicy?.Stationary == true) return false;
+        if (behaviorPolicy?.Stationary == true ||
+            PostgresWorldContentReaderLoader.IsAuthoredPindusTurret(
+                identity.Definition)) return false;
         // MONSTER-CONTROLS: NonMoving controls root the monster (legacy parity).
         if ((combat.Controls ?? MonsterControlState.Empty).At(now).HasFlag(
                 Godswar.Server.State.HostileStatusControlFlags.NonMoving)) return false;
