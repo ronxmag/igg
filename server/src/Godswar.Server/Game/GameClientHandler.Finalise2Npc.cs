@@ -145,7 +145,7 @@ internal sealed partial class GameClientHandler
                 "BGoldTraderNotice", cancellationToken);
 
             var announcement = SystemAlerts.Plain(
-                $"Congratulations, {_character!.Name} has just exchanged {BGoldTraderPrice} Gold for {amount} B-Gold! with the B-Gold Trader(102,-148)",
+                $"Congratulations, {_character!.Name} has just exchanged {BGoldTraderPrice} Gold for {amount} B-Gold!",
                 PacketBuilder.CenteredRedAnnouncementMaximumTextLength);
             await _registry.BroadcastToAllSessionsAsync(
                 PacketBuilder.CenteredAnnouncement(announcement),
