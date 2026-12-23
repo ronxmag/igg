@@ -549,18 +549,9 @@ internal sealed partial class GameClientHandler
             {
                 return false;
             }
-            // The full record refresh updates pet-panel fields omitted from the narrow progression frame.
-            if (!pets.Any(static candidate => candidate.ContributesToCharacter))
-            {
-                await _session.SendAsync(
-                    PacketBuilder.OwnedPetList(
-                        RequirePetContent(),
-                        pets,
-                        _characterLoadSnapshot?.PetShed.OpenedCellCount ??
-                            PetShedCapacityPolicy.DefaultOpenedCellCount),
-                    cancellationToken,
-                    "DurablePetLevelUpgradeList");
-            }
+            // The narrow progression frame refreshes level and EXP without rebuilding native pet
+            // selection. Opcode 10237 can auto-recall an already-summoned pet, so never follow
+            // level-up with the full owned-pet list.
             return true;
         }
         else if (receipt.Family ==
