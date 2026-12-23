@@ -99,6 +99,13 @@ internal sealed partial class MonsterCombatProfileCatalog
                 TemplateProfile>(
                 value,
                 TemplateProfile.From(value)))
+            .Select(static entry =>
+                entry.Key.SourceMapId == 38 &&
+                entry.Key.TemplateKey == "B_bossA_dragon_002"
+                    ? new KeyValuePair<GameplayMonsterTemplateDefinition, TemplateProfile>(
+                        entry.Key,
+                        entry.Value with { AttackKind = MonsterAttackDamageKind.Magical })
+                    : entry)
             .ToArray();
         var exactGroups = entries
             .Where(static value => value.Key.SourceMapId.HasValue)

@@ -4,6 +4,9 @@
 # reach: ranged = default rule (9 m for attack_type 2/3 or 'Archer'); melee = 3 m or the collision range.
 # Lines starting with # are comments. Do not put commas in name/maps/note. Rebuild the server after editing.
 template_key,skill_id,reach,name,maps,note
+B_bossA_dragon_002,2026,ranged,Pindus Dragon,WarField,Pindus Dragon AoE spell and stun presentation
+c_eliteA_mage_001,2016,ranged,[Elite]Athenian Wizard,WarField,Pindus wizard: magical hit with the client Non AOE+Stun fire spell
+c_eliteA_mage_002,2016,ranged,[Elite]Spartan Wizard,WarField,Pindus wizard: magical hit with the client Non AOE+Stun fire spell
 A_boss_kingofscorpion_001,,melee,[BOSS]Darkmist,Mycenae,creature/melee body: type 3 on a melee body: melee reach; skill stays 2000
 A_elite_Ahrimanm_001,2014,ranged,[Elite]Soul Harvester Maxxi,Mycenae,creature/melee body: light_002 bolt
 A_elite_dryad_005,2011,ranged,Acadian Warrior,Nemea,creature/melee body: 2008 original: Non AOE Spell
