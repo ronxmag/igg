@@ -64,7 +64,8 @@ internal static class CapturedNpcPlacementPolicy
     public static List<NpcSpawnDefinition> ApplyToMap(
         IReadOnlyList<NpcSpawnDefinition> npcs)
     {
-        var candidates = DropAbsentFromCapture(npcs);
+        var withPindusAltars = AppendAuthoredPindusSpartaAltars(npcs);
+        var candidates = DropAbsentFromCapture(withPindusAltars);
         var placed = new List<NpcSpawnDefinition>(candidates.Count);
         var pending = new List<NpcSpawnDefinition>(candidates.Count);
         var usedIds = new HashSet<uint>();
@@ -123,6 +124,65 @@ internal static class CapturedNpcPlacementPolicy
         }
 
         return placed;
+    }
+
+    private static List<NpcSpawnDefinition> AppendAuthoredPindusSpartaAltars(
+        IReadOnlyList<NpcSpawnDefinition> npcs)
+    {
+        if (npcs.Count == 0 || npcs[0].MapId != 38)
+        {
+            return [.. npcs];
+        }
+
+        var mapNpc = npcs[0];
+        var nextObjectId = npcs
+            .SelectMany(static npc => new[] { npc.ObjectId, npc.InteractionId })
+            .DefaultIfEmpty(0u)
+            .Max();
+        var result = new List<NpcSpawnDefinition>(npcs.Count + 20);
+        result.AddRange(npcs);
+        (string NpcKey, string TemplateKey, uint Appearance, float X, float Z)[] placements =
+        [
+            ("WarField_005", "WarField_005_Belle1", 0x0011, -167.98666f, 51.171303f),
+            ("WarField_005", "WarField_005_Belle1", 0x0011, -99.652885f, 55.899757f),
+            ("WarField_005", "WarField_005_Belle1", 0x0011, -26.60989f, 72.349594f),
+            ("WarField_005", "WarField_005_Belle1", 0x0011, 25.17834f, 60.66452f),
+            ("WarField_005", "WarField_005_Belle1", 0x0011, 104.69923f, 61.5163f),
+            ("WarField_005", "WarField_005_Belle1", 0x0011, 182.7353f, 63.757683f),
+            ("WarField_010", "WarField_010_Belle1", 0x0111, -135.1995f, -62.728577f),
+            ("WarField_010", "WarField_010_Belle1", 0x0111, -107.942604f, -61.948395f),
+            ("WarField_010", "WarField_010_Belle1", 0x0111, -20.456648f, -52.637398f),
+            ("WarField_010", "WarField_010_Belle1", 0x0111, -2.5922043f, -48.186592f),
+            ("WarField_010", "WarField_010_Belle1", 0x0111, 92.27512f, -62.485313f),
+            ("WarField_010", "WarField_010_Belle1", 0x0111, 139.0349f, -59.231167f),
+            ("WarField_002", "WarField_002_WarField2", 0x0011, -0.5557093f, 185.23749f),
+            ("WarField_007", "WarField_007_WarField2", 0x0111, -4.5117917f, -193.46407f),
+            ("WarField_024", "WarField_024_yishi", 0x0011, -8.199103f, 165.81296f),
+            ("WarField_023", "WarField_023_yishi", 0x0111, -8.384755f, -181.38559f),
+            ("WarField_004", "WarField_004_WarField4", 0x0011, -9.20646f, 184.8362f),
+            ("WarField_009", "WarField_009_WarField4", 0x0111, -13.752155f, -194.043f),
+            ("WarField_001", "WarField_001_WarField1", 0x0011, -15.192226f, 179.63484f),
+            ("WarField_006", "WarField_006_WarField1", 0x0111, -14.833269f, -187.39908f)
+        ];
+        foreach (var (npcKey, templateKey, appearance, x, z) in placements)
+        {
+            nextObjectId = checked(nextObjectId + 1);
+            result.Add(mapNpc with
+            {
+                NpcKey = npcKey,
+                TemplateKey = templateKey,
+                ObjectId = nextObjectId,
+                InteractionId = nextObjectId,
+                AppearanceType = appearance,
+                X = x,
+                Z = z,
+                Facing = 1f,
+                Detail10077 = [],
+                Detail10080 = []
+            });
+        }
+
+        return result;
     }
 
     /// <summary>
