@@ -321,6 +321,16 @@ internal sealed partial class GameClientHandler
         {
             return [BattlefieldAwarderReplies.TitleClaimed];
         }
+        if (titleId == BattlefieldRewardPolicy.PindusTopKillerTitleId)
+        {
+            await _registry.BroadcastRedSystemNoticeAsync(
+                $"{character.Name} — For your enemy-kills on Mt. Pindus, you are granted the title of ‘Natural Born Killer.'", cancellationToken);
+        }
+        else if (titleId == BattlefieldRewardPolicy.PindusTopScorerTitleId)
+        {
+            await _registry.BroadcastRedSystemNoticeAsync(
+                $"{character.Name} — You were undefeated on Mt. Pindus. You are granted the title of 'Score King.'", cancellationToken);
+        }
 
         // 1st place: "Successfully obtained"; 2nd-5th: the client's own place lines 4002-4005 / 5002-5005.
         return [rank == 1 ? BattlefieldAwarderReplies.TitleObtained : (kills ? 4000 : 5000) + rank];
