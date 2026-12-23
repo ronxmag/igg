@@ -1,4 +1,6 @@
 using Godswar.Server.Application.WorldInstances;
+using Godswar.Server.Infrastructure.EventsNpc;
+using Godswar.Server.Packets;
 using Godswar.Server.State;
 
 namespace Godswar.Server.Game;
@@ -16,6 +18,123 @@ namespace Godswar.Server.Game;
 // Priest's Holy Assistance / Battlefield Buff (361/362), and removing Holy Water outside the battlefield.
 internal sealed partial class GameClientHandler
 {
+    private static bool IsPindusPhysician(NpcSpawnDefinition npc) =>
+        npc.MapId == BattlefieldRewardPolicy.PindusMapId &&
+        npc.NpcKey is "WarField_023" or "WarField_024";
+
+    private async Task<bool> TryHandlePindusPhysicianActionAsync(
+        NpcSpawnDefinition npc,
+        int dialogIndex,
+        int[] path,
+        CancellationToken cancellationToken)
+    {
+        if (!IsPindusPhysician(npc) ||
+            dialogIndex != DuelArenaServiceProtocol.PindusPhysicianDialogIndex ||
+            path.Length != 1 ||
+            !DuelArenaServiceProtocol.TryGetPindusTreatment(path[0], out var treatment) ||
+            _character is not { } character)
+        {
+            return false;
+        }
+
+        bool needsTreatment;
+        lock (character.VitalsSync)
+        {
+            needsTreatment = character.CurrentHp > 0 &&
+                (treatment.Hp && character.CurrentHp < character.MaxHp ||
+                 treatment.Mp && character.CurrentMp < character.MaxMp);
+        }
+        if (!needsTreatment)
+        {
+            await _registry.SendServerInfoAsync(
+                _session,
+                treatment.Hp && treatment.Mp
+                    ? "Your HP and MP are already full."
+                    : treatment.Hp ? "Your HP is already full." : "Your MP is already full.",
+                cancellationToken);
+            return true;
+        }
+
+        if (EventsNpcRuntime.Store is null)
+        {
+            await _registry.SendServerInfoAsync(
+                _session,
+                "Treatment is temporarily unavailable.",
+                cancellationToken);
+            return true;
+        }
+
+        var left = await RunEventsNpcAsync(
+            tx => tx.TrySpendSilverAsync(treatment.Silver),
+            (int?)null,
+            cancellationToken);
+        if (left is null)
+        {
+            await _session.SendAsync(
+                PacketBuilder.NpcFunctionActionResponse(
+                    npc.InteractionId,
+                    dialogIndex,
+                    DuelArenaServiceProtocol.PindusInsufficientFundsResultSubId),
+                cancellationToken,
+                "PindusPhysicianInsufficientFunds");
+            return true;
+        }
+
+        try
+        {
+            await RefreshAfterEventsNpcAsync([], cancellationToken);
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            Console.WriteLine(
+                $"[battlefield] physician status refresh deferred: {error.Message}");
+        }
+
+        var live = _character!;
+        int hp;
+        int mp;
+        bool healed;
+        lock (live.VitalsSync)
+        {
+            healed = live.CurrentHp > 0;
+            if (healed && treatment.Hp) live.CurrentHp = live.MaxHp;
+            if (healed && treatment.Mp) live.CurrentMp = live.MaxMp;
+            if (healed) live.MarkVitalsChanged();
+            hp = live.CurrentHp;
+            mp = live.CurrentMp;
+        }
+        if (!healed)
+        {
+            await RunEventsNpcAsync(
+                async tx => (int?)await tx.AddSilverAsync(treatment.Silver),
+                (int?)null,
+                cancellationToken);
+            await RefreshAfterEventsNpcAsync([], cancellationToken);
+            return true;
+        }
+        await _session.SendAsync(
+            PacketBuilder.PlayerVitalsUpdate(LocalPlayerObjectId, hp, mp),
+            cancellationToken,
+            "PindusPhysicianSelf");
+        await _registry.BroadcastToMapAsync(
+            live.CurrentMap,
+            PacketBuilder.PlayerVitalsUpdate(CurrentPlayerObjectId, hp, mp),
+            cancellationToken,
+            _session,
+            "PindusPhysicianWorld");
+        await _session.SendAsync(
+            PacketBuilder.NpcFunctionActionResponse(
+                npc.InteractionId,
+                dialogIndex,
+                treatment.ResultSubId),
+            cancellationToken,
+            "PindusPhysicianTreatment");
+        Console.WriteLine(
+            $"[battlefield] physician treated character={live.Name} npc={npc.NpcKey} " +
+            $"hp={treatment.Hp} mp={treatment.Mp} silver={treatment.Silver} left={left}");
+        return true;
+    }
+
     private const int HolyWaterClaimEntry = 160;
     private const int HolyWaterTurnInEntry = 150;
     private const int NotTheTime = 473;          // "Now is not the specified time!"

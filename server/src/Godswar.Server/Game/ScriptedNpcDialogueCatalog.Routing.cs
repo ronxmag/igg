@@ -136,7 +136,13 @@ internal sealed partial class GameClientHandler
             "Athens_073" or "Sparta_073" =>
                 ByFunction(BattlefieldAwarderDialogue),
             "Labyrinth_006" or "Labyrint2_006" => ByFunction(ZeusEnvoyDialogue),
+            "WarField_001" or "WarField_006"
+                when Godswar.Server.Domain.World.Content.PindusReturningHelperProtocol.IsReturningHelper(
+                    npc.MapId,
+                    npc.NpcKey) => ByFunction(PindusReturningHelperDialogue),
             "WarField_003" or "WarField_008" => ByFunction(BattlefieldCrierDialogue),
+            "WarField_004" or "WarField_009" => ByFunction(PindusPointSearcherDialogue),
+            "WarField_023" or "WarField_024" => ByFunction(PindusPhysicianDialogue),
             // BATTLEFIELD: the Pindus Quartermasters and Fortune Altars (NpcFunWar.lua,
             // function 3). They are not in the published map 38 roster; when they are
             // placed (gm_npc_spawns, pindus-npcs-generated.sql) their clicks are

@@ -23,6 +23,118 @@ internal sealed partial class GameClientHandler
     private static bool IsBattlefieldAwarder(NpcSpawnDefinition npc) =>
         npc.NpcKey is "Athens_073" or "Sparta_073";
 
+    private static bool IsPindusPointSearcher(NpcSpawnDefinition npc) =>
+        npc.MapId == BattlefieldRewardPolicy.PindusMapId &&
+        npc.NpcKey is "WarField_004" or "WarField_009";
+
+    private async Task<bool> TryHandlePindusPointSearcherActionAsync(
+        NpcSpawnDefinition npc,
+        int dialogIndex,
+        int[] path,
+        CancellationToken cancellationToken)
+    {
+        if (!IsPindusPointSearcher(npc) ||
+            dialogIndex != BattlefieldAwarderReplies.FunctionNumber ||
+            path.Length == 0 ||
+            BattlefieldStore is not { } store ||
+            _character is not { } character)
+        {
+            return false;
+        }
+
+        var stats = await store.GetBattlefieldStatisticsAsync(
+            BattlefieldRewardPolicy.Pindus,
+            character.Camp,
+            character.Id,
+            cancellationToken);
+        var reply = ResolvePindusPointSearcherReply(stats, character.Camp, path);
+        if (reply is null)
+        {
+            return false;
+        }
+
+        await SendScriptedNpcDialogueReplyAsync(
+            npc,
+            PindusPointSearcherDialogue,
+            dialogIndex,
+            path[^1],
+            reply,
+            cancellationToken);
+        Console.WriteLine(
+            $"[battlefield] point searcher character={character.Name} npc={npc.NpcKey} " +
+            $"path=[{string.Join(',', path)}] reply=[{string.Join(',', reply)}]");
+        return true;
+    }
+
+    internal static int[]? ResolvePindusPointSearcherReply(
+        BattlefieldStatistics? stats,
+        byte characterFaction,
+        int[] path)
+    {
+        ArgumentNullException.ThrowIfNull(path);
+        if (characterFaction > 1 || path.Length is < 1 or > 2)
+        {
+            return null;
+        }
+
+        if (path.Length == 2 && path[0] == 140)
+        {
+            if (stats is null) return [1772];
+            return path[1] switch
+            {
+                121 => stats.TopPoints.Count == 0
+                    ? [1772]
+                    : stats.TopPoints.Take(10)
+                        .Select((value, index) => Index3Rank(value, index + 1))
+                        .ToArray(),
+                122 => stats.TopKills.Count == 0
+                    ? [1772]
+                    : stats.TopKills.Take(10)
+                        .Select((value, index) => Index3Rank(value, index + 11))
+                        .ToArray(),
+                _ => null
+            };
+        }
+
+        if (path.Length != 1)
+        {
+            return null;
+        }
+
+        var choice = path[0];
+        if (choice is < 136 or > 140) return null;
+        if (choice == 140) return [121, 122];
+        if (stats is null) return [1771];
+
+        // NpcFunWar.lua Index 2 decodes totals as points * 1000 + line:
+        // line 6 = faction, 7 = personal, 8 = hostile faction.
+        static int TotalLine(long points, int line) =>
+            checked((int)Math.Clamp(points, 0, 2_000_000) * 1000 + line);
+        var ownFactionPoints = characterFaction == 0 ? stats.SpartaPoints : stats.AthensPoints;
+        var hostileFactionPoints = characterFaction == 0 ? stats.AthensPoints : stats.SpartaPoints;
+        return choice switch
+        {
+            136 => [TotalLine(stats.OwnPoints, 7)],
+            137 => [TotalLine(ownFactionPoints, 6)],
+            138 => stats.TopPoints.Count == 0
+                ? [1772]
+                : stats.TopPoints.Take(5)
+                    .Select((value, index) => Index2Rank(value, index + 1))
+                    .Append(TotalLine(stats.OwnPoints, 7))
+                    .ToArray(),
+            139 => [TotalLine(hostileFactionPoints, 8)],
+            140 => [121, 122],
+            _ => null
+        };
+
+        static int Index2Rank(long value, int rank) =>
+            checked((int)Math.Clamp(value, 0, 2_000_000) * 1000 + 10 + rank);
+
+        static int Index3Rank(long value, int rank) =>
+            checked((int)Math.Clamp(value, 0, 2_000_000) * 1000 + rank);
+
+    }
+
     private async Task<bool> TryHandleBattlefieldAwarderActionAsync(
         NpcSpawnDefinition npc, int dialogIndex, int[] path, CancellationToken cancellationToken)
     {

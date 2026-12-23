@@ -149,6 +149,11 @@ internal sealed partial class GameClientHandler
         OpeningMenu: [Godswar.Server.Application.Npc.ParcelClerk.PageSubId],
         Steps: new Dictionary<int, int[]>());
 
+    private static readonly ScriptedNpcDialogue PindusReturningHelperDialogue = new(
+        FunctionNumber: Godswar.Server.Domain.World.Content.PindusReturningHelperProtocol.TeleportFunction,
+        OpeningMenu: [Godswar.Server.Domain.World.Content.PindusReturningHelperProtocol.SpartaReturnSubId],
+        Steps: new Dictionary<int, int[]>());
+
     private static readonly ScriptedNpcDialogue PersonalHelperDialogue = new(
         FunctionNumber: 107,
         OpeningMenu: [100],
@@ -699,6 +704,25 @@ internal sealed partial class GameClientHandler
                     Godswar.Server.Domain.World.Content.PansLabyrinthProtocol.WithEntryButton(
                         npc.NpcKey, dialogIndex, dialogue.OpeningMenu)),
                 cancellationToken);
+            return;
+        }
+
+        if (await TryHandlePindusPhysicianActionAsync(
+                npc,
+                dialogIndex,
+                DialogPath(packet),
+                cancellationToken))
+        {
+            return;
+        }
+
+        if (dialogues.ContainsKey(dialogIndex) &&
+            await TryHandlePindusPointSearcherActionAsync(
+                npc,
+                dialogIndex,
+                DialogPath(packet),
+                cancellationToken))
+        {
             return;
         }
 

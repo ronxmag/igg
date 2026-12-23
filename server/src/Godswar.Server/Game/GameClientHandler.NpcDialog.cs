@@ -320,6 +320,16 @@ internal sealed partial class GameClientHandler
             return;
         }
 
+        if (PindusReturningHelperProtocol.IsReturningHelper(npc.MapId, npc.NpcKey))
+        {
+            await HandlePindusReturningHelperActionAsync(
+                npc,
+                dialogIndex,
+                subId,
+                cancellationToken);
+            return;
+        }
+
         if (IsCursedLandTwoClick(npc, dialogIndex, subId))
         {
             await HandleCursedLandTwoTeleportAsync(npc, cancellationToken);

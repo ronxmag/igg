@@ -71,6 +71,25 @@ internal sealed partial class GameClientHandler
         Steps: new Dictionary<int, int[]>());
 
     /// <summary>
+    /// The Pindus physicians' HP/MP service menu from NpcFunHpmp.lua.
+    /// </summary>
+    /// <remarks>
+    /// The client draws its greeting and three treatment choices from function
+    /// 32 (NPC_FLAG_SYS_HPMP), using entries 100, 101, and 102. Treatment actions
+    /// are not handled by this dialogue table.
+    /// </remarks>
+    private static readonly ScriptedNpcDialogue PindusPhysicianDialogue = new(
+        FunctionNumber: 32,
+        OpeningMenu: [100, 101, 102],
+        Steps: new Dictionary<int, int[]>());
+
+    /// <summary>The Pindus point searchers' five Index 1 choices (NpcFunWar.lua, function 3).</summary>
+    private static readonly ScriptedNpcDialogue PindusPointSearcherDialogue = new(
+        FunctionNumber: 3,
+        OpeningMenu: [136, 137, 138, 139, 140],
+        Steps: new Dictionary<int, int[]>());
+
+    /// <summary>
     /// The fitness trainers of the health run, who enter, query and leave the race.
     /// </summary>
     /// <remarks>
