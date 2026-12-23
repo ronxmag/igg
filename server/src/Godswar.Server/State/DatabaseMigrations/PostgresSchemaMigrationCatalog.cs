@@ -410,6 +410,116 @@ internal static partial class PostgresSchemaMigrationCatalog
         CreateMailAttachments(), // MAIL-PARCEL silver and item attachments, location 5 (264)
         CreateMailNoExpiry(), // MAIL-RULES letters never expire (265)
         CreatePvpSafeZones(), // SAFE-ZONES-DB PvP safe rectangles + arrival circles from the database (266)
-        CreateWarehouseStoredSilver() // durable warehouse bank balance (267)
+        CreateWarehouseStoredSilver(), // durable warehouse bank balance (267)
+        new(
+            "20261223_268_pindus_spartan_wizard_magic_attack",
+            "Set Pindus Elite Spartan Wizard magical attack and fire stun presentation",
+            """
+            INSERT INTO public.gm_monster_attributes (
+                map_id, template_key, display_name, magic_attack, note, updated_by
+            )
+            VALUES (
+                38,
+                'c_eliteA_mage_002',
+                '[Elite]Spartan Wizard',
+                18000,
+                'Pindus magical Fireball attack with stun presentation',
+                'content-balance'
+            )
+            ON CONFLICT (map_id, template_key) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                magic_attack = EXCLUDED.magic_attack,
+                note = EXCLUDED.note,
+                updated_at = now(),
+                updated_by = EXCLUDED.updated_by;
+            """),
+        new(
+            "20261223_269_pindus_athenian_wizard_magic_attack",
+            "Set Pindus Elite Athenian Wizard magical attack and fire stun presentation",
+            """
+            INSERT INTO public.gm_monster_attributes (
+                map_id, template_key, display_name, magic_attack, note, updated_by
+            )
+            VALUES (
+                38,
+                'c_eliteA_mage_001',
+                '[Elite]Athenian Wizard',
+                18000,
+                'Pindus magical Fireball attack with stun presentation',
+                'content-balance'
+            )
+            ON CONFLICT (map_id, template_key) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                magic_attack = EXCLUDED.magic_attack,
+                note = EXCLUDED.note,
+                updated_at = now(),
+                updated_by = EXCLUDED.updated_by;
+            """),
+        new(
+            "20261223_270_pindus_spartan_general_physical_attack",
+            "Set Pindus Elite Spartan General physical attack",
+            """
+            INSERT INTO public.gm_monster_attributes (
+                map_id, template_key, display_name, physical_attack, note, updated_by
+            )
+            VALUES (
+                38,
+                'c_eliteA_greecewarrior_002',
+                '[Elite]Sparta General',
+                28000,
+                'Pindus physical attack balance',
+                'content-balance'
+            )
+            ON CONFLICT (map_id, template_key) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                physical_attack = EXCLUDED.physical_attack,
+                note = EXCLUDED.note,
+                updated_at = now(),
+                updated_by = EXCLUDED.updated_by;
+            """),
+        new(
+            "20261223_271_pindus_athenian_general_physical_attack",
+            "Set Pindus Elite Athenian General physical attack",
+            """
+            INSERT INTO public.gm_monster_attributes (
+                map_id, template_key, display_name, physical_attack, note, updated_by
+            )
+            VALUES (
+                38,
+                'c_eliteA_greecewarrior_001',
+                '[Elite]Athenian General',
+                28000,
+                'Pindus physical attack balance',
+                'content-balance'
+            )
+            ON CONFLICT (map_id, template_key) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                physical_attack = EXCLUDED.physical_attack,
+                note = EXCLUDED.note,
+                updated_at = now(),
+                updated_by = EXCLUDED.updated_by;
+            """),
+        new(
+            "20261223_272_pindus_dragon_magic_attack",
+            "Set Pindus Dragon magical attack to 8000",
+            """
+            INSERT INTO public.gm_monster_attributes (
+                map_id, template_key, display_name, magic_attack, note, updated_by
+            )
+            VALUES (
+                38,
+                'B_bossA_dragon_002',
+                'Pindus Dragon',
+                8000,
+                'Pindus magical AoE attack balance',
+                'content-balance'
+            )
+            ON CONFLICT (map_id, template_key) DO UPDATE
+            SET display_name = EXCLUDED.display_name,
+                magic_attack = EXCLUDED.magic_attack,
+                note = EXCLUDED.note,
+                updated_at = now(),
+                updated_by = EXCLUDED.updated_by;
+            """)
     ];
 }
