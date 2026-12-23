@@ -163,6 +163,17 @@ internal static partial class PostgresWorldContentReaderLoader
     /// </summary>
     internal const int ThermopylaeSpawnCount = 412;
 
+    internal const short PindusMapId = 38;
+    internal const string PindusSceneKey = "WarField";
+    internal const string PindusSpartaTurretTemplateKey = "c_eliteA_SpartaTower_001";
+    internal const string PindusAthensTurretTemplateKey = "c_eliteA_AthensTower_001";
+    internal const uint FirstPindusTurretObjectId = 43_000;
+    internal const int PindusTurretCount = 17;
+    internal const uint FirstPindusGeneralObjectId = 43_100;
+    internal const uint FirstPindusGeneralTier = 200;
+    internal const int PindusGeneralCount = 2;
+    internal const uint PindusTurretDamage = 80_000;
+
     private const short ThermopylaeMapId = 8;
     private const string ThermopylaeSceneKey = "Thermopylae_All";
     private const uint FirstThermopylaeObjectId = 43_000;
@@ -261,11 +272,123 @@ internal static partial class PostgresWorldContentReaderLoader
         var spawns = new List<CapturedMonsterSpawn>(
             captured.Count +
             ThermopylaeSpawnCount +
-            SpartaNewbieSpawnCount);
+            SpartaNewbieSpawnCount +
+            PindusTurretCount +
+            PindusGeneralCount);
         spawns.AddRange(captured);
         spawns.AddRange(CreateAuthoredThermopylaeSpawns(gameplay));
         spawns.AddRange(CreateAuthoredSpartaNewbieSpawns(gameplay));
+        spawns.AddRange(CreateAuthoredPindusSpartaTurrets(gameplay));
+        spawns.AddRange(CreateAuthoredPindusGenerals(gameplay));
         return [.. spawns];
+    }
+
+    internal static CapturedMonsterSpawn[] CreateAuthoredPindusGenerals(
+        GameplayContentCatalog gameplay)
+    {
+        ArgumentNullException.ThrowIfNull(gameplay);
+        var templates = ResolveAuthoredTemplates(gameplay, PindusMapId);
+        var spartaGeneral = RequireAuthoredTemplate(
+            templates,
+            PindusMapId,
+            "c_eliteA_greecewarrior_002");
+        var athensGeneral = RequireAuthoredTemplate(
+            templates,
+            PindusMapId,
+            "c_eliteA_greecewarrior_001");
+        var definitions = new CapturedMonsterSpawn[PindusGeneralCount];
+        (GameplayMonsterTemplateDefinition Template, ushort Appearance, float X, float Z)[] placements =
+        [
+            (spartaGeneral, 0x0012, 5.9242687f, 176.9871f),
+            (athensGeneral, 0x0112, -0.4032278f, -187.84026f)
+        ];
+        for (var index = 0; index < placements.Length; index++)
+        {
+            var (template, appearance, x, z) = placements[index];
+            var spawn = CreateAuthoredSpawn(
+                PindusMapId,
+                PindusSceneKey,
+                FirstPindusGeneralObjectId + (uint)index,
+                template,
+                FirstPindusGeneralTier,
+                maximumHealth: 80_000,
+                x,
+                z,
+                appearance);
+            spawn.Validate(PindusMapId);
+            definitions[index] = spawn;
+        }
+
+        return definitions;
+    }
+
+    internal static bool IsAuthoredPindusTurret(
+        CapturedMonsterSpawn spawn) =>
+        spawn.MapId == PindusMapId &&
+        spawn.ObjectId > FirstPindusTurretObjectId &&
+        spawn.ObjectId <= FirstPindusTurretObjectId +
+            (uint)PindusTurretCount &&
+        (string.Equals(
+             spawn.TemplateKey,
+             PindusSpartaTurretTemplateKey,
+             StringComparison.Ordinal) ||
+         string.Equals(
+             spawn.TemplateKey,
+             PindusAthensTurretTemplateKey,
+             StringComparison.Ordinal));
+
+    internal static CapturedMonsterSpawn[] CreateAuthoredPindusSpartaTurrets(
+        GameplayContentCatalog gameplay)
+    {
+        ArgumentNullException.ThrowIfNull(gameplay);
+        var templates = ResolveAuthoredTemplates(gameplay, PindusMapId);
+        var spartaTemplate = RequireAuthoredTemplate(
+            templates,
+            PindusMapId,
+            PindusSpartaTurretTemplateKey);
+        var athensTemplate = RequireAuthoredTemplate(
+            templates,
+            PindusMapId,
+            PindusAthensTurretTemplateKey);
+        (float X, float Z, GameplayMonsterTemplateDefinition Template, ushort Appearance)[] positions =
+        [
+            (7.8355007f, 149.0141f, spartaTemplate, 0x0012),
+            (-11.43487f, 146.31026f, spartaTemplate, 0x0012),
+            (0.5793468f, 135.93658f, spartaTemplate, 0x0012),
+            (1.7862332f, 94.68577f, spartaTemplate, 0x0012),
+            (100.549545f, 84.72884f, spartaTemplate, 0x0012),
+            (170.32898f, 86.63758f, spartaTemplate, 0x0012),
+            (-92.23687f, 86.566086f, spartaTemplate, 0x0012),
+            (-134.31544f, 77.06582f, spartaTemplate, 0x0012),
+            (-176.37634f, 79.23845f, spartaTemplate, 0x0012),
+            (-13.314949f, -156.63914f, athensTemplate, 0x0112),
+            (3.780406f, -159.74834f, athensTemplate, 0x0112),
+			(-3.8798645f, -149.85912f, athensTemplate, 0x0112),
+			(-28.403934f, -159.59908f, athensTemplate, 0x0112),
+			(-153.86807f, -87.29262f, athensTemplate, 0x0112),
+			(-83.56322f, -89.09356f, athensTemplate, 0x0112),
+			(-7.471963f, -75.46408f, athensTemplate, 0x0112),
+			(-13.662072f, -79.15583f, athensTemplate, 0x0112)
+        ];
+        var spawns = new CapturedMonsterSpawn[positions.Length];
+        for (var index = 0; index < positions.Length; index++)
+        {
+            var (x, z, template, appearance) = positions[index];
+            var spawn = CreateAuthoredSpawn(
+                PindusMapId,
+                PindusSceneKey,
+                FirstPindusTurretObjectId + (uint)index + 1,
+                template,
+                tier: 200,
+                maximumHealth: PindusTurretDamage,
+                x,
+                z,
+                appearance);
+            spawn.Validate(PindusMapId);
+            spawns[index] = spawn;
+        }
+
+        return spawns;
     }
 
     /// <summary>
