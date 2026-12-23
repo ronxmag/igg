@@ -80,6 +80,34 @@ internal static class ReviveLandingCatalog
             return true;
         }
 
+        // Sparta characters who die in Pindus (map 38) revive at the Spartan camp arrival.
+        if (deathMap == 38 && camp == GameDefaults.SpartaCamp)
+        {
+            landing = new(MapId: 38, X: 14f, Z: 180f);
+            return true;
+        }
+		
+		// Athens characters who die in Pindus (map 38) revive at the Spartan camp arrival.
+        if (deathMap == 38 && camp == GameDefaults.AthensCamp)
+        {
+            landing = new(MapId: 38, X: 7f, Z: -184f);
+            return true;
+        }
+
+        // Sparta characters who die in Nimini (map 34) revive at the Spartan camp arrival.
+        if (deathMap == 34 && camp == GameDefaults.SpartaCamp)
+        {
+            landing = new(MapId: 34, X: 216f, Z: -220f);
+            return true;
+        }
+		
+		// Athens characters who die in Nimini (map 34) revive at the Athens camp arrival.
+        if (deathMap == 34 && camp == GameDefaults.AthensCamp)
+        {
+            landing = new(MapId: 34, X: 136f, Z: -4);
+            return true;
+        }
+
         // Athens characters who die in Megara (map 18) use its captured same-map revive landing.
         if (deathMap == 18 && camp == GameDefaults.AthensCamp)
         {
