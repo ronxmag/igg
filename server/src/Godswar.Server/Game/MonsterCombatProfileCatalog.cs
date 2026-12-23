@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using Godswar.Server.Application.World;
 using Godswar.Server.Domain.World.Content;
+using Godswar.Server.Infrastructure.WorldContent;
 using Godswar.Server.World.Systems.Combat;
 
 namespace Godswar.Server.Game;
@@ -222,8 +223,20 @@ internal sealed partial class MonsterCombatProfileCatalog
             explicitValues = explicitValues with { CriticalResistance = tunedResistance };
         }
         // MR2: the end-game attack step (Delphi Forest and world bosses; hot switch, off by default) comes last.
-        return MonsterEndgameAttack.Apply(monster, MonsterMagicAppend.Apply(monster, ApplyCurve(monster, resolved, explicitValues,
-            suggestedApplied, MonsterAggroPolicy.IsPassiveTemplate(monster.TemplateKey))));
+        var finalProfile = MonsterEndgameAttack.Apply(
+            monster,
+            MonsterMagicAppend.Apply(
+                monster,
+                ApplyCurve(
+                    monster,
+                    resolved,
+                    explicitValues,
+                    suggestedApplied,
+                    MonsterAggroPolicy.IsPassiveTemplate(monster.TemplateKey))));
+        return PostgresWorldContentReaderLoader.IsAuthoredPindusTurret(
+                   monster)
+            ? finalProfile with { PhysicalAttack = (int)PostgresWorldContentReaderLoader.PindusTurretDamage }
+            : finalProfile;
     }
 
     internal static MonsterCombatProfile ApplyCurve(CapturedMonsterSpawn monster, MonsterCombatProfile resolved,

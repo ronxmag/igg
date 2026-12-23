@@ -1,3 +1,5 @@
+using Godswar.Server.Infrastructure.WorldContent;
+
 namespace Godswar.Server.Game;
 
 internal sealed partial class MonsterMapRuntime
@@ -68,7 +70,9 @@ internal sealed partial class MonsterMapRuntime
         }
 
         // ROUND3: out-of-range targets cannot make stationary towers chase.
-        if (_behaviorPolicy.Stationary) return false;
+        if (_behaviorPolicy.Stationary ||
+            PostgresWorldContentReaderLoader.IsAuthoredPindusTurret(
+                monster.Definition)) return false;
         // MONSTER-CONTROLS: Freeze and Shackle (NonMoving) root the monster; it
         // may still hit a target already in range (Freeze) but cannot chase.
         if (monster.Controls.At(now).HasFlag(

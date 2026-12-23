@@ -1,3 +1,5 @@
+using Godswar.Server.Infrastructure.WorldContent;
+
 namespace Godswar.Server.Game;
 
 internal sealed partial class MonsterMapRuntime
@@ -165,7 +167,9 @@ internal sealed partial class MonsterMapRuntime
                 }
 
                 // ROUND3: stationary towers may attack, but never enter idle patrol.
-                if (_behaviorPolicy.Stationary) continue;
+                if (_behaviorPolicy.Stationary ||
+                    PostgresWorldContentReaderLoader.IsAuthoredPindusTurret(
+                        monster.Definition)) continue;
 
                 if (monster.IsMoving)
                 {
