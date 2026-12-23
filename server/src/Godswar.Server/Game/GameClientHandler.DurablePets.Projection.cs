@@ -267,33 +267,18 @@ internal sealed partial class GameClientHandler
                     "DurablePetBagActivationSlotClear");
             }
             await SendKitBagRefreshAsync(cancellationToken);
-            var timedBoostItem = previousKitBag is not null &&
-                receipt.KitBagSlot is >= 0 and < 96 &&
-                (PetExperienceBoostPolicy.TryResolveItem(
-                     RequireItemContent().Templates,
-                     KitBagSlots.GetItemId(previousKitBag, receipt.KitBagSlot),
-                     out _) ||
-                 StatusExperienceBoostPolicy.TryResolveItem(
-                     RequireItemContent().Templates,
-                     KitBagSlots.GetItemId(previousKitBag, receipt.KitBagSlot),
-                     out _) ||
-                 ExperienceBoostPotionPolicy.TryResolveItem(
-                     RequireItemContent().Templates,
-                     KitBagSlots.GetItemId(previousKitBag, receipt.KitBagSlot),
-                     out _));
-            if (timedBoostItem)
+            if (receipt.Status ==
+                PetDurableReceiptStatus.PetExperienceBoostActivated)
             {
-                // Boost items only change timed status state, never pet records.
-                // Even a rejected/cooling use must not fall through to 10237,
-                // which rebuilds native pet selection and can trigger Recall.
-                if (receipt.Status ==
-                    PetDurableReceiptStatus.PetExperienceBoostActivated)
-                {
-                    await SendExperienceBoostStatusAsync(
-                        "timed-experience-boost-item",
-                        cancellationToken);
-                }
-                return true;
+                // A pet-experience potion is a bag item, not a skill: it changes
+                // neither the pet nor any derived stat, and it casts nothing.
+                // The slot clear and kit-bag refresh above already answer the
+                // use; the only remaining work is to publish the recomposed
+                // status snapshot so the granted status and its countdown reach
+                // the status bar, instead of the pet-list fallback.
+                await SendExperienceBoostStatusAsync(
+                    "pet-experience-boost-potion",
+                    cancellationToken);
             }
             if (receipt.EquipmentSlot >= 0)
             {
@@ -464,6 +449,13 @@ internal sealed partial class GameClientHandler
                     return false;
                 }
             }
+            else if (receipt.Status ==
+                     PetDurableReceiptStatus.PetExperienceBoostActivated)
+            {
+                // This item changes only the owner's timed status. A full
+                // owned-pet list resets active-pet selection, so the bag and
+                // status refreshes above are the complete projection.
+            }
             else if (IsRejectedPetSkillBook(receipt.Status))
             {
                 // A refused skill book changes nothing: the item is still in
@@ -542,17 +534,12 @@ internal sealed partial class GameClientHandler
             {
                 return false;
             }
-            if (!await SendPetProgressionRefreshAsync(
+            // The narrow progression frame updates the selected pet without
+            // rebuilding the owned-pet list, which makes the client recall it.
+            return await SendPetProgressionRefreshAsync(
                 pet,
                 "DurablePetLevelUpgrade",
-                cancellationToken))
-            {
-                return false;
-            }
-            // The narrow progression frame refreshes level and EXP without rebuilding native pet
-            // selection. Opcode 10237 can auto-recall an already-summoned pet, so never follow
-            // level-up with the full owned-pet list.
-            return true;
+                cancellationToken);
         }
         else if (receipt.Family ==
                  CommandFamily.PetPresenceTransition)
