@@ -10,6 +10,17 @@ namespace Godswar.Server.Domain.World.Content;
 internal static class DuelArenaServiceProtocol
 {
     public const int PhysicianDialogIndex = 32;
+    public const int PindusPhysicianDialogIndex = 32;
+    public const int PindusFullHpSubId = 100;
+    public const int PindusFullMpSubId = 101;
+    public const int PindusFullHpMpSubId = 102;
+    public const int PindusFullHpResultSubId = 106;
+    public const int PindusFullMpResultSubId = 105;
+    public const int PindusFullHpMpResultSubId = 117;
+    public const int PindusInsufficientFundsResultSubId = 118;
+    public const int PindusFullHpSilver = 500;
+    public const int PindusFullMpSilver = 300;
+    public const int PindusFullHpMpSilver = 600;
     public const int DoorkeeperDialogIndex = 88;
     public const int AirDropDialogIndex = 95;
     public const int InitialRequestSubId = -1;
@@ -31,6 +42,18 @@ internal static class DuelArenaServiceProtocol
 
     /// <summary>What a physician button restores, what it costs and which result line the client prints.</summary>
     public readonly record struct Treatment(bool Hp, bool Mp, int Silver, int ResultSubId);
+
+    public static bool TryGetPindusTreatment(int subId, out Treatment treatment)
+    {
+        treatment = subId switch
+        {
+            PindusFullHpSubId => new(true, false, PindusFullHpSilver, PindusFullHpResultSubId),
+            PindusFullMpSubId => new(false, true, PindusFullMpSilver, PindusFullMpResultSubId),
+            PindusFullHpMpSubId => new(true, true, PindusFullHpMpSilver, PindusFullHpMpResultSubId),
+            _ => default
+        };
+        return treatment.Silver > 0;
+    }
 
     public static bool TryGetTreatment(int subId, out Treatment treatment)
     {
