@@ -32,7 +32,8 @@ Needs the Xcode command line tools, cmake and ninja. `build-app.sh` and `build-d
 
    Export them, so that `build-app.sh`, which it runs, sees them too.
 
-`gwupdate/` is the updater inside the app (Swift). `tools/check_ini_values.py` checks the client's settings files while
+`gwupdate/` is the updater inside the app (Swift). `licences/` is what the app shows under "Licence and Source Code": put your own
+address in its `README.txt` before you give your build to anyone. `tools/check_ini_values.py` checks the client's settings files while
 packing. `tools/skill_ids.py` lists the skills a client knows; `launcher/publish_downloads.sh` checks it before a release.
 
 Settings: `~/Library/Application Support/GodsWar Native/settings.ini`; `play-settings.example.ini` shows the keys.

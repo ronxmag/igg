@@ -292,6 +292,7 @@ static int auto_percent(NSWindow *w) {
 }
 - (void)liveApply:(BOOL)force {
   int vw, vh; live_v(view.bounds.size, &vw, &vh); static int lw, lh;
+  extern void resize_window_note(int, int, int); resize_window_note((int)lround(view.bounds.size.width), (int)lround(view.bounds.size.height), (win.styleMask & NSWindowStyleMaskFullScreen) != 0);
   if (force || vw != lw || vh != lh) { lw = vw; lh = vh; CW = vw; CH = vh; resize_request(vw, vh);
     extern FILE *LOG; if (LOG) gw_log("live resize: window %.0fx%.0f points, UI scale %s -> game %dx%d", view.bounds.size.width, view.bounds.size.height, S(@"uiscale", @"auto").UTF8String, vw, vh); }
   [self updateScaleUI];
@@ -338,6 +339,7 @@ static int auto_percent(NSWindow *w) {
 - (void)uiActual:(id)sender { [self applyUISize:@"100" save:YES]; }
 - (void)uiSmallerLive { int p = [self currentPercent]; [self applyUISize:[NSString stringWithFormat:@"%d", MAX(75, p % 25 ? p / 25 * 25 : p - 25)] save:YES]; }
 // the layout set is read when the game starts (layout files + exe bytes), so the switch is saved for the next start
+- (void)showLicence:(id)s { NSString *p = [NSBundle.mainBundle pathForResource:@"README" ofType:@"txt" inDirectory:@"Licences"]; if (p) [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:p]]; }
 - (void)toggleLayout:(NSMenuItem *)it { BOOL on = it.state != NSControlStateValueOn; save_setting(@"layout", on ? @"compact" : @"stock");
   save_setting(@"layout_saved", [NSString stringWithFormat:@"%ld", (long)time(NULL)]);   // newer than any earlier in-game choice
   it.state = on ? NSControlStateValueOn : NSControlStateValueOff; it.title = on ? @"Compact Layout (on from next start)" : @"Compact Layout (off from next start)"; }
@@ -519,10 +521,13 @@ static unsigned short kc_of_char(unichar c) {
     else if ([cmd isEqual:@"dragsize"]) { [win setContentSize:NSMakeSize(x, y)]; [self windowDidEndLiveResize:nil];   // as the end of a drag: apply + save
       NSLog(@"gwplay test: dragged to %dx%d (live resize end)", x, y); }
     else if ([cmd isEqual:@"dsnap"]) { extern void mtl_layer_snap(const char *); if (g_mlayer) mtl_layer_snap(rest.UTF8String); NSLog(@"gwplay test: drawable snapshot %@ requested", rest); }
+    else if ([cmd isEqual:@"burst"]) { extern void mtl_burst(const char *, int, int, int, int, int); int n, l, t, w, h, at = 0;   // burst N L T W H PATH: that part of the next N frames, PATH-00.png ...
+      if (g_mlayer && sscanf(rest.UTF8String, "%d %d %d %d %d %n", &n, &l, &t, &w, &h, &at) == 5 && at) mtl_burst(rest.UTF8String + at, n, l, t, w, h); }
     else if ([cmd isEqual:@"newwindow"]) [(GWApp *)NSApp.delegate newWindow:nil];   // the menu's New Window
     else if ([cmd isEqual:@"memstat"]) { extern volatile int d3d_counts_wanted; d3d_counts_wanted = 1; }   // one "memory:" line in gwhost.log
     else if ([cmd isEqual:@"mstats"]) { unsigned long long a = 0, b = 0; if (g_mlayer) mtl_layer_stats(&a, &b);
       double ga, gm; int gn; extern void mtl_gpu_stats(double *, double *, int *); if (g_mlayer) { mtl_gpu_stats(&ga, &gm, &gn); NSLog(@"gwplay test: gpu %.2f ms a frame, worst %.2f, %d frames", ga, gm, gn); }
+      { extern void frame_times(char *, size_t); char ft[200]; frame_times(ft, sizeof ft); NSLog(@"gwplay test: frame times %s", ft); }
       NSLog(@"gwplay test: metal layer %d, frames %d, layer presents %llu, no drawable %llu, window %ld", g_mlayer, g_present_frames, a, b, (long)win.windowNumber); }
     // pace front|back|hidden|auto: pretend window state; mini / demini / front / behind: the real window, never activated
     else if ([cmd isEqual:@"pace"]) { g_pace_forced = [rest isEqual:@"front"] ? 0 : [rest isEqual:@"back"] ? 1 : [rest isEqual:@"hidden"] ? 2 : -1; [self updatePace]; NSLog(@"gwplay test: pace %@ -> state %d", rest, pace_state()); }
@@ -713,6 +718,7 @@ int main(int argc, char **argv) {
       NSMenu *bar = [NSMenu new]; NSMenuItem *it = [NSMenuItem new]; [bar addItem:it]; NSMenu *m = [NSMenu new];
       [m addItemWithTitle:@"New Window" action:@selector(newWindow:) keyEquivalent:@"n"].target = app;
       [m addItem:[NSMenuItem separatorItem]];
+      if ([NSBundle.mainBundle pathForResource:@"README" ofType:@"txt" inDirectory:@"Licences"]) { [m addItemWithTitle:@"Licence and Source Code" action:@selector(showLicence:) keyEquivalent:@""].target = app; [m addItem:[NSMenuItem separatorItem]]; }
       [m addItemWithTitle:@"Quit GodsWar" action:@selector(terminate:) keyEquivalent:@"q"]; it.submenu = m; NSApp.mainMenu = bar;
     }
     NSRect fr = NSMakeRect(0, 0, CW, CH);

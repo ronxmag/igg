@@ -31,6 +31,9 @@ void mtl_upload(void *tex, const uint32_t *argb, int w, int h);   // ordered in 
 void mtl_upload_rect(void *tex, const uint32_t *argb, int x, int y, int w, int h);   // part of a guest-size texture
 void mtl_clear(void *rt, void *ds, int x0, int y0, int x1, int y1, int fl, uint32_t col, float z);
 void mtl_draw(void *rt, void *ds, const MtlUni *u, const MtlFixed *f, void *const tex[8], int x0, int y0, int x1, int y1, const MtlV *v, int nv);
+void mtl_draw_list(void *rt, void *ds, const MtlUni *u, const MtlFixed *f, void *const tex[8], int x0, int y0, int x1, int y1, const MtlV *v, int nv, const uint32_t *idx, int ni, const float map[8], uint32_t cull);   // v: pos before the divide, attributes as they are
+extern int mtl_shadow;                                      // comparison mode: 1 = draw into the second set of targets
+void mtl_shadow_compare(void *bb, const char *dir);         // count the pixels in which both sets differ
 void mtl_present(void *bb, int w, int h, uint32_t *front, void (*done)(void));   // async: copies the frame to front, then calls done
 void mtl_finish(void);                                      // commit and wait for all queued GPU work
 void mtl_readback(void *tex, uint8_t *dst, int pitch, int w, int h);   // after mtl_finish

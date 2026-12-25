@@ -174,6 +174,12 @@ static void hold_edits(u32 w, int depth) {
 static void release_edits(void) { for (int i = 0; i < nheld; i++) w32(held[i].w + 0x214, held[i].caret); if (nheld) gw_log("resize: %d edit carets held during the move", nheld); nheld = 0; }
 static int moved_n, seen_n;
 #define VT_MSGLAYER 0x91f90cu   // the full-screen message-box layer: the game sizes it; its boxes sit in it where the start layout put them
+// A move is rounded, never a size: the menu's buttons are drawn at 90 % (36 wide = 32.4), and the game draws a button whose
+// size was rounded (32) shifted by that ratio (25 Dec: menu buttons out of place after a start at a remembered size).
+static void rz_edges(float a, float b, float *na, float *nb) {
+  float d = *na - a, e = *nb - b;
+  if (fabsf(d - e) < 0.01f) { d = roundf(d); *na = a + d; *nb = b + d; } else { *na = roundf(*na); *nb = roundf(*nb); }
+}
 static void move_by(u32 w, const char *path, int depth, float dw, float dh, int top, float ow, float oh) {
   if (r32(w) == VT_MSGLAYER && depth < 16) { u32 k[64]; int n = kids(w, k, 64); char cp[1700];
     for (int i = 0; i < n; i++) { snprintf(cp, sizeof cp, "%s/%s", path, wname(k[i])); move_by(k[i], cp, depth + 1, dw, dh, 1, ow, oh); }
@@ -193,7 +199,7 @@ static void move_by(u32 w, const char *path, int depth, float dw, float dh, int 
     for (int i = 0; i < 4; i++) wf(w + 0xc8 + 4 * i, roundf(o[i])); }
   if (depth <= 1 && getenv("GW_RESIZE_LOG")) gw_log("resize: %s %s rect %.0f,%.0f,%.0f,%.0f -> %.0f,%.0f,%.0f,%.0f%s", path, a ? (a->state == 3 ? "table" : "half") : top ? "heuristic" : "none",
     l, t, r, b, nl, nt, nr, nb, a ? "" : "");
-  nl = roundf(nl); nr = roundf(nr); nt = roundf(nt); nb = roundf(nb);
+  rz_edges(l, r, &nl, &nr); rz_edges(t, b, &nt, &nb);
   if (nl != l || nr != r || nt != t || nb != b) { set_rect(w, nl, nt, nr, nb); moved_n++; }
   if (depth >= 16) return;
   u32 k[512]; int n = kids(w, k, 512); char cp[1700];
@@ -203,10 +209,27 @@ static void move_by(u32 w, const char *path, int depth, float dw, float dh, int 
 // at the start size g_base); a new one is moved from there on the next scan
 static struct { u32 w; int vw, vh; float kx, ky; } known[2048]; static int nknown; static int g_bw, g_bh;
 static int known_at(u32 w) { for (int i = 0; i < nknown; i++) if (known[i].w == w) return i; return -1; }
+// UI-ROBUST: after a resize every window that fits must be wholly on screen, as gwdisplay.dll does (gwresize.c rz_keep_in,
+// tested in client-tools/gwdisplay/test/test_start.c; keep the two alike). A window moves by its own anchor edge, so one the
+// player dragged to the far corner of a big window was lost when the window was made smaller. Backgrounds, screen-wide
+// message bands, the mouse layer and 1x1 tick windows are left alone.
+static int keep_in(u32 w, int vw, int vh) {
+  if (r32(w) == VT_MSGLAYER) return 0;
+  float t = rf(w + 0x98), b = rf(w + 0x9c), l = rf(w + 0xa0), r = rf(w + 0xa4), ww = r - l, hh = b - t, dx = 0, dy = 0;
+  if (ww <= 2 || hh <= 2 || ww >= vw * 0.9f || hh > vh) return 0;
+  if (l < 0) dx = -l; else if (r > vw) dx = vw - r;
+  if (t < 0) dy = -t; else if (b > vh) dy = vh - b;
+  if (dx == 0 && dy == 0) return 0;
+  dx = roundf(dx); dy = roundf(dy);
+  float o[4] = {rf(w + 0xc8) + dy, rf(w + 0xcc) + dy, rf(w + 0xd0) + dx, rf(w + 0xd4) + dx};
+  for (int i = 0; i < 4; i++) wf(w + 0xc8 + 4 * i, o[i]);
+  set_rect(w, l + dx, t + dy, r + dx, b + dy);
+  return 1;
+}
 static void relayout_all(int nw, int nh, int only_new) {
   u32 r = ui_root(), k[2048]; if (!r) return; int n = kids(r, k, 2048), moved0 = moved_n = 0; seen_n = 0;
   nheld = 0; hold_edits(r, 0);
-  int fresh = 0;
+  int fresh = 0, kept = 0;
   for (int i = 0; i < n; i++) {
     int j = known_at(k[i]); int ow, oh;
     if (j < 0) { if (nknown >= 2048) continue; j = nknown++; known[j].w = k[i]; known[j].vw = g_bw; known[j].vh = g_bh; fresh++;
@@ -216,12 +239,13 @@ static void relayout_all(int nw, int nh, int only_new) {
     char top[64]; snprintf(top, sizeof top, "%s", wname(k[i]));
     if (ow != nw || oh != nh) move_by(k[i], top, 0, (float)(nw - ow), (float)(nh - oh), 1, (float)ow, (float)oh);
     known[j].vw = nw; known[j].vh = nh;
+    kept += keep_in(k[i], nw, nh);
   }
   // forget windows that are gone (their memory may be reused by a new window)
   for (int j = 0; j < nknown;) { int live = 0; for (int i = 0; i < n; i++) if (k[i] == known[j].w) { live = 1; break; }
     if (live) j++; else known[j] = known[--nknown]; }
   release_edits();
-  if (!only_new || fresh) gw_log("resize: layout -> %dx%d: %d new / %d root windows, %d of %d moved", nw, nh, fresh, n, moved_n - moved0, seen_n);
+  if (!only_new || fresh) gw_log("resize: layout -> %dx%d: %d new / %d root windows, %d of %d moved, %d kept on screen", nw, nh, fresh, n, moved_n - moved0, seen_n, kept);
 }
 // ---- Lua sees the start layout's coordinates. The client's scripts keep window positions of their own (ArrangeHUD.lua
 // captures the bottom bar once and puts it back every second), so for a root window the Lua bindings SetPosition and
@@ -301,11 +325,15 @@ static void lua_hooks(void) {}
 // cheap check at every Present: has the root's window list changed? (then a scan on the game thread)
 static void screen_ini(int vw, int vh);
 static unsigned g_root_sig;
+// the shell tells the real window size (points) and whether it is full screen; one word, so the game thread never reads half of it
+static volatile unsigned win_now; static unsigned win_told;
+void resize_window_note(int w, int h, int full) { if (w > 0 && h > 0 && w < 32768 && h < 65536) win_now = (unsigned)w << 17 | (unsigned)h << 1 | (full != 0); }
 // the shell (gwplay, any thread) asks for a game size; the request is posted from the game thread at the next Present
 static volatile int req_w, req_h; static int posted_w, posted_h;
 void resize_request(int w, int h) { if (w < 320 || h < 240 || w > 8192 || h > 8192) return; req_h = h; req_w = w; }
 void resize_tick(void) {
-  { static int cleared; if (!cleared) { cleared = 1; screen_ini(0, 0); } }   // no stale Screen.ini from a previous session
+  { static int cleared; if (!cleared) { cleared = 1; screen_ini(-1, 0); } }   // no stale Screen.ini from a previous session
+  if (win_now != win_told) { win_told = win_now; screen_ini(g_live ? g_vw : 0, g_vh); }
   { int w = req_w, h = req_h; if (w && (w != posted_w || h != posted_h)) { posted_w = w; posted_h = h; post_msg(g_hwnd_main, GW_MSG_RESIZE, RQ_VSIZE, ((u32)h << 16) | (u32)w); } }
   if (!g_live) return; u32 r = ui_root(); if (!r) return;
   u32 b = r32(r + 0x164), e = r32(r + 0x168); if (e < b || e - b > 4 * 4096) return;
@@ -330,10 +358,12 @@ static void patch_login_text(int vw, int vh) {
 extern char g_run_dir[1024];
 static void screen_ini(int vw, int vh) {
   char p[1200]; snprintf(p, sizeof p, "%s/Localization/en_us/Settings/User/Screen.ini", g_run_dir);
-  if (vw <= 0) { unlink(p); return; }
+  if (vw < 0) { unlink(p); return; }
   Anchor *an = tab_ready == 1 ? tab_find("SystemBar", 0) : NULL; float kx = an && an->state == 3 ? an->k[0] : 0, ky = an && an->state == 3 ? an->k[1] : 0;
   char t[1300]; snprintf(t, sizeof t, "%s.tmp", p); FILE *f = fopen(t, "wb"); if (!f) return;
-  fprintf(f, "[Screen]\r\nVW=%d\r\nVH=%d\r\nOX=%d\r\nOY=%d\r\n", vw, vh, (int)roundf(kx * (vw - g_bw)), (int)roundf(ky * (vh - g_bh)));
+  fprintf(f, "[Screen]\r\n");
+  if (vw) fprintf(f, "VW=%d\r\nVH=%d\r\nOX=%d\r\nOY=%d\r\n", vw, vh, (int)roundf(kx * (vw - g_bw)), (int)roundf(ky * (vh - g_bh)));
+  if (win_now >> 1) fprintf(f, "WW=%u\r\nWH=%u\r\nWF=%u\r\n", win_now >> 17, win_now >> 1 & 0xffff, win_now & 1);   // the real window, for Display's "Now" line
   fclose(f); rename(t, p);
 }
 static void apply_vsize(int vw, int vh) {

@@ -16,7 +16,7 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_STORED) as z:
         for f in sorted(fs):
             r = os.path.relpath(os.path.join(d, f), root)
             if f == '.DS_Store': continue
-            if not re.fullmatch(r'([0-9a-f]{2})/\1[0-9a-f]{30}\.png', r): sys.exit('unexpected file: ' + r)
+            if not re.fullmatch(r'([0-9a-f]{2})/\1[0-9a-f]{30}\.(png|webp)', r): sys.exit('unexpected file: ' + r)
             i = zipfile.ZipInfo(r, (2026, 1, 1, 0, 0, 0)); i.external_attr = 0o644 << 16; z.writestr(i, open(os.path.join(d, f), 'rb').read()); n += 1
 print(n, 'pictures')
 P

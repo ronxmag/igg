@@ -9,7 +9,7 @@
 # allow-jit on gwplay) when tools/notarise finds the admin's identity and profile.
 set -euo pipefail
 cd "$(dirname "$0")"
-VER="${GW_VER:-0.8.12}"; STAMP=$(date +%Y%m%d%H%M)
+VER="${GW_VER:-0.8.14}"; STAMP=$(date +%Y%m%d%H%M)
 SRCAPP="${GW_SRCAPP:?GW_SRCAPP = the Contents folder of a GodsWar.app that holds your client (Resources/Client)}"
 : "${GW_SERVER_IP:?GW_SERVER_IP = your login server}" "${GW_SITE:?GW_SITE = your website, e.g. play.example.com}" "${GW_UPDATE_PUBKEY:?GW_UPDATE_PUBKEY = the public key of tools/make-update-key.sh}"
 ./build-app.sh   # always: on 24 Dec 2026 an old build/gwplay was packed under a new version number and a fix was missing
@@ -27,6 +27,7 @@ GUARD="${GW_INIGUARD:-tools/check_ini_values.py}"; [ -f "$GUARD" ] || { echo "no
 FIXED=""; ! grep -qa "inibuf: long INI values have room" "$M/gwplay" || FIXED=--fixed
 python3 -I "$GUARD" "$R/Client" $FIXED || { echo "INI value too long: not packed"; exit 1; }
 echo "$VER.$STAMP" > "$R/app-version"
+mkdir -p "$R/Licences"; cp licences/README.txt licences/GPL-2.0.txt "$R/Licences/" || exit 1   # GPL-2 (unicorn): the text and where the source is; the app menu opens README.txt
 [ "${GW_NOHITEX:-0}" = 1 ] || cp dist/hitex/hitex.txt "$R/hitex.txt"   # build-hitex.sh; GW_NOHITEX=1: an app without the sharp interface pictures
 cat > "$M/GodsWar Native" <<'SH'
 #!/bin/bash
@@ -115,6 +116,6 @@ codesign --force --deep -s - "$APP" >/dev/null 2>&1; codesign --verify --deep --
 # Developer ID + notarisation (tools/notarise/README.md): only when a "Developer ID Application" identity and the
 # gwnotary notarytool profile both exist; then gwplay gets the hardened runtime + allow-jit and the app is stapled before
 # it is zipped below. Otherwise it prints "skipped" and changes nothing (the ad-hoc build above, byte-identical).
-NOTARISE=../../tools/notarise/notarise.sh; [ ! -f "$NOTARISE" ] || bash "$NOTARISE" "$APP"
+NOTARISE=../../tools/notarise/notarise.sh; [ ! -f "$NOTARISE" ] || GW_NOTARISE="${GW_NOTARISE:-0}" bash "$NOTARISE" "$APP" || exit 1   # off unless GW_NOTARISE=1: a signed app shows the name on the certificate to players
 (cd "$OUT" && ditto -c -k --sequesterRsrc --keepParent "GodsWar Native.app" "GodsWar-Native-mac-$VER.zip" && shasum -a 256 GodsWar-Native-mac-$VER.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
 du -sh "$APP" "$OUT"/*.zip

@@ -4,6 +4,7 @@
 #include "gw.h"
 #include <unistd.h>
 #include <math.h>
+#include <stddef.h>
 #include "glyph.h"
 #include "hitex.h"
 #include <sys/stat.h>
@@ -50,6 +51,7 @@ typedef struct Obj {
   int kind; u32 g; int ref; u32 usage, pool, fmt; int queued, waited; u32 touched;   // queued: on the release queue
   // surfaces
   int w, h, pitch, size; u32 mem; struct Obj *container; int level, face; u32 *cache; int dirty; float *z; unsigned long rser, wser;  // raster-queue serials of the last queued read / write
+  struct Paste *paste; int paste_wait, mixed;   // larger world pictures copied into this sheet
   void *soft; int softref;   // copy for soft cut-out edges (softcut.c); softref: 0 = not looked at yet, else the cut + 1, negative = nothing cut out
   void *gl; HiTex *hi;   // sharp letters (glyph.c), larger picture from the texture pack (hitex.c)
   void *mt; int mcpu, mgpu, mrt;   // mrt: used as a render target (held at g_rscale x on the GPU)   // Metal (GW_RENDERER=metal): GPU texture; CPU wrote guest memory since the last upload; GPU wrote since the last read-back
@@ -206,7 +208,40 @@ static void res_mem_free(Obj *s, u32 size) {
     small_free[c].p[small_free[c].n++] = s->mem; small_idle += c * 16; if (free_check()) memset(P(s->mem), 0xDD, c * 16); s->mem = 0; return; }
   vm_free(s->mem, size); rel_freed_kb += size >> 10; s->mem = 0; }
 static Obj *lock_last;
+// ---- sheets the game puts together itself: the ground of a map (512x512) and every character (256x256). The game locks a loaded picture,
+// locks the sheet with a rectangle of the same size, copies, and drops the picture. The larger picture follows that copy: where the sheet
+// holds exactly the original's pixels, it goes into a larger twin of the sheet, made in the background (hitex.c). Anything else in
+// the sheet (or a tinted, scaled or half copied part) stays the original, only enlarged.
+typedef struct Paste { struct Paste *next; char *path; int x, y, w, h, k; uint64_t sum; } Paste;
+static Paste *pend; static u32 pend_from; static Obj **sheets; static int nsheets, sheetcap;
+static uint64_t px_sum(Obj *s, int x, int y, int w, int h) { uint64_t v = 1469598103934665603ull; for (int j = 0; j < h; j++) { const u32 *p = P(s->mem + (y + j) * s->pitch + x * 4); for (int i = 0; i < w; i++) v = (v ^ p[i]) * 1099511628211ull; } return v; }
+static void paste_free(Paste *p) { if (p) { free(p->path); free(p); } }
+static void sheet_forget(Obj *s) { for (Paste *p = s->paste; p;) { Paste *n = p->next; paste_free(p); p = n; } s->paste = NULL; for (int i = 0; i < nsheets; i++) if (sheets[i] == s) { sheets[i] = sheets[--nsheets]; break; } }
+static int g_world;   // larger world pictures are drawn now (GW_WORLD2X; hitex_world_on: they are loaded and followed at all)
+static void sheet_lock(Obj *s, u32 rect) {   // before a lock for writing, while s->hi is still there
+  int x = 0, y = 0, w = s->w, h = s->h; if (rect) { x = r32(rect); y = r32(rect + 4); w = (int)r32(rect + 8) - x; h = (int)r32(rect + 12) - y; }
+  if (pend && s->g != pend_from && s->fmt == F_A8R8G8B8 && w == pend->w && h == pend->h && (s->w > w || s->h > h) && x >= 0 && y >= 0 && x + w <= s->w && y + h <= s->h) {
+    if (!s->paste) { if (nsheets == sheetcap) sheets = realloc(sheets, sizeof *sheets * (sheetcap = sheetcap ? 2 * sheetcap : 64)); sheets[nsheets++] = s; }
+    Paste **q = &s->paste; while (*q) { Paste *o = *q; if (o->x < x + w && x < o->x + o->w && o->y < y + h && y < o->y + o->h) { *q = o->next; paste_free(o); } else q = &o->next; }
+    pend->x = x; pend->y = y; pend->next = s->paste; s->paste = pend; pend = NULL; s->paste_wait = 3; return; }
+  if (s->paste) s->paste_wait = 3;
+  if (s->g != pend_from) { paste_free(pend); pend = NULL; }
+  int k; const char *path = s->hi && s->fmt == F_A8R8G8B8 && s->mem ? hitex_world(s->hi, &k) : NULL;
+  if (path) { paste_free(pend); pend = calloc(1, sizeof *pend); pend->path = strdup(path); pend->w = s->w; pend->h = s->h; pend->k = k; pend_from = s->g; pend->sum = px_sum(s, 0, 0, s->w, s->h); } }
+static void sheet_tick(void) {   // once a frame: hand at most two sheets to the background thread
+  if (!hitex_world_on()) return; { const char *e = getenv("GW_WORLD2X"); g_world = !e || !*e ? 1 : *e == '/' ? access(e, F_OK) == 0 : 1; } if (!g_world) return;
+  static int tr = -1; if (tr < 0) tr = getenv("GW_HITEX_TRACE") != NULL;
+  for (int i = 0, made = 0; i < nsheets && made < 2; i++) { Obj *s = sheets[i];
+    if (s->paste_wait) { if (--s->paste_wait) continue; } else if (!s->hi || (!(s->mixed && hitex_sealed(s->hi)) && !hitex_stale(s->hi))) continue;
+    if (!s->mem || s->mgpu || s->mrt) continue; obj_sync(s); int n = 0, bad = 0, k = 0; for (Paste *p = s->paste; p; p = p->next) n++;
+    HiPart *part = calloc(n + 1, sizeof *part); n = 0;
+    for (Paste *p = s->paste; p; p = p->next) if ((!k || p->k == k) && px_sum(s, p->x, p->y, p->w, p->h) == p->sum) { k = p->k; part[n++] = (HiPart){strdup(p->path), p->x, p->y}; } else { bad++; if (tr) gw_log("hitex= not the same: %s at %d,%d %dx%d", p->path, p->x, p->y, p->w, p->h); }
+    if (tr) gw_log("hitex= sheet %08x %dx%d: %d parts large, %d not the same", s->g, s->w, s->h, n, bad);
+    if (s->hi) hitex_drop(&s->hi); if (!n) { free(part); continue; }
+    u32 *px = malloc((size_t)s->w * s->h * 4); for (int y = 0; y < s->h; y++) memcpy(px + (size_t)y * s->w, P(s->mem + y * s->pitch), (size_t)s->w * 4);
+    s->hi = hitex_sheet(px, s->w, s->h, k, part, n, !s->mixed); made++; } }
 static void surf_free(Obj *s) {
+  if (s->paste) sheet_forget(s);
   if (lock_last == s) lock_last = NULL;
   gl_free(s->gl); s->gl = NULL; hitex_drop(&s->hi); if (s->soft) mtl_release(s->soft); s->soft = NULL; s->softref = 0;
   res_mem_free(s, s->size); free(s->cache); s->cache = NULL; free(s->z); s->z = NULL;
@@ -1017,8 +1052,8 @@ static long raster_tri(const SV *a, const SV *b, const SV *c, int nband, int ban
 // band starts a barrier batch before every band has finished all earlier batches, so cross-band texture reads
 // (render-to-texture, e.g. the 1280x800 scene composited onto the back buffer) see finished rows.
 // GW_RTHREADS=1: no workers; batches are rasterised on the emulator thread (synchronous).
-typedef struct Job { int kind; RState st; Pipe pp; Obj *rt, *ds; int cx0, cy0, cx1, cy1; int t0, nt; u32 fl, col; float z; } Job;
-typedef struct Batch { Job *jobs; int nj, cj; Tri *tris; int ntri, ctri; double area; int barrier; } Batch;
+typedef struct Job { int kind; RState st; Pipe pp; Obj *rt, *ds; int cx0, cy0, cx1, cy1; int t0, nt; u32 fl, col; float z; int v0, nv, i0, ni; } Job;   // ni > 0: the graphics chip gets the draw as vertices + indices (chip_draw)
+typedef struct Batch { Job *jobs; int nj, cj; Tri *tris; int ntri, ctri; double area; int barrier; MtlV *gv; u32 *gi; int ngv, cgv, ngi, cgi; } Batch;
 #define RQ_MAX 128
 static GW_KEEP int RQ_N = 16;   // ring size, GW_RQN (2..128)
 static Batch bq[RQ_MAX];
@@ -1049,8 +1084,14 @@ void gw_native_size(int w, int h) { g_natw = w; g_nath = h; }
 static int g_softcut;   // on; GW_SOFTCUT=0: off; GW_SOFTCUT=/file: on while the file is there (before and after of the same frame)
 double gw_native_floor = 1;   // mac.m: what 0.8.7 drew on this screen (2 on Retina)
 extern int pace_state(void); extern int pace_front(void);
+// how long each frame took, from Present to Present, since the last question (the test command mstats): the longest ones are the hitches
+static u32 ft_us[16384]; static volatile u32 ft_n;
+static void frame_note(void) { static uint64_t last; uint64_t t = mono_ns(); if (last && ft_n < 16384) { ft_us[ft_n] = (u32)((t - last) / 1000); ft_n++; } last = t; }
+static int ft_cmp(const void *a, const void *b) { u32 x = *(const u32 *)a, y = *(const u32 *)b; return x < y ? -1 : x > y; }
+void frame_times(char *o, size_t cap) { static u32 s[16384]; u32 n = ft_n; memcpy(s, ft_us, n * 4); ft_n = 0; if (!n) { snprintf(o, cap, "none"); return; } qsort(s, n, 4, ft_cmp);
+  int k = snprintf(o, cap, "%u frames, middle %.1f, 99 of 100 under %.1f, longest", n, s[n / 2] / 1e3, s[(u32)(n * .99)] / 1e3); for (u32 i = 0; i < 5 && i < n; i++) k += snprintf(o + k, cap - k, " %.1f", s[n - 1 - i] / 1e3); snprintf(o + k, cap - k, " ms"); }
 static void native_tick(int w, int h) {   // game thread, at Present: follow the window. A new size must hold for 0.15 s (dragging)
-  hitex_tick(); { static const char *e; static int once; if (!once) { once = 1; e = getenv("GW_SOFTCUT"); if (!e) e = "1"; } g_softcut = *e == '/' ? access(e, F_OK) == 0 : atoi(e); }
+  frame_note(); sheet_tick(); hitex_tick(); { static const char *e; static int once; if (!once) { once = 1; e = getenv("GW_SOFTCUT"); if (!e) e = "1"; } g_softcut = *e == '/' ? access(e, F_OK) == 0 : atoi(e); }
   static double want; static uint64_t since; int nw = g_natw, nh = g_nath; if (!g_metal || nw < 1 || nh < 1 || w < 1 || h < 1) return;
   { extern void login_view_tick(void); login_view_tick(); }   // only where the Mac app gives a window size: not on phones
   double k = (double)nw / w, k2 = (double)nh / h; if (k2 < k) k = k2;
@@ -1103,14 +1144,20 @@ extern u32 *g_front;
 static MtlV *mvb, *gvb; static int mvcap, gvcap;
 static void mtl_run_batch_(Batch *b);
 static void mtl_run_batch(Batch *b) { mtl_pool((void (*)(void *))mtl_run_batch_, b); }
-static void mtl_run_batch_(Batch *b) {
+static int g_gputri; static void gputri_tick(void);
+static void mtl_run_batch_2(Batch *b, int second);
+static void mtl_run_batch_(Batch *b) {   // comparison mode: first the new way into pictures of its own, then the old way as always
+  if (g_gputri == 2) { mtl_shadow = 1; mtl_run_batch_2(b, 1); mtl_shadow = 0; }
+  mtl_run_batch_2(b, 0); }
+static void mtl_run_batch_2(Batch *b, int second) {
   for (int j = 0; j < b->nj; j++) {
     Job *jb = &b->jobs[j]; RState *s = &jb->st;
     if (jb->rt) jb->rt->mrt = 1;
-    if (jb->kind == 2) { extern int mtl_unseen; mtl_unseen = jb->z != 0.f; void *bb = gpu_surface(jb->rt); mtl_present(bb, jb->rt->w, jb->rt->h, g_front, mtl_front_done); native_tick(jb->rt->w, jb->rt->h); continue; }
+    if (jb->kind == 2) { if (second) continue; extern int mtl_unseen; mtl_unseen = jb->z != 0.f; void *bb = gpu_surface(jb->rt); if (g_gputri == 2 && !mtl_unseen) mtl_shadow_compare(bb, g_run_dir); gputri_tick(); mtl_present(bb, jb->rt->w, jb->rt->h, g_front, mtl_front_done); native_tick(jb->rt->w, jb->rt->h); continue; }
     if (jb->kind == 1) { void *rt = gpu_surface(jb->rt); if (!rt) { static int w; if (!w++) gw_log("metal: depth-only clear without a target skipped"); continue; }
       mtl_clear(rt, gpu_depth(jb->ds), jb->cx0, jb->cy0, jb->cx1, jb->cy1, jb->fl, jb->col, jb->z); if (jb->fl & 1) mgpu_mark(jb->rt); continue; }
-    if (!jb->nt) continue;
+    const int chip = jb->ni && (second || g_gputri != 2);   // this job as vertices + indices
+    if (!chip && !jb->nt) continue;
     MtlUni u; memset(&u, 0, sizeof u); MtlFixed f; memset(&f, 0, sizeof f);
     int nt = 0; for (int st = 0; st < 8; st++) { if (s->tss[st][1] == 1) break; nt = st + 1; }
     if (nt > 4) { static int w; if (!w++) gw_log("metal: draw with %d texture stages, only 4 used", nt); nt = 4; }
@@ -1118,7 +1165,10 @@ static void mtl_run_batch_(Batch *b) {
     for (int st = 0; st < nt; st++) { const u32 *t = s->tss[st]; u32 *o = u.st[st];
       o[0] = t[1]; o[1] = t[2]; o[2] = t[3]; o[3] = t[4]; o[4] = t[5]; o[5] = t[6]; o[6] = t[11] & 7; o[7] = t[26]; o[8] = t[27]; o[9] = t[28];
       Obj *to = s->tex[st]; Obj *l = to ? (to->kind == K_SURF ? to : to->lv[0]) : NULL;
-      if (l) { void *hx = g_nat && g_rscale > 1.01 && l->hi && !l->mrt ? hitex_gpu(&l->hi) : NULL; if (!st) l0 = l; tex[st] = hx ? hx : gpu_surface(l); o[10] = 1; }
+      if (l) { void *hx = g_nat && g_rscale > 1.01 && l->hi && !l->mrt && (g_world || !hitex_is_sheet(l->hi)) ? hitex_gpu(&l->hi) : NULL; if (!st) l0 = l;
+        // several layers mixed by their alpha (the ground): a sheet sealed for cutting is wrong here, sheet_tick makes it again unsealed
+        if (nt > 1 && l->paste) { l->mixed = 1; if (hx && hitex_sealed(l->hi)) hx = NULL; }
+        tex[st] = hx ? hx : gpu_surface(l); o[10] = 1; }
       const u32 *ss = s->ss[st]; f.samp[st] = (ss[5] >= 2 || ss[6] >= 2 ? 1 : 0) | (ss[1] & 3) << 4 | (ss[2] & 3) << 8; }
     u.nst = nt; u.tfactor = s->rs[60]; u.specen = s->rs[29]; u.fogon = s->rs[28]; u.fogtab = s->rs[35]; u.fogw = s->fogw; u.fogcol = s->rs[34];
     u.atest = s->rs[15]; u.afunc = s->rs[25]; u.aref = s->rs[24]; memcpy(&u.fogstart, &s->rs[36], 4); memcpy(&u.fogend, &s->rs[37], 4); memcpy(&u.fogdens, &s->rs[38], 4);
@@ -1129,6 +1179,7 @@ static void mtl_run_batch_(Batch *b) {
     int nv = 0; u32 cull = s->rs[22];
     // interface draw: the game asks for point sampling only there (3D is always linear), no perspective
     int ui = g_nat && g_rscale != 1 && nt >= 1 && tex[0] && s->ss[0][5] == 1 && s->ss[0][1] == 3 && s->ss[0][2] == 3 && (s->tss[0][11] & 0xffff) == 0;
+    if (chip) ui = 0;
     for (int i = jb->t0; ui && i < jb->t0 + jb->nt; i++) for (int k = 0; k < 3; k++) if (fabsf(b->tris[i].v[k].iw - 1) > 1e-4f) { ui = 0; break; }
     u.ui = ui ? g_uifilter : 0;
     // 3D keeps D3D9's rule at the size it is really drawn (centre of a real pixel); the interface sits on n - 0.5, exact at any size
@@ -1136,8 +1187,18 @@ static void mtl_run_batch_(Batch *b) {
     f.cut = !ui && u.atest && (u.afunc == 5 || u.afunc == 7) && (u.aref & 255) >= 16;
     // the game cuts leaves and buildings at 0 and characters at 15, so they never got soft edges. When nothing is
     // blended, cut inside the slope of the edge instead, on a copy whose inside is sealed (softcut.c).  GW_SOFTCUT=0 turns it off
-    { if (g_softcut && mtl_msaa && !f.cut && !ui && !f.blend && l0 && u.atest && u.afunc == 5 && (u.aref & 255) < 16) { void *q = soft_surface(l0, u.aref & 255);
-        if (q) { f.cut = 1; u.aref = 64; if (!l0->hi) tex[0] = q; } } }
+    // A larger sheet carries that sealed outline already; for every other kind of draw (a fading character) the original stands in
+    // A tree in front of the camera and a fading character are blended by one constant (the blend factor): alpha still decides only the cut.
+    // Glowing effects (added light) stay as they are: a higher cut would trim their faint rim
+    { const int flat = !f.blend || (f.sbf == 14 && f.dbf == 15 && !f.sepa), soft = !ui && flat && l0 && u.atest && u.afunc == 5 && (u.aref & 255) < 16, hs = g_world && l0 && l0->hi && hitex_sealed(l0->hi);
+      if (hs && !soft) tex[0] = gpu_surface(l0);
+      if (soft && g_softcut && mtl_msaa && !f.cut) { if (hs && g_nat && g_rscale > 1.01) { f.cut = 1; u.aref = 64; } else { void *q = soft_surface(l0, u.aref & 255); if (q) { f.cut = 1; u.aref = 64; if (g_world || !l0->hi || hitex_is_sheet(l0->hi)) tex[0] = q; } } } }
+    if (chip) {   // clip space straight to the target: x' = x * map[0] + w * map[1], y' = y * map[2] + w * map[3], z' = z * map[4] + w * map[5]
+      float vx = (float)s->vp[0], vy = (float)s->vp[1], vw = (float)s->vp[2], vh = (float)s->vp[3], mn, mx, m[8] = {0}; memcpy(&mn, &s->vp[4], 4); memcpy(&mx, &s->vp[5], 4);
+      m[0] = vw / u.rtw; m[1] = (vx + vw * 0.5f + u.pofs) / u.rtw * 2 - 1; m[2] = vh / u.rth; m[3] = 1 - (vy + vh * 0.5f + u.pofs) / u.rth * 2; m[4] = mx - mn; m[5] = mn;
+      mtl_draw_list(gpu_surface(jb->rt), gpu_depth(jb->ds), &u, &f, tex, jb->cx0, jb->cy0, jb->cx1, jb->cy1, b->gv + jb->v0, jb->nv, b->gi + jb->i0, jb->ni, m, cull);
+      if (jb->rt) mgpu_mark(jb->rt);
+      continue; }
     int ng = 0, exact = 1; void *gt = NULL; const int text = ui && l0 && l0->gl && l0->w == 512; if (text) gl_scale(g_rscale);
     for (int i = jb->t0; i < jb->t0 + jb->nt; i++) { const SV *a = &b->tris[i].v[0], *bv = &b->tris[i].v[1], *c = &b->tris[i].v[2];
       float area = (bv->x - a->x) * (c->y - a->y) - (c->x - a->x) * (bv->y - a->y);
@@ -1219,7 +1280,7 @@ static void rq_init(void) {
   if (nrth > 1) for (int i = 0; i < nrth; i++) pthread_create(&rth[i], NULL, rworker, (void *)(intptr_t)i);
   gw_log("rasteriser: %d worker thread(s)%s", nrth > 1 ? nrth : 0, nrth > 1 ? ", deferred ring queue" : " (synchronous on the emulator thread)");
 }
-static void batch_reset(Batch *b) { b->nj = 0; b->ntri = 0; b->area = 0; b->barrier = 0; }
+static void batch_reset(Batch *b) { b->nj = 0; b->ntri = 0; b->ngv = b->ngi = 0; b->area = 0; b->barrier = 0; }
 static void rq_collect(void) {   // called with rmu held
   unsigned long m = wmin(); ser_done = m;
   long t = 0; for (int i = 0; i < 32; i++) t += __atomic_load_n(&rpix[i], __ATOMIC_RELAXED); g_pix = t;   // per-band counters only grow; exact after rq_sync
@@ -1249,7 +1310,7 @@ static void obj_sync(Obj *s) { if (s && ((s->rser > ser_done || s->wser > ser_do
 static Job *job_new(int kind) {
   Batch *b = &bq[bbuild];
   if (b->nj == b->cj) { b->cj = b->cj ? b->cj * 2 : 256; b->jobs = realloc(b->jobs, sizeof(Job) * b->cj); }
-  Job *j = &b->jobs[b->nj++]; j->kind = kind; j->t0 = b->ntri; j->nt = 0; return j;
+  Job *j = &b->jobs[b->nj++]; j->kind = kind; j->t0 = b->ntri; j->nt = 0; j->ni = 0; return j;
 }
 static void tri_push(const SV *a, const SV *b, const SV *c) {
   Batch *B = &bq[bbuild];
@@ -1257,7 +1318,7 @@ static void tri_push(const SV *a, const SV *b, const SV *c) {
   Tri *t = &B->tris[B->ntri++]; t->v[0] = *a; t->v[1] = *b; t->v[2] = *c;
   float ar = fabsf((b->x - a->x) * (c->y - a->y) - (c->x - a->x) * (b->y - a->y)) * 0.5f; B->area += ar < 2e6f ? ar : 2e6f;
 }
-static void rq_maybe_submit(void) { Batch *b = &bq[bbuild]; if (b->area > 250000 || b->nj >= 96 || b->ntri >= 20000) rq_submit(); }
+static void rq_maybe_submit(void) { Batch *b = &bq[bbuild]; if (b->area > 250000 || b->nj >= 96 || b->ntri + b->ngi / 3 >= 20000) rq_submit(); }
 static u32 Dev_Clear(void) {   // queued as a raster job (rows split over the bands like draws)
   Obj *d = THIS; u32 n = ARG(1), rects = ARG(2), fl = ARG(3), col = ARG(4); float z = rf(g_esp + 24);
   State *s = &d->curp[0]; int vx0 = s->vp[0], vy0 = s->vp[1], vx1 = s->vp[0] + s->vp[2], vy1 = s->vp[1] + s->vp[3];
@@ -1337,6 +1398,49 @@ static void draw_line(const Vtx *a, const Vtx *b, int rhw) {
   push_quad(q);
 }
 static Vtx *vbuf; static int vcap;
+// ---- fewer steps per triangle (24 Dec 2026). A triangle that is wholly in front of the eye needs no cutting, and its corners are
+// put on the screen once per vertex instead of once per triangle: the same numbers as draw_tri, bit for bit. GW_FASTTRI=0: off, 2: checked, /file: on while it is there.
+static SV *svc; static u32 *svgen; static int svcap; static u32 sv_now; static int g_fasttri = -1;
+static const SV *sv_of(u32 i, int rhw) { if (svgen[i] != sv_now) { svgen[i] = sv_now; to_screen(&vbuf[i], rhw, &svc[i]); } return &svc[i]; }
+static void sv_begin(int nv) {
+  if (g_fasttri < 0) { const char *e = getenv("GW_FASTTRI"); g_fasttri = !e ? 1 : *e == '/' ? 0 : atoi(e); }
+  if (nv > svcap) { svcap = nv * 2; svc = realloc(svc, sizeof(SV) * svcap); svgen = realloc(svgen, 4 * (size_t)svcap); memset(svgen, 0, 4 * (size_t)svcap); sv_now = 0; }
+  if (!++sv_now) { memset(svgen, 0, 4 * (size_t)svcap); sv_now = 1; } }
+static inline int in_front(const Vtx *v) { return v->z >= 0 && v->w - 1e-5f >= 0; }
+static void draw_tri_i(u32 a, u32 b, u32 c, int rhw) {
+  if (!g_fasttri || !(rhw || (in_front(&vbuf[a]) && in_front(&vbuf[b]) && in_front(&vbuf[c])))) { draw_tri(&vbuf[a], &vbuf[b], &vbuf[c], rhw); return; }
+  const SV *A = sv_of(a, rhw), *B = sv_of(b, rhw), *C = sv_of(c, rhw); tri_push(A, B, C);
+  if (g_fasttri == 2) {   // self-check: the old way right after it, compared, then taken back
+    static long n, bad; Batch *q = &bq[bbuild]; int at = q->ntri; double ar = q->area; draw_tri(&vbuf[a], &vbuf[b], &vbuf[c], rhw); int same = q->ntri == at + 1;
+    for (int k = 0; same && k < 3; k++) { const SV *x = &q->tris[at - 1].v[k], *y = &q->tris[at].v[k]; int nt = PP.ntc > 8 ? 8 : PP.ntc;
+      if (memcmp(x, y, offsetof(SV, t)) || memcmp(x->t, y->t, sizeof x->t[0] * nt) || memcmp(&x->fog, &y->fog, 4)) same = 0; }
+    q->ntri = at; q->area = ar; bad += !same; if (++n == 1000 || n % 10000000 == 0 || (!same && bad < 10)) gw_log("fasttri: %ld triangles checked, %ld different", n, bad); } }
+// ---- 3D triangles on the graphics chip (24 Dec 2026): each vertex goes over once, with its place before the perspective divide, plus
+// a list of indices; the chip cuts at the near plane, divides, places on the screen and drops back faces. The game's vertex programs
+// and lights still run here. Every 3D draw goes this way whatever its distance, so that all passes over one surface get the same depth.
+// The interface (pre-transformed, or flat with point sampling), points and lines stay as they were.
+// GW_GPUTRI=1: on, 0: off, 2: every frame drawn both ways and compared, /file: on while the file is there. Off unless asked for.
+static int g_gputri; static long gt_new, gt_old, gt_corner, gt_vert;
+#include <TargetConditionals.h>
+#define NEW_ON (TARGET_OS_IPHONE ? "0" : "1")   // measured on the Mac on 25 Dec 2026 (native-sharp/PLAN-0.8.14.md); never run on an iPhone
+static void gputri_tick(void) { static const char *e; static int once; if (!once) { once = 1; e = getenv("GW_GPUTRI"); if (!e) e = NEW_ON; } g_gputri = *e == '/' ? access(e, F_OK) == 0 : atoi(e);
+  static const char *ft; static int ftonce; if (!ftonce) { ftonce = 1; ft = getenv("GW_FASTTRI"); } if (ft && *ft == '/') g_fasttri = access(ft, F_OK) == 0;
+  static int st = -1, n; if (st < 0) st = getenv("GW_TRISTAT") != NULL;
+  if (st && ++n % 600 == 0) { gw_log("triangles, 600 frames: draws on the chip %ld, 3D draws not %ld, corners %ld, vertices %ld", gt_new, gt_old, gt_corner, gt_vert); gt_new = gt_old = gt_corner = gt_vert = 0; } }
+static int chip_can(const State *s, u32 type, int rhw) {
+  if (!g_metal || !g_gputri || rhw || type < 4 || type > 6) return 0;
+  return !(s->ss[0][5] == 1 && s->ss[0][1] == 3 && s->ss[0][2] == 3 && (s->vs || s->xf[3].m[11] == 0.f)); }
+static void chip_vertices(Batch *B, Job *j, int nv) {
+  if (B->ngv + nv > B->cgv) { B->cgv = (B->ngv + nv) * 2; B->gv = realloc(B->gv, sizeof(MtlV) * B->cgv); }
+  MtlV *o = B->gv + B->ngv; j->v0 = B->ngv; j->nv = nv; B->ngv += nv;
+  for (int i = 0; i < nv; i++, o++) { const Vtx *v = &vbuf[i]; memcpy(o->pos, &v->x, 16); memcpy(o->c, v->c, 16); memcpy(o->sp, v->sp, 16);
+    for (int t = 0; t < 4; t++) { o->t[t][0] = v->t[t][0]; o->t[t][1] = v->t[t][1]; } o->fog = v->fog; }
+}
+static inline void chip_tri(Batch *B, Job *j, u32 a, u32 b, u32 c) {
+  const Vtx *A = &vbuf[a], *D = &vbuf[b], *C = &vbuf[c]; float n = (A->x + A->y + A->z + A->w) + (D->x + D->y + D->z + D->w) + (C->x + C->y + C->z + C->w);
+  if (!(n == n)) return;   // not a number: the old way drops such a triangle too
+  if (B->ngi + 3 > B->cgi) { B->cgi = B->cgi ? B->cgi * 2 : 65536; B->gi = realloc(B->gi, 4 * (size_t)B->cgi); }
+  u32 *o = B->gi + B->ngi; o[0] = a; o[1] = b; o[2] = c; B->ngi += 3; j->ni += 3; }
 // Texture matrices (D3DTSS_TEXTURETRANSFORMFLAGS, stage state 24, with D3DTS_TEXTURE0-7 = xf[16-23]). The game scrolls
 // waterfalls, waves, fountains, river surfaces and light shafts this way: without it they stand still. Fixed function
 // only; pre-transformed vertices and vertex shaders bypass it, as on Windows. A 2-component coordinate goes in as (u, v, 1, 0).
@@ -1397,6 +1501,8 @@ static int draw_common(State *s, u32 type, u32 pc, int base, int minv, int nv, c
 #define IDX(k) ((idx ? (idx32 ? ((const u32 *)idx)[k] : ((const u16 *)idx)[k]) : (u32)(minv + (k))) - (u32)minv)
   g_draws++;
   long pix0 = g_pix; pipe_setup(); jb->pp = PP;
+  int chip = !dl && chip_can(s, type, rhw), oldway = !chip || g_gputri == 2; Batch *B = &bq[bbuild]; sv_begin(nv);
+  if (chip) { jb->i0 = B->ngi; chip_vertices(B, jb, nv); gt_new++; gt_vert += nv; gt_corner += 3 * (long)pc; } else if (!rhw && type >= 4) gt_old++;
   for (u32 p = 0; p < pc; p++) {
     u32 i0, i1, i2;
     if (type == 4) { i0 = IDX(3 * p); i1 = IDX(3 * p + 1); i2 = IDX(3 * p + 2); }
@@ -1406,10 +1512,12 @@ static int draw_common(State *s, u32 type, u32 pc, int base, int minv, int nv, c
     else if (type == 2 || type == 3) { u32 a = IDX(type == 2 ? 2 * p : p), b = IDX(type == 2 ? 2 * p + 1 : p + 1); if (a < (u32)nv && b < (u32)nv) draw_line(&vbuf[a], &vbuf[b], rhw); continue; }
     else continue;
     if (i0 >= (u32)nv || i1 >= (u32)nv || i2 >= (u32)nv) continue;
-    draw_tri(&vbuf[i0], &vbuf[i1], &vbuf[i2], rhw); g_tris++;
+    if (chip) chip_tri(B, jb, i0, i1, i2);
+    if (oldway) draw_tri_i(i0, i1, i2, rhw);
+    g_tris++;
   }
   Batch *bb = &bq[bbuild]; jb->nt = bb->ntri - jb->t0;
-  if (!jb->nt) bb->nj--;
+  if (!jb->nt && !jb->ni) bb->nj--;
   else {
     for (int st = 0; st < 8; st++) { Obj *t = s->tex[st]; Obj *l = t ? (t->kind == K_SURF ? t : t->lv[0]) : NULL; if (l) l->rser = ser_built; }
     rt->wser = ser_built; if (ds && jb->pp.zwrite) ds->wser = ser_built;
@@ -1528,7 +1636,7 @@ static u32 lock_surface(Obj *s, u32 lr, u32 rect, u32 flags) {
   obj_sync(s); if (s->container && s->container->lv[0]) obj_sync(s->container->lv[0]);
   if (!(flags & 0x10)) {   // not D3DLOCK_READONLY
     if (s->gl) { if (rect) gl_dirty(s->gl, lock_x, lock_y, (int)r32(rect + 8), (int)r32(rect + 12)); else gl_dirty(s->gl, 0, 0, s->w, s->h); }
-    if (s->hi) hitex_drop(&s->hi); }
+    if (g_metal && g_nat && hitex_world_on()) sheet_lock(s, rect); if (s->hi) hitex_drop(&s->hi); }
   u32 off = 0;
   if (rect) { int x = r32(rect), y = r32(rect + 4); if (is_dxt(s->fmt)) off = (y / 4) * s->pitch + (x / 4) * (s->fmt == F_DXT1 ? 8 : 16); else off = y * s->pitch + x * (fmt_bpp(s->fmt) / 8); }
   w32(lr, s->pitch); w32(lr + 4, s->mem + off); s->dirty = 1; s->mcpu = 1; return 0;
@@ -1703,7 +1811,8 @@ void d3d_run_teardown(void) {
     free(o->st); free(o->mask);
     free(o); }
   free(objs); free(sbs); free(rel_q); free(held_q); for (int i = 0; i < 251; i++) free(small_free[i].p); free(mgpu_list); free(mvb); free(vbuf);
-  for (int i = 0; i < RQ_MAX; i++) { free(bq[i].jobs); free(bq[i].tris); }
+  for (int i = 0; i < RQ_MAX; i++) { free(bq[i].jobs); free(bq[i].tris); free(bq[i].gv); free(bq[i].gi); }
+  free(svc); svc = NULL; svgen = NULL; svcap = 0;
   gw_log("restart: %d Direct3D objects of the old run freed (%d GPU textures)", n, nt);
 }
 #endif
