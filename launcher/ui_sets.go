@@ -2,8 +2,10 @@ package main
 
 import (
 	"bufio"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -26,17 +28,104 @@ const (
 	UILarge   = "large"
 )
 
-var uiSetDir = map[string]string{UICompact: "1280x960", UILarge: "1600x1200"}
-var uiModeName = map[string]string{UINormal: "stock", UICompact: "large", UILarge: "xlarge"}
+// Client 1.5.10: any UISets/WxH set; "compact" / "large" are the 1.5.9 names of 1280x960 / 1600x1200.
+var reSetName = regexp.MustCompile(`^[1-9][0-9]{2,3}x[1-9][0-9]{2,3}$`)
+
+func uiSetDirFor(ui string) string {
+	switch {
+	case ui == UICompact:
+		return "1280x960"
+	case ui == UILarge:
+		return "1600x1200"
+	case reSetName.MatchString(ui):
+		return ui
+	}
+	return ""
+}
+
+// uiModeName: what .ui-mode says (shared with the Mac app's set_ui: stock / large / xlarge / WxH)
+func uiModeName(ui string) string {
+	switch {
+	case ui == UICompact:
+		return "large"
+	case ui == UILarge:
+		return "xlarge"
+	case reSetName.MatchString(ui):
+		return ui
+	}
+	return "stock"
+}
 
 func uiFromMode(m string) string {
-	switch strings.TrimSpace(m) {
-	case "large":
+	m = strings.TrimSpace(m)
+	switch {
+	case m == "large":
 		return UICompact
-	case "xlarge":
+	case m == "xlarge":
 		return UILarge
+	case reSetName.MatchString(m):
+		return m
 	}
 	return UINormal
+}
+
+// validUI: a value Display.ini or state may carry.
+func validUI(ui string) bool { return ui == UINormal || uiSetDirFor(ui) != "" }
+
+// The 3D projection's aspect (float at file offset 0x539170, stock 4/3 = abaaaa3f). The game draws its picture at the
+// interface size and Direct3D stretches it to the window, so the world looks right when the projection matches the WINDOW
+// (not the interface set). The Mac app writes this site itself from its window size (set_view); on Windows setAspect writes
+// it at START from config.ini's SCREENWIDTH x SCREENHEIGHT, and the update path puts it back to stock first.
+const aspectOff = 0x539170
+
+var aspectStock = []byte{0xab, 0xaa, 0xaa, 0x3f}
+
+func aspectFor(w, h int) []byte {
+	if w <= 0 || h <= 0 {
+		return aspectStock
+	}
+	b := make([]byte, 4)
+	binary.LittleEndian.PutUint32(b, math.Float32bits(float32(w)/float32(h)))
+	return b
+}
+
+// setAspect writes the projection aspect for a w x h window (0 = stock). Only the 2.51 Origin exe (its size) whose site holds
+// a plausible aspect (1.0..3.0, i.e. stock or one this launcher wrote) is touched.
+func setAspect(root string, w, h int) error {
+	exe := filepath.Join(root, "GodsWar.exe")
+	fi, err := os.Stat(exe)
+	if err != nil || fi.Size() != 6676480 {
+		return nil
+	}
+	b, err := os.ReadFile(exe)
+	if err != nil {
+		return err
+	}
+	have := math.Float32frombits(binary.LittleEndian.Uint32(b[aspectOff : aspectOff+4]))
+	if !(have >= 1.0 && have <= 3.0) {
+		return nil // not an aspect: an exe this launcher does not know
+	}
+	want := aspectFor(w, h)
+	if string(b[aspectOff:aspectOff+4]) == string(want) {
+		return nil
+	}
+	f, err := os.OpenFile(exe, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteAt(want, aspectOff); err != nil {
+		f.Close()
+		return err
+	}
+	return f.Close()
+}
+
+// windowAspect: setAspect from the client's config.ini window size (what the game opens at).
+func windowAspect(root string) error {
+	ini := filepath.Join(root, "config.ini")
+	w, _ := strconv.Atoi(strings.TrimSpace(iniValue(ini, "SYSTEM", "SCREENWIDTH")))
+	h, _ := strconv.Atoi(strings.TrimSpace(iniValue(ini, "SYSTEM", "SCREENHEIGHT")))
+	return setAspect(root, w, h)
 }
 
 type exeSite struct {
@@ -93,7 +182,7 @@ func copyUIFile(src, dst string) error {
 // setUISet puts the client folder into ui (normal / compact / large). A folder whose exe does not carry every site's
 // stock or new bytes is left alone (an exe this launcher does not know).
 func setUISet(root, ui string) error {
-	if _, ok := uiSetDir[ui]; !ok {
+	if uiSetDirFor(ui) == "" {
 		ui = UINormal
 	}
 	cur := UINormal
@@ -109,9 +198,9 @@ func setUISet(root, ui string) error {
 		}
 		cur = UINormal
 	}
-	set := uiSetDir[ui]
+	set := uiSetDirFor(ui)
 	if ui == UINormal {
-		set = uiSetDir[cur]
+		set = uiSetDirFor(cur)
 	}
 	setDir := filepath.Join(root, "UISets", set) // client 1.5.9+; older clients: UIScale/1280x960
 	if _, err := os.Stat(filepath.Join(setDir, "exe-bytes.txt")); err != nil {
@@ -183,7 +272,7 @@ func setUISet(root, ui string) error {
 	if ui == UINormal {
 		os.RemoveAll(keep)
 	}
-	return os.WriteFile(filepath.Join(root, ".ui-mode"), []byte(uiModeName[ui]+"\n"), 0o644)
+	return os.WriteFile(filepath.Join(root, ".ui-mode"), []byte(uiModeName(ui)+"\n"), 0o644)
 }
 
 // applyUI writes the interface size where each runner reads it ("" = untouched).
@@ -202,7 +291,7 @@ func applyUI(root, platform, engine, ui string) error {
 		// would leave a Native player no way back from inside the game (review M2). Native keeps its own View menu choice.
 		return nil
 	default:
-		return setWineSetting(root, "GW_UI", uiModeName[ui])
+		return setWineSetting(root, "GW_UI", uiModeName(ui))
 	}
 }
 

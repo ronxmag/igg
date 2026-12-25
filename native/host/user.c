@@ -45,6 +45,7 @@ static WClass classes[64]; static int nclasses;
 typedef struct { u32 hwnd, wndproc, style, exstyle, parent, userdata, id; i32 x, y, w, h; char title[128]; int visible; u32 longs[8]; } Wnd;
 static Wnd wins[64]; static int nwins;
 static Wnd *wnd(u32 h) { for (int i = 0; i < nwins; i++) if (wins[i].hwnd == h) return &wins[i]; return NULL; }
+void user_set_client_size(int w, int h) { Wnd *x = wnd(g_hwnd_main); if (x) { x->w = w; x->h = h; } }
 u32 user_window_proc(u32 h) { Wnd *w = wnd(h); return w ? w->wndproc : 0; }
 static u32 reg_class(const char *name, u32 proc, u32 style) {
   WClass *c = &classes[nclasses++]; snprintf(c->name, sizeof c->name, "%s", name); c->wndproc = proc; c->style = style; c->atom = 0xC000 + nclasses;
@@ -197,6 +198,7 @@ SHIM(USER32, SetClipboardData, 2) { return 0; }
 // ---------- message queue ----------
 typedef struct { u32 hwnd, msg, wp, lp; } QMsg;
 static QMsg q[256]; static int qh, qt;
+#define GW_MSG_SAVE 0xC7A5   // SAVE-NOW: host-private message (registered-message range; the game registers none)
 void post_msg(u32 hwnd, u32 msg, u32 wp, u32 lp) { q[qt] = (QMsg){hwnd, msg, wp, lp}; qt = (qt + 1) & 255; }
 typedef struct { u32 hwnd, id, ms, proc, next; int used; } Timer;
 static Timer timers[32];
@@ -208,16 +210,17 @@ int g_quit; u32 g_frames_peek;
 // One event per line, keyed by Present count (frame): "<frame> <cmd> [args]". Commands:
 //   move X Y | down X Y | up X Y (left button, client coords 1024x768) | rdown/rup X Y (right button)
 //   type TEXT (rest of line; KEYDOWN/CHAR/KEYUP per character) | key VK (decimal; 13 Enter, 9 Tab, 8 Back)
-//   shot NAME (save the next presented frame as shots/NAME.png) | log TEXT | quit
+//   shot NAME (save the next presented frame as shots/NAME.png) | log TEXT | quit (no save) | appclose (save like the Mac window close, then exit)
 // A line "<frame> typefile PATH" types the first line of PATH (keeps passwords out of scripts and logs).
 typedef struct { int frame; char cmd[16]; int x, y; char text[160]; } InEv;
-static InEv evs[512]; static int nev = -1, evi;
+#define GW_INPUT_MAX 8192   // was 512: a 30-minute soak script is ~1,750 events
+static InEv evs[GW_INPUT_MAX]; static int nev = -1, evi;
 extern int g_present_frames; extern void d3d_request_shot(const char *name);
 static void input_load(void) {
   nev = 0; const char *fn = getenv("GW_INPUT"); if (!fn) return;
   FILE *f = fopen(fn, "r"); if (!f) { gw_log("GW_INPUT: cannot open %s", fn); return; }
   char line[512];
-  while (fgets(line, sizeof line, f) && nev < 512) {
+  while (fgets(line, sizeof line, f) && nev < GW_INPUT_MAX) {
     char *nl = strchr(line, '\n'); if (nl) *nl = 0; if (!line[0] || line[0] == '#') continue;
     InEv *e = &evs[nev]; memset(e, 0, sizeof *e); int off = 0;
     if (sscanf(line, "%d %15s %n", &e->frame, e->cmd, &off) < 2) continue;
@@ -233,7 +236,7 @@ static void input_load(void) {
   if (ul && *ul) { char c[1200]; snprintf(c, sizeof c, "%s/p", ul); unlink(c); snprintf(c, sizeof c, "%s/a", ul); unlink(c); snprintf(c, sizeof c, "%s/login.in", ul); unlink(c); rmdir(ul); }
 }
 static u32 vk_of(int ch) { if (ch >= 'a' && ch <= 'z') return ch - 32; if (ch >= 'A' && ch <= 'Z') return ch; if (ch >= '0' && ch <= '9') return ch;
-  switch (ch) { case ' ': return 0x20; case '.': return 0xBE; case '-': return 0xBD; case '_': return 0xBD; case '@': return 0x32; default: return 0; } }
+  switch (ch) { case ' ': return 0x20; case '.': return 0xBE; case '-': return 0xBD; case '_': return 0xBD; case '@': return 0x32; case '`': return 0xC0; default: return 0; } }
 static void key_event(u32 vk, int ch) {
   if (ch) vk_char[vk & 255] = (u8)ch;
   // lParam carries repeat count 1 and a scan code like real Windows: the game's WndProc drops WM_CHAR with lParam == 1
@@ -256,7 +259,7 @@ static void ctl_poll(void) {
   fclose(f); if (rename(fn, tmp)) return; f = fopen(tmp, "r"); if (!f) return;
   if (evi == nev) evi = nev = 0;   // queue drained: reuse it
   char line[512];
-  while (fgets(line, sizeof line, f) && nev < 512) {
+  while (fgets(line, sizeof line, f) && nev < GW_INPUT_MAX) {
     char *nl = strchr(line, '\n'); if (nl) *nl = 0; if (!line[0] || line[0] == '#') continue;
     InEv *e = &evs[nev]; memset(e, 0, sizeof *e); int off = 0, d = 0;
     if (sscanf(line, "%d %15s %n", &d, e->cmd, &off) < 2) continue;
@@ -269,6 +272,7 @@ static void ctl_poll(void) {
   }
   fclose(f); unlink(tmp); gw_log("GW_CTL: queue now %d events (frame %d)", nev - evi, g_present_frames);
 }
+static int appclose_pending;   // scripted "appclose": exit once the asked-for save ran (host/setsync.c)
 static void inject_due(void) {
   if (nev < 0) input_load();
   ctl_poll();
@@ -290,7 +294,11 @@ static void inject_due(void) {
       const char *sv = getenv("GW_PEEK_FIND"); if (p && sv) { u32 v = (u32)atoi(sv);
         for (u32 o = 0; o < 0x23a68; o += 4) if (r32(p + o) == v) gw_log("PEEK find %u at +0x%x", v, o); } }
     else if (!strcmp(c, "log")) ;
+    else if (!strcmp(c, "drawlog")) { extern int g_drawlog_req; g_drawlog_req = 1; }
+    else if (!strcmp(c, "uidump") || !strcmp(c, "vsize") || !strcmp(c, "uitest")) { extern void resize_ctl(const char *, int, int); resize_ctl(c, e->x, e->y); }
     else if (!strcmp(c, "quit")) { gw_log("GW_INPUT quit"); fflush(LOG); exit(0); }
+    else if (!strcmp(c, "savereq")) { extern void setsync_request_save(void); setsync_request_save(); }   // like the iPhone going to the background
+    else if (!strcmp(c, "appclose")) { extern void setsync_request_save(void); gw_log("GW_INPUT appclose (like closing the Mac window)"); setsync_request_save(); appclose_pending = 1; }
   }
 }
 // ---------- live input (the Mac app shell, host/mac.m) ----------
@@ -298,7 +306,8 @@ static void inject_due(void) {
 // as each event becomes a window message (so GetKeyState matches the message being processed).
 #include <pthread.h>
 typedef struct { int kind; i32 a, b; } LiveEv;   // kind: 0 move 1 ldown 2 lup 3 rdown 4 rup 5 wheel(a=x,b=y; delta in g_wheel) 6 keydown 7 keyup 8 char
-static LiveEv live[1024]; static int lh, lt; static pthread_mutex_t lmu = PTHREAD_MUTEX_INITIALIZER; static i32 wheel_q[1024];
+// GW_KEEP: the app shell's threads push here at any time, also during an iOS restart (runreset.h)
+static GW_KEEP LiveEv live[1024]; static GW_KEEP int lh, lt; static GW_KEEP pthread_mutex_t lmu = PTHREAD_MUTEX_INITIALIZER; static GW_KEEP i32 wheel_q[1024];
 static void live_push(int kind, i32 a, i32 b, i32 w) { pthread_mutex_lock(&lmu); int n = (lt + 1) & 1023; if (n != lh) { live[lt] = (LiveEv){kind, a, b}; wheel_q[lt] = w; lt = n; } pthread_mutex_unlock(&lmu); }
 void gw_in_mouse(int kind, int x, int y) { live_push(kind, x, y, 0); }
 void gw_in_wheel(int x, int y, int delta) { live_push(5, x, y, delta); }
@@ -328,6 +337,8 @@ extern void host_frame_hook(void);
 static int peek(u32 msgp, u32 remove) {
   g_frames_peek++;
   host_frame_hook(); inject_due(); live_drain();
+  { extern int setsync_tick(void); if (setsync_tick() && g_hwnd_main) post_msg(g_hwnd_main, GW_MSG_SAVE, 0, 0); }   // SAVE-NOW (host/setsync.c)
+  if (appclose_pending) { extern int setsync_save_idle(void); if (setsync_save_idle()) { gw_log("GW_INPUT appclose: exit"); fflush(LOG); exit(0); } }
   if (qh != qt) {
     QMsg m = q[qh]; if (remove & 1) qh = (qh + 1) & 255;
     w32(msgp, m.hwnd); w32(msgp + 4, m.msg); w32(msgp + 8, m.wp); w32(msgp + 12, m.lp); w32(msgp + 16, now_ms()); w32(msgp + 20, g_mouse_x); w32(msgp + 24, g_mouse_y);
@@ -341,13 +352,20 @@ static int peek(u32 msgp, u32 remove) {
   }
   return 0;
 }
+int user_next_timer_ms(void) {   // host/pace.c
+  int best = -1; u32 t = now_ms();
+  for (int i = 0; i < 32; i++) if (timers[i].used) { i32 d = (i32)(timers[i].next - t); if (d < 0) d = 0; if (best < 0 || d < best) best = d; }
+  return best; }
+extern int pace_wait(int nargs);   // host/pace.c: the frame limit
 // the message pump is the main thread's yield point: other runnable guest threads (thread.c) run here
 extern int thread_yield_from_shim(int nargs, u32 ret); extern int g_threads_active;
-SHIM(USER32, PeekMessageW, 5) { extern void ds_pump(void); ds_pump(); u32 r = peek(ARG(0), ARG(4)); if (g_threads_active) thread_yield_from_shim(5, r); return r; }
-SHIM(USER32, PeekMessageA, 5) { extern void ds_pump(void); ds_pump(); u32 r = peek(ARG(0), ARG(4)); if (g_threads_active) thread_yield_from_shim(5, r); return r; }
+SHIM(USER32, PeekMessageW, 5) { extern void ds_pump(void); ds_pump(); u32 r = peek(ARG(0), ARG(4)); if (!r && pace_wait(5)) return 0; if (g_threads_active) thread_yield_from_shim(5, r); return r; }
+SHIM(USER32, PeekMessageA, 5) { extern void ds_pump(void); ds_pump(); u32 r = peek(ARG(0), ARG(4)); if (!r && pace_wait(5)) return 0; if (g_threads_active) thread_yield_from_shim(5, r); return r; }
 SHIM(USER32, TranslateMessage, 1) { return 0; }
 static u32 dispatch(u32 m) {
   u32 h = r32(m), msg = r32(m + 4), wp = r32(m + 8), lp = r32(m + 12);
+  if (msg == GW_MSG_SAVE) { extern void setsync_on_save_msg(void); setsync_on_save_msg(); return 0; }   // the host's own, never the game's
+  { extern int resize_on_msg(u32, u32, u32); if (resize_on_msg(msg, wp, lp)) return 0; }   // LIVE RESIZE (host/resize.c)
   if (msg == 0x113 && lp) return gcall(lp, 4, h, msg, wp, now_ms());
   Wnd *w = wnd(h); if (!w) w = wnd(g_hwnd_main); if (!w) return 0;
   return gcall(w->wndproc, 4, w->hwnd, msg, wp, lp);
@@ -445,3 +463,8 @@ SHIM(OLE32, StringFromGUID2, 3) { return u2w("{00000000-0000-0000-0000-000000000
 SHIM(OLE32, OleLockRunning, 3) { return 0; }
 SHIM(OLE32, CreateStreamOnHGlobal, 3) { if (ARG(2)) w32(ARG(2), 0); return 0x8007000E; }
 SHIM(FB, FacebookClientCreate, 0) { gw_log("FacebookClientCreate -> NULL (Facebook login not supported)"); return 0; }
+
+#ifdef GW_RUN_RESET
+// iOS in-place restart (core.c gw_run_reset): touches made while the old run ended are not for the new one
+void user_run_reset(void) { pthread_mutex_lock(&lmu); lh = lt; pthread_mutex_unlock(&lmu); }
+#endif

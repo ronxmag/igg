@@ -40,8 +40,11 @@ SHIM(KERNEL32, OutputDebugStringW, 1) { char *s = g_w2u(ARG(0)); gw_log("ODS: %s
 SHIM(KERNEL32, ExitProcess, 1) { extern void (*gw_relaunch_hook)(void); extern int gw_relaunch_wanted;
   gw_log("ExitProcess(%u)%s", ARG(0), gw_relaunch_wanted && gw_relaunch_hook ? ", relaunching" : ""); fflush(LOG);
   if (gw_relaunch_wanted && gw_relaunch_hook) gw_relaunch_hook();
+  { extern void (*gw_exit_hook)(int, int); if (gw_exit_hook) gw_exit_hook((int)ARG(0), 0); }
   exit((int)ARG(0)); }
-SHIM(KERNEL32, TerminateProcess, 2) { gw_log("TerminateProcess(%x,%u)", ARG(0), ARG(1)); fflush(LOG); exit((int)ARG(1)); }
+SHIM(KERNEL32, TerminateProcess, 2) { gw_log("TerminateProcess(%x,%u)", ARG(0), ARG(1)); fflush(LOG);
+  { extern void (*gw_exit_hook)(int, int); if (gw_exit_hook) gw_exit_hook((int)ARG(1), 0); }
+  exit((int)ARG(1)); }
 SHIM(KERNEL32, FatalAppExitA, 2) { gw_log("FatalAppExitA: %s", (char *)P(ARG(1))); exit(6); }
 SHIM(KERNEL32, SetUnhandledExceptionFilter, 1) { u32 o = unhandled_filter; unhandled_filter = ARG(0); return o; }
 SHIM(KERNEL32, UnhandledExceptionFilter, 1) { gw_log("UnhandledExceptionFilter called"); dump_regs(); return 1; }
@@ -131,7 +134,7 @@ SHIM(KERNEL32, GlobalMemoryStatus, 1) {
   w32(p + 20, 0x60000000); w32(p + 24, 0x7FFE0000); w32(p + 28, 0x60000000); return 0;
 }
 typedef struct VReg { u32 base, size; struct VReg *next; } VReg;
-static VReg *vregs;
+static VReg *vregs, *views;
 SHIM(KERNEL32, VirtualAlloc, 4) {
   u32 a = ARG(0), sz = ARG(1);
   if (a) { for (VReg *r = vregs; r; r = r->next) if (a >= r->base && a < r->base + r->size) return a & ~0xfffu;
@@ -139,7 +142,11 @@ SHIM(KERNEL32, VirtualAlloc, 4) {
   u32 p = vm_alloc(sz, 0x10000); VReg *r = malloc(sizeof *r); r->base = p; r->size = (sz + 0xfff) & ~0xfffu; r->next = vregs; vregs = r;
   return p;
 }
-SHIM(KERNEL32, VirtualFree, 3) { return 1; }
+SHIM(KERNEL32, VirtualFree, 3) {   // MEM_RELEASE (0x8000) of a whole VirtualAlloc region gives it back; MEM_DECOMMIT keeps it
+  u32 a = ARG(0);
+  if (ARG(2) & 0x8000) for (VReg **pp = &vregs; *pp; pp = &(*pp)->next) if ((*pp)->base == a) { VReg *r = *pp; *pp = r->next; vm_free(r->base, r->size); free(r); break; }
+  return 1;
+}
 SHIM(KERNEL32, VirtualProtect, 4) { if (ARG(2) & 0xF0) gw_flush_code(ARG(0), ARG(1)); if (ARG(3)) w32(ARG(3), 4); return 1; }
 SHIM(KERNEL32, VirtualQuery, 3) {
   u32 a = ARG(0), p = ARG(1); Module *mm = NULL;
@@ -429,6 +436,7 @@ static u32 open_file_(const char *gp, u32 access, u32 disp);
 static u32 open_file(const char *gp, u32 access, u32 disp) { uint64_t t = mono_ns(); u32 r = open_file_(gp, access, disp); g_sc.opens++; g_sc.open_ns += mono_ns() - t; return r; }
 static u32 open_file_(const char *gp, u32 access, u32 disp) {
   int wr = (access & 0x40000000u) || disp == 1 || disp == 2 || disp == 5;
+  { extern void setsync_on_open(const char *gp, int wr); setsync_on_open(gp, wr); }   // SETTINGS-SYNC
   char *hp = map_path(gp, 0); struct stat st; int ex = stat(hp, &st) == 0;
   if (ex && S_ISDIR(st.st_mode)) { u32 h = h_new(H_FILE); h_get(h)->path = hp; h_get(h)->v3 = 3; return h; }
   if (wr) {
@@ -458,9 +466,17 @@ static u32 open_file_(const char *gp, u32 access, u32 disp) {
 }
 SHIM(KERNEL32, CreateFileA, 7) { return open_file((char *)P(ARG(0)), ARG(1), ARG(4)); }
 SHIM(KERNEL32, CreateFileW, 7) { char *s = g_w2u(ARG(0)); u32 r = open_file(s, ARG(1), ARG(4)); free(s); return r; }
+// The strip for scrolling notices (DynamicText.xml) takes every click in its box, even with no notice in it. When the game is 720 high
+// (2560x1440 and 4K at the automatic size) that box lies over the top half of the map window's World and close buttons. The notice
+// stays; only "stop while the mouse is over it" goes. Changed in the game's copy as it is read; the client file is untouched.
+static void notice_strip(const char *path, u8 *b, ssize_t n) {
+  static const char F[] = "DynamicText.xml", K[] = "CanHovered=\"1\""; size_t l = path ? strlen(path) : 0; const size_t f = sizeof F - 1, k = sizeof K - 1;
+  if (l < f || strcasecmp(path + l - f, F)) return;
+  for (u8 *e = b + n; b + k <= e && (b = memmem(b, e - b, K, k)); b += k) { b[k - 2] = '0'; gw_log("notice strip: clicks pass through"); }
+}
 SHIM(KERNEL32, ReadFile, 5) {
   Handle *h = h_get(ARG(0)); if (!h || h->fd < 0) { if (ARG(3)) w32(ARG(3), 0); set_last_error(6); return 0; }
-  uint64_t t = mono_ns(); ssize_t n = read(h->fd, P(ARG(1)), ARG(2)); if (n < 0) n = 0; g_sc.read_ns += mono_ns() - t; g_sc.read_b += n; g_sc.reads++; if (ARG(3)) w32(ARG(3), (u32)n); return 1;
+  uint64_t t = mono_ns(); ssize_t n = read(h->fd, P(ARG(1)), ARG(2)); if (n < 0) n = 0; g_sc.read_ns += mono_ns() - t; g_sc.read_b += n; g_sc.reads++; notice_strip(h->path, P(ARG(1)), n); if (ARG(3)) w32(ARG(3), (u32)n); return 1;
 }
 SHIM(KERNEL32, WriteFile, 5) {
   Handle *h = h_get(ARG(0)); u32 n = ARG(2);
@@ -569,6 +585,9 @@ SHIM(KERNEL32, FindFirstFileA, 2) { return find_first((char *)P(ARG(0)), ARG(1),
 SHIM(KERNEL32, FindFirstFileW, 2) { char *s = g_w2u(ARG(0)); u32 r = find_first(s, ARG(1), 1); free(s); return r; }
 SHIM(KERNEL32, FindNextFileA, 2) { Handle *h = h_get(ARG(0)); if (!h || !h->p) return 0; if (!find_next(h->p, ARG(1), 0)) { set_last_error(18); return 0; } return 1; }
 SHIM(KERNEL32, FindNextFileW, 2) { Handle *h = h_get(ARG(0)); if (!h || !h->p) return 0; if (!find_next(h->p, ARG(1), 1)) { set_last_error(18); return 0; } return 1; }
+#ifdef GW_RUN_RESET
+void k32_find_free(void *p) { FindState *fs = p; if (fs->d) closedir(fs->d); free(fs); }   // iOS restart (core.c gw_run_reset)
+#endif
 SHIM(KERNEL32, FindClose, 1) { Handle *h = h_get(ARG(0)); if (h && h->p) { FindState *fs = h->p; closedir(fs->d); free(fs); h->p = NULL; } h_close(ARG(0)); return 1; }
 static u32 mk_mapping(u32 hf, u32 szlo) {
   Handle *f = h_get(hf); if (!f || f->fd < 0) { gw_log("CreateFileMapping on non-file %x", hf); set_last_error(6); return 0; }
@@ -581,15 +600,20 @@ SHIM(KERNEL32, CreateFileMappingW, 6) { return mk_mapping(ARG(0), ARG(4)); }
 SHIM(KERNEL32, MapViewOfFile, 5) {
   Handle *m = h_get(ARG(0)); if (!m || m->type != H_MAPPING) { set_last_error(6); return 0; }
   u32 off = ARG(3), n = ARG(4) ? ARG(4) : m->v1 - off;
-  u32 p = vm_alloc(n + 1, 0x10000); pread(m->fd, P(p), n, off); return p;
+  u32 p = vm_alloc(n + 1, 0x10000); pread(m->fd, P(p), n, off);
+  VReg *r = malloc(sizeof *r); r->base = p; r->size = n + 1; r->next = views; views = r;   // UnmapViewOfFile gives it back
+  return p;
 }
 
 
-SHIM(KERNEL32, UnmapViewOfFile, 1) { return 1; }
+SHIM(KERNEL32, UnmapViewOfFile, 1) {   // views are private copies (pread), so nothing to write back
+  for (VReg **pp = &views; *pp; pp = &(*pp)->next) if ((*pp)->base == ARG(0)) { VReg *r = *pp; *pp = r->next; vm_free(r->base, r->size); free(r); break; }
+  return 1;
+}
 // System > Reload (2026-11-26): the game starts a new copy of its own exe (CreateProcessA with ...\\GodsWar.exe) and exits.
 // When the app shell has a relaunch hook (gwplay), that is accepted: the copy is started by the hook at ExitProcess.
 // Any other process is still refused.
-void (*gw_relaunch_hook)(void); int gw_relaunch_wanted;
+GW_KEEP void (*gw_relaunch_hook)(void); int gw_relaunch_wanted;
 SHIM(KERNEL32, CreateProcessA, 10) {
   const char *app = ARG(0) ? (char *)P(ARG(0)) : "", *cmd = ARG(1) ? (char *)P(ARG(1)) : "";
   if (gw_relaunch_hook && (strcasestr(app, "GodsWar.exe") || strcasestr(cmd, "GodsWar.exe"))) {
@@ -607,9 +631,77 @@ SHIM(KERNEL32, CreatePipe, 4) { return 0; }
 SHIM(KERNEL32, PeekNamedPipe, 6) { return 0; }
 
 // ---------- profile (ini) ----------
-static int ini_get(const char *file, const char *sec, const char *key, char *out, size_t n) {
+// Windows reads UTF-16 ini files too, and 188 of the client's are (Status.ini: which mount a riding status shows, status
+// effects, icons and notes; Skill.ini: talent values). They are decoded to UTF-8 once and kept until the file changes.
+// Plain files take the old path below, unchanged. The game imports no ini writer, so nothing is ever written back.
+static void ini_ansi(char *v, size_t n) {   // UTF-8 -> the game's code page, for the A calls
+  int plain = 1; for (char *q = v; *q; q++) if (*q & 0x80) plain = 0; if (plain) return;
+  size_t z = strlen(v) + 1; u16 *w = malloc(z * 2); int k = mb2wc(65001, (u8 *)v, (int)z, w, (int)z); char *o = malloc(z * 2); int m = wc2mb(0, w, k, (u8 *)o, (int)z * 2);
+  if (m > 0) { o[m - 1] = 0; snprintf(v, n, "%s", o); } free(w); free(o);
+}
+static char *ini_path(const char *file) {
   char path[1100]; if (!strchr(file, '\\') && !strchr(file, '/')) snprintf(path, sizeof path, "C:\\WINDOWS\\%s", file); else snprintf(path, sizeof path, "%s", file);
-  char *hp = map_path(path, 0); FILE *f = fopen(hp, "rb"); free(hp); if (!f) return 0;
+  return map_path(path, 0);
+}
+static const char *ini_utf16(const char *hp) {   // the text as UTF-8, or NULL = not a UTF-16 file
+  static struct { char *path, *text; struct stat st; u32 used; } c[4]; static u32 tick; struct stat st;
+  if (stat(hp, &st)) return NULL;
+  int k = 0; for (int i = 0; i < 4; i++) { if (c[i].path && !strcmp(c[i].path, hp)) { k = i; break; } if (c[i].used < c[k].used) k = i; }
+  c[k].used = ++tick;
+  if (c[k].path && !strcmp(c[k].path, hp) && c[k].st.st_size == st.st_size && c[k].st.st_ino == st.st_ino && !memcmp(&c[k].st.st_mtimespec, &st.st_mtimespec, sizeof st.st_mtimespec)) return c[k].text;
+  free(c[k].path); free(c[k].text); c[k].path = strdup(hp); c[k].text = NULL; c[k].st = st;
+  FILE *f = fopen(hp, "rb"); if (!f) return NULL;
+  size_t n = (size_t)st.st_size; u8 *b = malloc(n + 2); n = fread(b, 1, n, f); fclose(f);
+  int be = n >= 2 && b[0] == 0xfe && b[1] == 0xff, bom = be || (n >= 2 && b[0] == 0xff && b[1] == 0xfe);
+  if (!bom && !(n >= 4 && !(n & 1) && b[0] && !b[1] && b[2] && !b[3])) { free(b); return NULL; }   // no mark: two Latin letters in UTF-16LE
+  n &= ~(size_t)1; if (be) for (size_t i = 0; i < n; i += 2) { u8 t = b[i]; b[i] = b[i + 1]; b[i + 1] = t; }
+  int skip = bom ? 2 : 0, w = (int)(n - skip) / 2; char *t = malloc((size_t)w * 4 + 5); int m = w ? wc2mb(65001, (u16 *)(b + skip), w, (u8 *)t, w * 4 + 4) : 0;
+  t[m] = 0; free(b); return c[k].text = t;
+}
+static char *ini_line(const char **p, char *line, size_t n) {   // next line without blanks at both ends, NULL at the end
+  if (!**p) return NULL; const char *a = *p, *e = strpbrk(a, "\r\n"); if (!e) e = a + strlen(a); *p = e; while (**p == '\r' || **p == '\n') ++*p;
+  while (a < e && (*a == ' ' || *a == '\t')) a++; while (e > a && (e[-1] == ' ' || e[-1] == '\t')) e--;
+  size_t l = (size_t)(e - a) < n - 1 ? (size_t)(e - a) : n - 1; memcpy(line, a, l); line[l] = 0; return line;
+}
+static int ini_section(const char **p, const char *sec) {   // moves p behind [sec]; the first one counts, as on Windows
+  char l[2048]; while (ini_line(p, l, sizeof l)) if (*l == '[') { char *c = strchr(l, ']'); if (c) *c = 0; if (!strcasecmp(l + 1, sec)) return 1; } return 0;
+}
+static char *ini_split(char *l) {   // "key = value" -> key in l, value returned
+  char *v = strchr(l, '='); if (!v) return NULL; char *k = v; *v++ = 0; while (k > l && (k[-1] == ' ' || k[-1] == '\t')) *--k = 0; while (*v == ' ' || *v == '\t') v++; return v;
+}
+static int ini_find(const char *p, const char *sec, const char *key, char *out, size_t n) {
+  char l[2048]; if (!ini_section(&p, sec)) return 0;
+  while (ini_line(&p, l, sizeof l) && *l != '[') { char *v = *l == ';' ? NULL : ini_split(l); if (!v || strcasecmp(l, key)) continue;
+    size_t z = strlen(v); if (z > 1 && (*v == '"' || *v == '\'') && v[z - 1] == *v) { v[z - 1] = 0; v++; } snprintf(out, n, "%s", v); return 1; }
+  return 0;
+}
+// Lists for the A calls, NUL between the entries and two at the end: what 0 = section names, 1 = keys of sec, 2 = its lines.
+static u32 ini_list(const char *file, const char *sec, int what, u32 dst, u32 n) {
+  if (!dst || n < 2) return 0; w8(dst, 0); w8(dst + 1, 0);
+  char *hp = ini_path(file), *own = NULL; const char *p = ini_utf16(hp); int utf = p != NULL;
+  if (!utf) { FILE *f = fopen(hp, "rb"); if (f) { struct stat st; fstat(fileno(f), &st); own = malloc((size_t)st.st_size + 1); own[fread(own, 1, (size_t)st.st_size, f)] = 0; fclose(f); p = own; } }
+  free(hp); if (!p || (what && !ini_section(&p, sec))) { free(own); return 0; }
+  char l[2048], o[4200]; u32 k = 0;
+  while (ini_line(&p, l, sizeof l)) {
+    if (*l == '[') { if (what) break; char *c = strchr(l, ']'); if (c) *c = 0; memmove(l, l + 1, strlen(l)); }
+    else if (!what || !*l || *l == ';') continue;
+    else { char *v = ini_split(l); if (what == 2 && v) { snprintf(o, sizeof o, "%s=%s", l, v); snprintf(l, sizeof l, "%s", o); } else if (what == 1 && !v) continue; }
+    if (utf) ini_ansi(l, sizeof l);
+    u32 z = (u32)strlen(l) + 1; if (k + z + 1 > n) { if (k < n - 2) memcpy(P(dst + k), l, n - 2 - k);   // (an exact fit before this line leaves no room at all)
+      w8(dst + n - 2, 0); w8(dst + n - 1, 0); free(own); return n - 2; }
+    memcpy(P(dst + k), l, z); k += z; w8(dst + k, 0);
+  }
+  free(own); return k;
+}
+// GW_INILOG=1: every read with its value, "16" = from a UTF-16 file (empty before this fix), and the running time spent.
+static uint64_t ini_t0(void) { static int on = -1; if (on < 0) on = getenv("GW_INILOG") != NULL; if (!on) return 0; struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000 + (uint64_t)t.tv_nsec / 1000; }
+static void ini_log(uint64_t t0, int utf, const char *file, const char *sec, const char *key, const char *v) {
+  static uint64_t us; static u32 n; if (!t0) return; us += ini_t0() - t0; gw_log("INI %u %lluus %s %s [%s] %s = %s", ++n, (unsigned long long)us, utf ? "16" : "8", file, sec ? sec : "", key ? key : "*", v);
+}
+static int ini_was_utf16;   // the last ini_get read a UTF-16 file: its value is UTF-8
+static int ini_get(const char *file, const char *sec, const char *key, char *out, size_t n) {
+  char *hp = ini_path(file); const char *u = ini_utf16(hp); ini_was_utf16 = u != NULL; if (u) { free(hp); return ini_find(u, sec, key, out, n); }
+  FILE *f = fopen(hp, "rb"); free(hp); if (!f) return 0;
   char line[2048]; int in = 0, found = 0;
   while (fgets(line, sizeof line, f)) {
     char *s = line; while (*s == ' ' || *s == '\t') s++;
@@ -620,24 +712,37 @@ static int ini_get(const char *file, const char *sec, const char *key, char *out
   }
   fclose(f); return found;
 }
-SHIM(KERNEL32, GetPrivateProfileStringA, 6) {
+SHIM(KERNEL32, GetPrivateProfileStringA, 6) { uint64_t t0 = ini_t0();
   char v[2048]; const char *def = ARG(2) ? (char *)P(ARG(2)) : "";
-  if (!ARG(0) || !ARG(1)) { if (ARG(4)) w8(ARG(3), 0); return 0; }
+  if (!ARG(5)) { if (ARG(4)) w8(ARG(3), 0); return 0; }
+  if (!ARG(0) || !ARG(1)) { if (ARG(4) == 1) w8(ARG(3), 0); return ini_list((char *)P(ARG(5)), ARG(0) ? (char *)P(ARG(0)) : NULL, ARG(0) ? 1 : 0, ARG(3), ARG(4)); }
   if (!ini_get((char *)P(ARG(5)), (char *)P(ARG(0)), (char *)P(ARG(1)), v, sizeof v)) snprintf(v, sizeof v, "%s", def);
+  else if (ini_was_utf16) ini_ansi(v, sizeof v);
+  ini_log(t0, ini_was_utf16, (char *)P(ARG(5)), (char *)P(ARG(0)), (char *)P(ARG(1)), v);
   u32 n = ARG(4); if (!n) return 0; snprintf((char *)P(ARG(3)), n, "%s", v); return strlen((char *)P(ARG(3)));
 }
-SHIM(KERNEL32, GetPrivateProfileStringW, 6) {
+SHIM(KERNEL32, GetPrivateProfileStringW, 6) { uint64_t t0 = ini_t0();
   char v[2048]; char *sec = g_w2u(ARG(0)), *key = g_w2u(ARG(1)), *def = g_w2u(ARG(2)), *file = g_w2u(ARG(5));
   if (!sec || !key || !ini_get(file, sec, key, v, sizeof v)) snprintf(v, sizeof v, "%s", def ? def : "");
+  ini_log(t0, ini_was_utf16, file ? file : "", sec, key, v);
   free(sec); free(key); free(def); free(file); if (!ARG(4)) return 0; return u2w(v, ARG(3), ARG(4)) - 1;
 }
 SHIM(KERNEL32, GetPrivateProfileIntA, 4) { char v[256]; if (!ini_get((char *)P(ARG(3)), (char *)P(ARG(0)), (char *)P(ARG(1)), v, sizeof v)) return ARG(2); return (u32)atoi(v); }
-SHIM(KERNEL32, GetPrivateProfileSectionA, 4) { if (ARG(2) >= 2) { w8(ARG(1), 0); w8(ARG(1) + 1, 0); } return 0; }
+SHIM(KERNEL32, GetPrivateProfileSectionA, 4) { if (!ARG(0) || !ARG(3)) return 0; uint64_t t0 = ini_t0(); u32 k = ini_list((char *)P(ARG(3)), (char *)P(ARG(0)), 2, ARG(1), ARG(2)); ini_log(t0, 1, (char *)P(ARG(3)), (char *)P(ARG(0)), NULL, k ? (char *)P(ARG(1)) : ""); return k; }
 SHIM(KERNEL32, WritePrivateProfileStringA, 4) { return 1; }
 
 // ---------- SEH ----------
-// EXCEPTION_RECORD and CONTEXT are built on the guest stack; handlers are called through gcall.
+// EXCEPTION_RECORD and CONTEXT are built on the guest stack; handlers are called through gcall, on a guest stack that
+// starts below them (a deep handler, such as MSVC's catch path running destructors, must not overwrite them).
+// Like ntdll's RtlpExecuteHandler, each handler call runs with a dispatcher registration frame of our own on top of the
+// chain (its handler returns ExceptionContinueSearch). MSVC's _UnwindNestedFrames depends on it (AOT stage 6): it saves
+// fs:[0], RtlUnwinds to the catching frame, re-links the saved frame above it, and _JumpToContinuation pops that frame.
+// Without ours, the saved frame is the catching frame itself and the re-link makes it point to itself.
 #define CTX_SIZE 0x2CC
+static u32 seh_stub;   // guest code: mov eax, 1 (ExceptionContinueSearch); ret
+static u32 seh_nt_handler(void) {
+  if (!seh_stub) { seh_stub = vm_alloc(0x1000, 0x1000); static const u8 c[] = {0xB8, 1, 0, 0, 0, 0xC3}; memcpy(P(seh_stub), c, sizeof c); }
+  return seh_stub; }
 static const int CTXREG[][2] = {{0x9C, UC_X86_REG_EDI}, {0xA0, UC_X86_REG_ESI}, {0xA4, UC_X86_REG_EBX}, {0xA8, UC_X86_REG_EDX}, {0xAC, UC_X86_REG_ECX},
   {0xB0, UC_X86_REG_EAX}, {0xB4, UC_X86_REG_EBP}, {0xB8, UC_X86_REG_EIP}, {0xC0, UC_X86_REG_EFLAGS}, {0xC4, UC_X86_REG_ESP}};
 SHIM(KERNEL32, RaiseException, 4) {
@@ -649,11 +754,13 @@ SHIM(KERNEL32, RaiseException, 4) {
   for (int i = 0; i < 10; i++) { u32 v; uc_reg_read(uc, CTXREG[i][1], &v); w32(ctx + CTXREG[i][0], v); }
   w32(ctx + 0xB8, ra); w32(ctx + 0xC4, g_esp + 4 + 16);
   gw_log("RaiseException code=%08x from %s", code, addr_sym(ra));
-  u32 frame = r32(tls_teb());
+  u32 frame = r32(tls_teb()), nt = ctx - 0x10, disp = ctx - 0x18, nth = seh_nt_handler();
+  { u32 v = ctx - 0x40; uc_reg_write(uc, UC_X86_REG_ESP, &v); }   // the handlers' stack: below the records
   while (frame != 0xFFFFFFFF && frame) {
     u32 handler = r32(frame + 4);
-    u32 disp = esp - 0x10;
+    w32(nt, r32(tls_teb())); w32(nt + 4, nth); w32(tls_teb(), nt);   // dispatcher frame on top while the handler runs
     u32 r = gcall(handler, 4, rec, frame, ctx, disp);
+    w32(tls_teb(), r32(nt));
     if (r == 0) {   // ExceptionContinueExecution
       for (int i = 0; i < 10; i++) { u32 v = r32(ctx + CTXREG[i][0]); uc_reg_write(uc, CTXREG[i][1], &v); }
       g_shim_jumped = 1; return 0;
@@ -670,11 +777,12 @@ SHIM(KERNEL32, RtlUnwind, 4) {
   if (!rec) { myrec = g_esp - 0x400; memset(P(myrec), 0, 0x50); w32(myrec, 0xC0000027); rec = myrec; }
   w32(rec + 4, r32(rec + 4) | 2);   // EXCEPTION_UNWINDING
   if (!target) w32(rec + 4, r32(rec + 4) | 4);
-  u32 frame = r32(tls_teb());
+  u32 frame = r32(tls_teb()); u32 ctx = g_esp - 0x800 - CTX_SIZE;
+  { u32 v = ctx - 0x140; uc_reg_write(uc, UC_X86_REG_ESP, &v); }   // the handlers' stack: below the context and dispatcher-context slots
   while (frame != 0xFFFFFFFF && frame && frame != target) {
-    u32 handler = r32(frame + 4); u32 ctx = g_esp - 0x800 - CTX_SIZE;
+    u32 handler = r32(frame + 4);
     memset(P(ctx), 0, CTX_SIZE);
-    gcall(handler, 4, rec, frame, ctx, g_esp - 0x900);
+    gcall(handler, 4, rec, frame, ctx, ctx - 0x100);
     frame = r32(frame); w32(tls_teb(), frame);
   }
   w32(tls_teb(), frame);

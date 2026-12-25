@@ -24,7 +24,12 @@ import (
 )
 
 // Version is this binary's own version. Bump it for every published launcher.
-const Version = "1.0.8"
+// 1.2.1 (client 1.5.27): the settings relay also syncs HotbarSet.xml (skill-bar layout); needs the player site that knows it.
+// 1.2.2 (22 Dec 2026): settings sync: an empty skill bar never replaces one with skills (either way); a failed login
+// pull no longer stops the session's uploads (the character list is fetched first); changes kept by the pull go up
+// straight away; a pull answer later than the login hold is not merged; requests carry a User-Agent.
+// 1.2.3 (23 Dec 2026): settings sync also carries the Game window's switches (Game.ini, the admin jo11); setsync_options.go.
+const Version = "1.2.4"
 
 // PublicKey is the raw Ed25519 public key (same trust root as gwupdate).
 // Both are set at build time: go build -ldflags "-X main.PublicKey=... -X main.DefaultManifestURL=..." (see build.sh).
@@ -106,6 +111,7 @@ type Config struct {
 	NoLaunch    bool
 	Engine      string // EngineWine (default) or EngineNative
 	ChannelURL  string // signed update channel for in-place patching ("" = DefaultChannelURL)
+	StatusURL   string // 1.1.0: multi-window answer of the player site ("" = DefaultStatusURL)
 	NoPatch     bool   // full zip only (testing)
 	HTTP        *http.Client
 	Logf        func(string, ...any)
@@ -461,6 +467,9 @@ func Update(c *Config) (string, error) {
 			os.Chmod(dest, 0o755)
 			st.LauncherVersion, st.LauncherSHA256, st.LauncherPath = lf.Version, strings.ToLower(lf.SHA256), dest
 			removeOldLaunchers(filepath.Dir(dest), dest)
+			if c.Platform == "mac" && c.DataDir == dataDir() { // the Wine app's pointer must not name the copy just removed
+				os.WriteFile(filepath.Join(c.DataDir, syncHelperPointer), []byte(dest+"\n"), 0o644)
+			}
 		}
 	}
 	if c.Engine == EngineNative && c.Platform == "mac" {
@@ -577,6 +586,9 @@ func (c *Config) patchFirst(cf File, st *State) {
 	if err := setUISet(st.ClientRoot, UINormal); err != nil { // the channel's file hashes are of the stock layouts
 		c.logf("could not put the interface back to normal before updating: %v", err)
 	}
+	if err := setAspect(st.ClientRoot, 0, 0); err != nil { // the channel hashes the stock exe; START writes it again
+		c.logf("could not put the picture aspect back before updating: %v", err)
+	}
 	got, err := c.PatchClient(st.ClientRoot, cur, cf.Release)
 	if err != nil {
 		c.logf("in-place update stopped (%v); downloading the full client instead", err)
@@ -638,11 +650,39 @@ func Launch(root, platform, engine string) error {
 		if engine == EngineNative {
 			app = NativeApp
 		}
-		return exec.Command("/usr/bin/open", filepath.Join(root, app)).Start()
+		args := []string{}
+		if engine != EngineNative { // SETTINGS-SYNC: the Wine app starts the settings relay (relay_launch.go)
+			for _, e := range syncHelperEnv() {
+				args = append(args, "--env", e)
+			}
+		}
+		return exec.Command("/usr/bin/open", append(args, filepath.Join(root, app))...).Start()
 	}
+	ensureSettingsRelay(dataDir(), root) // SETTINGS-SYNC: never stops the launch
 	cmd := exec.Command(filepath.Join(root, "GodsWar.exe"))
 	cmd.Dir = root
 	return cmd.Start()
+}
+
+// LaunchAnother starts one more game window. Mac: "open -n" (a plain open only brings the running app forward); the
+// Wine app takes --add-window (the next free window slot, no "already open" question); Native 0.7.2 gives each copy its
+// own run folder. Windows: GodsWar.exe again (the 2.51 exe has no single-instance lock).
+func LaunchAnother(root, platform, engine string) error {
+	if platform != "mac" {
+		return Launch(root, platform, engine)
+	}
+	return exec.Command("/usr/bin/open", anotherArgs(root, engine)...).Start()
+}
+
+func anotherArgs(root, engine string) []string {
+	if engine == EngineNative {
+		return []string{"-n", filepath.Join(root, NativeApp)}
+	}
+	args := []string{"-n"}
+	for _, e := range syncHelperEnv() { // SETTINGS-SYNC
+		args = append(args, "--env", e)
+	}
+	return append(args, filepath.Join(root, "GodsWar.app"), "--args", "--add-window")
 }
 
 // idleReader closes the body when no bytes arrive for d, so a stalled connection ends and resumes.

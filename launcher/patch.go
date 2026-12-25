@@ -28,7 +28,7 @@ import (
 	"strings"
 )
 
-const DefaultChannelURL = "https://YOUR-DOMAIN.example/updates/stable/"
+var DefaultChannelURL = "https://" + NewsHost + "/updates/stable/"
 
 const (
 	maxChanManifest = 2_000_000
