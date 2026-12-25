@@ -181,6 +181,8 @@ static u32 load_lib(const char *name) {
   Module *m = mod_find(name); if (m) return m->base;
   int k = hostdll_index(name); if (k >= 0) return PSEUDO_BASE + k * 0x10000;
   const char *b = strrchr(name, '\\'); b = b ? b + 1 : name;
+  // the Windows controller reader (client-tools/gwpad): this app reads controllers itself (pad_mac.m) and never runs that one
+  if (!strncasecmp(b, "gwpad", 5) || !strncasecmp(b, "SDL3", 4)) { gw_log("LoadLibrary(%s): not used here", name); set_last_error(126); return 0; }
   char nm[128]; snprintf(nm, sizeof nm, "%s", b); if (!strchr(nm, '.')) strcat(nm, ".dll");
   char *hp = map_path(nm, 0); FILE *f = fopen(hp, "rb"); free(hp);
   if (!f) { gw_log("LoadLibrary(%s): not found", name); set_last_error(126); return 0; }

@@ -39,6 +39,7 @@ static int font_of(const char *gp) {
 
 // ---- which letter is in which cell ----
 static u32 th_glyph(void) {   // edi = the font sheet object, esi = the letter's record (just rasterised and uploaded)
+  { extern void mw_idle(void); mw_idle(); }   // the drawing thread reads the cells and fonts
   u32 ft = 0, rec = 0; uc_reg_read(uc, UC_X86_REG_EDI, &ft); uc_reg_read(uc, UC_X86_REG_ESI, &rec);
   int lx, ly, sw, sh; void **slot = d3d_lastlock(&lx, &ly, &sw, &sh); int cell = (int)r32(ft + 0xafffd8), x = (int)r32(rec + 0xc), y = (int)r32(rec + 0x10);
   if (!slot || cell < 4 || cell > 512 || x < 0 || y < 0 || x + cell > sw || y + cell > sh) return 0;

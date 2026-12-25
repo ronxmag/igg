@@ -8,13 +8,16 @@
 #include "gw.h"
 #include <math.h>
 #include <strings.h>
+#include <errno.h>
+#include <sys/stat.h>
 
-static int g_mode = -1;   // 0 off, 1 host, 2 trace, 3 host with some guest exports, 4 compare maths host vs guest, 5 host only for the two image loaders (texture pack, hitex.c)
+static int fastx_wanted(void); static u32 FX_LoadMeshHierarchyFromXA(void);
+static int g_mode = -1;   // 0 off, 1 host, 2 trace, 3 host with some guest exports, 4 compare maths host vs guest, 5 host only for the two image loaders (texture pack, hitex.c) and the reading of plain models (fastx)
 static char g_guestlist[2048];
 static int mode(void) {
   if (g_mode < 0) {
     const char *e = getenv("GW_HOSTD3DX"); g_mode = !e || !*e || !strcmp(e, "0") ? 0 : !strcmp(e, "trace") ? 2 : !strcmp(e, "cmp") ? 4 : 1;
-    extern int hitex_wanted(void); if (!e && hitex_wanted()) g_mode = 5;
+    extern int hitex_wanted(void); if (!e && (hitex_wanted() || fastx_wanted())) g_mode = 5;
     const char *g = getenv("GW_HOSTD3DX_GUEST");
     if (g_mode == 1 && g && *g) { g_mode = 3; snprintf(g_guestlist, sizeof g_guestlist, ",%s,", g); }
   }
@@ -170,8 +173,10 @@ static void hexf(char *b, int *o, int cap, const char *tag, u32 p, int n) {   //
   for (int i = 0; i < n && *o < cap - 20; i++) *o += snprintf(b + *o, cap - *o, "%s%.6g", i ? " " : "", rf(p + 4 * i));
   *o += snprintf(b + *o, cap - *o, "]");
 }
+static void xcheck_run(u32 dev);   // d3dx_check.h, test only
 static u32 trace_call(int k) {
   u32 n = tnargs[k]; u32 a[16]; for (u32 i = 0; i < n; i++) a[i] = ARG(i);
+  if (k == T_D3DXLoadMeshHierarchyFromXA) xcheck_run(a[2]);
   unsigned long cnt = ++tcount[k]; int on = tr_on(tnames[k], cnt);
   char b[1500]; int o = snprintf(b, sizeof b, "d3dx[%lu] %s(", cnt, tnames[k]);
   for (u32 i = 0; i < n && o < 500; i++) o += snprintf(b + o, sizeof b - o, "%s%08x", i ? "," : "", a[i]);
@@ -299,7 +304,8 @@ static int fvf_size(u32 fvf);
 // back through the COM methods (vcall), so tools/skindump_diff.py can compare Microsoft's d3dx with ours field by field.
 static FILE *skd; static int skd_on = -1; static u32 skd_nv_skin[64], skd_nv[64]; static int skd_n;
 static int skd_open(void) { if (skd_on < 0) { const char *f = getenv("GW_HOSTD3DX_SKINDUMP"); skd_on = f && *f; if (skd_on) skd = fopen(f, "wb"); } return skd_on; }
-static void skd_rec(const char *tag, const void *p, u32 n) { char t[32] = {0}; snprintf(t, sizeof t, "%s", tag); fwrite(t, 1, 32, skd); fwrite(&n, 4, 1, skd); if (n) fwrite(p, 1, n, skd); fflush(skd); }
+static int xc_take(const char *tag, const void *p, u32 n);
+static void skd_rec(const char *tag, const void *p, u32 n) { if (xc_take(tag, p, n)) return; char t[32] = {0}; snprintf(t, sizeof t, "%s", tag); fwrite(t, 1, 32, skd); fwrite(&n, 4, 1, skd); if (n) fwrite(p, 1, n, skd); fflush(skd); }
 static void skd_u32(const char *tag, u32 v) { skd_rec(tag, &v, 4); }
 static void skd_guest(const char *tag, u32 p, u32 n) { skd_rec(tag, p ? P(p) : NULL, p ? n : 0); }
 static void skd_mesh(const char *tag, u32 mesh) {
@@ -2046,10 +2052,11 @@ static void actrl_vt(void) {
 }
 
 // ---------------- D3DXLoadMeshHierarchyFromX* ----------------
-typedef struct { XNode *root; u32 dev, opts, alloc; int err; double tps; XNode **mats; int nmats; } XLoad;
+typedef struct { XNode *root; u32 dev, opts, alloc; int err; double tps; XNode **mats; int nmats; int gm; } XLoad;   // gm: the mesh is Microsoft's own object (fast model loading, see fastx)
 static XNode *find_material(XLoad *L, const char *name) { for (int i = 0; i < L->nmats; i++) if (L->mats[i]->name && !strcmp(L->mats[i]->name, name)) return L->mats[i]; return NULL; }
 static u32 col255(float f) { if (f <= 0) return 0; if (f >= 1) return 255; return (u32)(f * 255.0f + 0.5f); }
 static void x_matrix(XNode *n, MX *m) { XR r = {n, 0}; for (int i = 0; i < 16; i++) (&m->m[0][0])[i] = xr_f(&r); }
+static u32 fastx_create; static int x_gm;   // D3DXCreateMeshFVF in the original DLL
 static u32 x_mesh(XLoad *L, XNode *mn, u32 frame, u32 *mclist_tail) {
   XR r = {mn, 0}; u32 npos = xr_u(&r); float *pos = malloc(12 * (npos ? npos : 1)); for (u32 i = 0; i < 3 * npos; i++) pos[i] = xr_f(&r);
   u32 nface = xr_u(&r); u32 *fcnt = malloc(4 * (nface ? nface : 1)); u32 *fidx = NULL; u32 nfi = 0, ntri = 0;
@@ -2091,35 +2098,40 @@ static u32 x_mesh(XLoad *L, XNode *mn, u32 frame, u32 *mclist_tail) {
     if (v == 0xFFFFFFFFu) { if (nv == capv) { capv *= 2; vpos = realloc(vpos, 4 * capv); vnrm = realloc(vnrm, 4 * capv); next = realloc(next, 4 * capv); }
       v = nv++; vpos[v] = p; vnrm[v] = n; next[v] = 0xFFFFFFFFu; next[prev] = v; }
     cv[c] = v; }
-  mesh_vt();
-  Mesh *m = mesh_new(L->dev, L->opts, fvf, nv, ntri);
-  u32 vb = buf_lock(m->vb);
-  for (u32 v = 0; v < nv; v++) { u32 o = vb + m->bpv * v, p = vpos[v]; wf(o, pos[3 * p]); wf(o + 4, pos[3 * p + 1]); wf(o + 8, pos[3 * p + 2]); o += 12;
+  Mesh *m = NULL; u32 gmesh, bpv, ib32, vb, ib, abuf, lk = 0;
+  if (L->gm) { lk = heap_alloc(16, 1); u32 r = gcall(fastx_create, 6, ntri, nv, L->opts, fvf, L->dev, lk); 
+    if (!r) { gmesh = r32(lk); bpv = vcall(gmesh, 8, 1); ib32 = vcall(gmesh, 9, 1) & 1; vb = ib = abuf = 0;
+      if (!(r = vcall(gmesh, 15, 3, 0, lk))) { vb = r32(lk); if (!(r = vcall(gmesh, 17, 3, 0, lk))) { ib = r32(lk); if (!(r = vcall(gmesh, 24, 3, 0, lk))) abuf = r32(lk); else vcall(gmesh, 18, 1); } if (r) vcall(gmesh, 16, 1); }
+      if (r) vcall(gmesh, 2, 1); }
+    if (r) { gw_log("fast models: no mesh %08x (faces %u, vertices %u)", r, ntri, nv); heap_free(lk); L->err = r; free(pos); free(fcnt); free(fidx); free(nrm); free(nfidx); free(uv); free(col); free(fattr); free(mats); free(vpos); free(vnrm); free(next); free(cv); return 0; } }
+  else { mesh_vt(); m = mesh_new(L->dev, L->opts, fvf, nv, ntri); gmesh = m->h.g; bpv = m->bpv; ib32 = mesh_ib32(m); abuf = m->ab; vb = buf_lock(m->vb); ib = 0; }
+  for (u32 v = 0; v < nv; v++) { u32 o = vb + bpv * v, p = vpos[v]; wf(o, pos[3 * p]); wf(o + 4, pos[3 * p + 1]); wf(o + 8, pos[3 * p + 2]); o += 12;
     if (nn) { u32 n = vnrm[v]; if (n < nnrm) { wf(o, nrm[3 * n]); wf(o + 4, nrm[3 * n + 1]); wf(o + 8, nrm[3 * n + 2]); } else { wf(o, 0); wf(o + 4, 0); wf(o + 8, 0); } o += 12; }
     if (vc) { w32(o, col[p]); o += 4; }
     if (uv) { wf(o, uv[2 * p]); wf(o + 4, uv[2 * p + 1]); o += 8; } }
-  hcall(m->vb, BUF_Unlock, 1);
-  u32 ib = buf_lock(m->ib), t = 0, c0 = 0;
+  if (m) { hcall(m->vb, BUF_Unlock, 1); ib = buf_lock(m->ib); }
+  u32 t = 0, c0 = 0;
   for (u32 f = 0; f < nface; f++) { u32 c = fcnt[f];
     for (u32 k = 1; k + 1 < c; k++) { u32 tri[3] = {cv[c0], cv[c0 + k], cv[c0 + k + 1]};
-      for (int j = 0; j < 3; j++) { if (mesh_ib32(m)) w32(ib + 4 * (3 * t + j), tri[j]); else w16(ib + 2 * (3 * t + j), (u16)tri[j]); }
-      w32(m->ab + 4 * t, fattr[f]); t++; }
+      for (int j = 0; j < 3; j++) { if (ib32) w32(ib + 4 * (3 * t + j), tri[j]); else w16(ib + 2 * (3 * t + j), (u16)tri[j]); }
+      w32(abuf + 4 * t, fattr[f]); t++; }
     c0 += c; }
-  hcall(m->ib, BUF_Unlock, 1);
   // adjacency, attribute sort (vertices kept), then hand it to the game's allocator
-  u32 adj = heap_alloc(12 * (ntri ? ntri : 1), 0); mesh_adjacency(m, adj);
-  mesh_optimize(m, m, 0x32000000, adj, adj, 0, NULL);
+  u32 adj = heap_alloc(12 * (ntri ? ntri : 1), 0);
+  if (m) { hcall(m->ib, BUF_Unlock, 1); mesh_adjacency(m, adj); mesh_optimize(m, m, 0x32000000, adj, adj, 0, NULL); }
+  else { vcall(gmesh, 25, 1); vcall(gmesh, 18, 1); vcall(gmesh, 16, 1); vcall(gmesh, 22, 3, 0, adj); vcall(gmesh, 27, 6, 0x32000000, adj, adj, 0, 0); heap_free(lk); }   // the original's own order and calls
   u32 nm = nmat ? nmat : 1; u32 gmat = heap_alloc(72 * nm, 1), geff = heap_alloc(12 * nm, 1); u32 *texs = calloc(nm, 4);
   for (u32 i = 0; i < nm; i++) { u32 g = gmat + 72 * i; XNode *mt = i < nmat ? mats[i] : NULL;
     if (!mt) { wf(g, 0.5f); wf(g + 4, 0.5f); wf(g + 8, 0.5f); wf(g + 12, 1); wf(g + 32, 0.5f); wf(g + 36, 0.5f); wf(g + 40, 0.5f); wf(g + 44, 1); continue; }
     XR q = {mt, 0}; float d[4]; for (int k = 0; k < 4; k++) d[k] = xr_f(&q); float pw = xr_f(&q), sp[3], em[3]; for (int k = 0; k < 3; k++) sp[k] = xr_f(&q); for (int k = 0; k < 3; k++) em[k] = xr_f(&q);
     for (int k = 0; k < 4; k++) wf(g + 4 * k, d[k]);
+    wf(g + 28, 1);   // Ambient alpha: 1, as the original writes it
     for (int k = 0; k < 3; k++) wf(g + 32 + 4 * k, sp[k]); wf(g + 44, 1); for (int k = 0; k < 3; k++) wf(g + 48 + 4 * k, em[k]); wf(g + 60, 1); wf(g + 64, pw);
     XNode *tf = xn_child(mt, "TextureFilename"); if (!tf) tf = xn_child(mt, "TextureFileName");
     if (tf && tf->nstr) { texs[i] = gstrdup(tf->str[0]); w32(g + 68, texs[i]); } }
   u32 gname = gstrdup(mn->name ? mn->name : ""), md = heap_alloc(8, 1), pp = heap_alloc(4, 1);
-  w32(md, 1); w32(md + 4, m->h.g);
-  if (dbg()) { gw_log("hd3dx CreateMeshContainer name=%s nmat=%u", mn->name ? mn->name : "", nm); dump_mesh("  in", m->h.g); log_adj(adj, ntri); }
+  w32(md, 1); w32(md + 4, gmesh);
+  if (dbg()) { gw_log("hd3dx CreateMeshContainer name=%s nmat=%u", mn->name ? mn->name : "", nm); dump_mesh("  in", gmesh); log_adj(adj, ntri); }
   // skin weights: file positions map to every vertex made from them (the position's own slot first, then its copies)
   u32 nbones = 0; for (int i = 0; i < mn->nkid; i++) if (mn->kid[i]->type && !strcmp(mn->kid[i]->type, "SkinWeights")) nbones++;
   Skin *sk = NULL;
@@ -2137,7 +2149,7 @@ static u32 x_mesh(XLoad *L, XNode *mn, u32 frame, u32 *mclist_tail) {
   u32 a[9] = {L->alloc, gname, md, gmat, geff, nm, adj, sk ? sk->h.g : 0, pp};
   u32 hr = gcall_n(r32(r32(L->alloc) + 4), 9, a);
   u32 mc = hr ? 0 : r32(pp);
-  hcall(m->h.g, RS_Release, 1); if (sk) hcall(sk->h.g, RS_Release, 1);
+  vcall(gmesh, 2, 1); if (sk) hcall(sk->h.g, RS_Release, 1);
   heap_free(gname); heap_free(md); heap_free(pp); heap_free(gmat); heap_free(geff); heap_free(adj); for (u32 i = 0; i < nm; i++) if (texs[i]) heap_free(texs[i]); free(texs);
   free(pos); free(fcnt); free(fidx); free(nrm); free(nfidx); free(uv); free(col); free(fattr); free(mats); free(vpos); free(vnrm); free(next); free(cv);
   if (hr) { gw_log("d3dx: CreateMeshContainer failed %08x", hr); L->err = hr; return 0; }
@@ -2203,6 +2215,9 @@ static void x_matrix_decompose(const float *mm, float *S, float *R, float *T) {
     else { double s2 = 2 * sqrt(1 + m[2][2] - m[0][0] - m[1][1]); q[0] = (m[0][2] + m[2][0]) / s2; q[1] = (m[1][2] + m[2][1]) / s2; q[2] = 0.25 * s2; q[3] = (m[0][1] - m[1][0]) / s2; } }
   for (int i = 0; i < 4; i++) R[i] = (float)q[i];
 }
+static void x_guest_decompose(const float *m, float *S, float *R, float *T) {   // fast models: the original's own D3DXMatrixDecompose
+  static u32 fn, b; if (!fn) { fn = guest_export(g_d3dxmod, "D3DXMatrixDecompose"); b = heap_alloc(128, 1); }
+  memcpy(P(b), m, 64); gcall(fn, 4, b + 64, b + 80, b + 96, b); memcpy(S, P(b + 64), 12); memcpy(R, P(b + 80), 16); memcpy(T, P(b + 96), 12); }
 static ASet *x_animset(XLoad *L, XNode *sn) {
   ASet *s = aset_new(sn->name, L->tps);
   for (int i = 0; i < sn->nkid; i++) { XNode *an = sn->kid[i]; if (!an->type || strcmp(an->type, "Animation")) continue;
@@ -2215,7 +2230,7 @@ static ASet *x_animset(XLoad *L, XNode *sn) {
         ks[j].t = t;
         if (type == 0) { ks[j].v[0] = v[1]; ks[j].v[1] = v[2]; ks[j].v[2] = v[3]; ks[j].v[3] = v[0]; }   // file order w,x,y,z
         else if (type == 1 || type == 2) memcpy(ks[j].v, v, 12);
-        else if (type == 4) { kr[j].t = kt[j].t = t; x_matrix_decompose(v, ks[j].v, kr[j].v, kt[j].v); for (int z = 0; z < 3; z++) kr[j].v[z] = -kr[j].v[z]; }   // sets keep the conjugate rotation
+        else if (type == 4) { kr[j].t = kt[j].t = t; if (L->gm) x_guest_decompose(v, ks[j].v, kr[j].v, kt[j].v); else x_matrix_decompose(v, ks[j].v, kr[j].v, kt[j].v); for (int z = 0; z < 3; z++) kr[j].v[z] = -kr[j].v[z]; }   // sets keep the conjugate rotation
         else gw_fatal("d3dx unimplemented AnimationKey type %u", type); }
       AKey *rk = type == 0 ? ks : type == 4 ? kr : NULL;   // keep consecutive rotation keys in one hemisphere, as the original does
       for (u32 j = 1; rk && j < nk; j++) { float d = rk[j - 1].v[0] * rk[j].v[0] + rk[j - 1].v[1] * rk[j].v[1] + rk[j - 1].v[2] * rk[j].v[2] + rk[j - 1].v[3] * rk[j].v[3];
@@ -2227,12 +2242,31 @@ static ASet *x_animset(XLoad *L, XNode *sn) {
   }
   return s;
 }
+// fast models: the animation as Microsoft's own keyframe sets and controller, filled with the keys our parser read
+static u32 fastx_anim(XLoad *L, XNode *root, u32 rootf, int nsets, u32 ppctrl) {
+  u32 mk = guest_export(g_d3dxmod, "D3DXCreateKeyframedAnimationSet"), mc = guest_export(g_d3dxmod, "D3DXCreateAnimationController"), pp = heap_alloc(8, 1); if (!mk || !mc) return E_NOTIMPL;
+  u32 r = gcall(mc, 5, x_count_named(rootf), nsets, 2, 30, pp); if (r) { heap_free(pp); return r; } u32 c = r32(pp);
+  u32 *l = NULL; int n = 0; x_collect_frames(rootf, &l, &n);
+  for (int pass = 0; pass < 2; pass++) for (int j = 0; j < n; j++) { int i = pass ? n - 1 - j : j; if (!*(char *)P(r32(l[i])) == !pass) continue; vcall(c, 7, 6, r32(l[i]), l[i] + 4, 0, 0, 0); }   // same order as x_register_outputs
+  free(l);
+  u32 first = 0;
+  for (int i = root->nkid - 1; i >= 0; i--) { XNode *k = root->kid[i]; if (!k->type || strcmp(k->type, "AnimationSet")) continue;
+    ASet *s = x_animset(L, k); u32 nm = gstrdup(s->name), tp[2]; memcpy(tp, &s->tps, 8);
+    r = gcall(mk, 8, nm, tp[0], tp[1], s->playback, s->na, 0, 0, pp); heap_free(nm); if (r) { hcall(s->h.g, RS_Release, 1); if (first) vcall(first, 2, 1); vcall(c, 2, 1); heap_free(pp); return r; } u32 set = r32(pp);
+    for (int j = s->na - 1; j >= 0; j--) { AAnim *a = &s->a[j]; u32 gs = heap_alloc(16 * a->ns + 4, 0), gr = heap_alloc(20 * a->nr + 4, 0), gt = heap_alloc(16 * a->nt + 4, 0), gn = gstrdup(a->name);
+      keys_out(a->s, a->ns, gs, 0); keys_out(a->r, a->nr, gr, 1); keys_out(a->t, a->nt, gt, 0);
+      r = vcall(set, 32, 9, gn, a->ns, a->nr, a->nt, gs, gr, gt, pp); heap_free(gs); heap_free(gr); heap_free(gt); heap_free(gn); if (r) { vcall(set, 2, 1); hcall(s->h.g, RS_Release, 1); if (first) vcall(first, 2, 1); vcall(c, 2, 1); heap_free(pp); return r; } }
+    vcall(c, 8, 2, set); if (!first) first = set; else vcall(set, 2, 1); hcall(s->h.g, RS_Release, 1); }
+  vcall(c, 16, 3, 0, first); vcall(first, 2, 1);
+  u32 d = heap_alloc(32, 1); w32(d, 0); wf(d + 4, 1); wf(d + 8, 1); w32(d + 24, 1); vcall(c, 23, 3, 0, d); heap_free(d);
+  w32(ppctrl, c); heap_free(pp); return 0;
+}
 static u32 x_load(const u8 *d, size_t n, const char *what, u32 opts, u32 dev, u32 alloc, u32 udl, u32 ppframe, u32 ppctrl) {
   if (udl) gw_log("d3dx: user data loader %08x ignored (%s)", udl, what);
   if (ppframe) w32(ppframe, 0); if (ppctrl) w32(ppctrl, 0);
   if (!ppframe || !alloc || !dev) return D3DERR_INVALIDCALL;
   XNode *root = x_parse(d, n); if (!root) return D3DXERR_INVALIDDATA;
-  XLoad L = {root, dev, opts, alloc, 0, 4800.0, NULL, 0};
+  XLoad L = {root, dev, opts, alloc, 0, 4800.0, NULL, 0, x_gm};
   for (int i = 0; i < root->nkid; i++) { XNode *k = root->kid[i]; if (!k->type) continue;
     if (!strcmp(k->type, "Material")) { L.mats = realloc(L.mats, sizeof(XNode *) * (L.nmats + 1)); L.mats[L.nmats++] = k; }
     else if (!strcmp(k->type, "AnimTicksPerSecond")) { XR q = {k, 0}; L.tps = xr_u(&q); } }
@@ -2246,7 +2280,8 @@ static u32 x_load(const u8 *d, size_t n, const char *what, u32 opts, u32 dev, u3
   if (L.err || !rootf) { xn_free(root); free(L.mats); gw_log("d3dx: loading %s failed (%08x)", what, L.err); return L.err ? (u32)L.err : D3DXERR_INVALIDDATA; }
   w32(ppframe, rootf);
   int nsets = 0; for (int i = 0; i < root->nkid; i++) if (root->kid[i]->type && !strcmp(root->kid[i]->type, "AnimationSet")) nsets++;
-  if (nsets && ppctrl) {
+  if (nsets && ppctrl && L.gm) { u32 r = fastx_anim(&L, root, rootf, nsets, ppctrl); if (r) { gw_log("fast models: no animation %08x (%s)", r, what); xn_free(root); free(L.mats); w32(ppframe, 0); return r; } }
+  else if (nsets && ppctrl) {
     ACtrl *c = actrl_new(x_count_named(rootf), nsets, 2, 30);
     x_register_outputs(c, rootf, c->h.g);
     for (int i = root->nkid - 1; i >= 0; i--) { XNode *k = root->kid[i]; if (!k->type || strcmp(k->type, "AnimationSet")) continue;   // last set in the file gets index 0
@@ -2258,6 +2293,44 @@ static u32 x_load(const u8 *d, size_t n, const char *what, u32 opts, u32 dev, u3
   xn_free(root); free(L.mats);
   return 0;
 }
+// ---------------- fast model loading (GW_FASTX) ----------------
+// Microsoft's loader reads a model's text through millions of small Windows calls (about 4 ms per file in translation),
+// which stops the picture when a crowd arrives. Here our parser reads the file; the mesh object, its adjacency and its attribute
+// sort are still Microsoft's own code. Only for models without bones or extra vertex data; the rest is left alone.
+static int xn_has(const XNode *n, const char *t) { if (n->type && !strcmp(n->type, t)) return 1; for (int i = 0; i < n->nkid; i++) if (xn_has(n->kid[i], t)) return 1; return 0; }
+static int xn_empty_mesh(XNode *n) { if (n->type && !strcmp(n->type, "Mesh")) { XR q = {n, 0}; u32 np = xr_u(&q); for (u32 i = 0; i < 3 * np; i++) xr_f(&q); if (!np || !xr_u(&q)) return 1; }
+  for (int i = 0; i < n->nkid; i++) if (xn_empty_mesh(n->kid[i])) return 1; return 0; }
+static int fastx_plain(XNode *r) { if (xn_empty_mesh(r)) return 0;
+  for (int i = 0; i < r->nkid; i++) if (r->kid[i]->type && !strcmp(r->kid[i]->type, "AnimationSet") && !xn_has(r->kid[i], "AnimationKey")) return 0;   // an empty set: four files
+  static const char *no[] = {"SkinWeights", "XSkinMeshHeader", "FVFData", "DeclData", "VertexDuplicationIndices", "EffectInstance"};
+  for (int i = 0; i < 6; i++) if (xn_has(r, no[i])) return 0; return 1; }
+#define FASTX_NO 0xFFFFFFFFu   // not ours: the original loads it
+static u32 fastx_load(const char *name, u32 opts, u32 dev, u32 alloc, u32 udl, u32 ppframe, u32 ppctrl) {
+  if (!fastx_create) fastx_create = guest_export(g_d3dxmod, "D3DXCreateMeshFVF"); if (!fastx_create || udl || !dev || !alloc || !ppframe) return FASTX_NO;
+  size_t n; u8 *d = read_whole(name, &n); if (!d) return FASTX_NO;
+  XNode *r = x_parse(d, n); u32 res = FASTX_NO; if (r) { int ok = fastx_plain(r); xn_free(r); if (ok) { x_gm = 1; res = x_load(d, n, name, opts, dev, alloc, udl, ppframe, ppctrl); x_gm = 0; } }
+  free(d); return res;
+}
+#include "fastx_ok.h"
+static int fastx_wanted(void) { static int on = -1; if (on < 0) { const char *e = getenv("GW_FASTX"); on = e ? atoi(e) : 1; } return on; }   // GW_FASTX=0: the original loads everything
+static int fastx_proven(const u8 *d, size_t n) { uint64_t h = fnv(d, n, 0xcbf29ce484222325ull); size_t a = 0, b = sizeof fastx_ok / sizeof *fastx_ok; while (a < b) { size_t m = (a + b) / 2; if (fastx_ok[m] == h) return 1; if (fastx_ok[m] < h) a = m + 1; else b = m; } return 0; }
+static u32 FX_LoadMeshHierarchyFromXA(void) {
+  u32 a[7]; for (int i = 0; i < 7; i++) a[i] = ARG(i); static u32 orig, nf, no; if (!orig) { orig = guest_export(g_d3dxmod, "D3DXLoadMeshHierarchyFromXA"); fastx_create = guest_export(g_d3dxmod, "D3DXCreateMeshFVF"); }
+  static int tr = -1; if (tr < 0) tr = getenv("GW_FASTX_TRACE") != NULL;   // tests: one line per model and who read it
+  // A file that is not there: the game counts up effect parts until one is missing, about 12 times per player, and the original sets up
+  // its whole parser (2 ms) before it looks. Same answer as the original: 88760389, both results 0. Checked with GW_XCHECK_LEFT.
+  if (a[0] && a[5] && a[6]) { char *hp = map_path((char *)P(a[0]), 0); struct stat st; int bad = stat(hp, &st), gone = bad && errno == ENOENT, empty = !bad && S_ISREG(st.st_mode) && !st.st_size; free(hp);
+    if (empty) { w32(a[5], 0); w32(a[6], 0); return 0x8876038Cu; }   // two effect files are 0 bytes long: the original's answer for them
+    if (gone) { static u32 ng; if (++ng == 1 || ng % 5000 == 0) gw_log("fast models: %u asked for that do not exist", ng); w32(a[5], 0); w32(a[6], 0); set_last_error(2); return 0x88760389u; } }
+  if (a[0] && a[1] == 0x220 && a[2] && a[3] && !a[4] && a[5] && fastx_create) { size_t n; u8 *d = read_whole((char *)P(a[0]), &n);
+    if (d && fastx_proven(d, n)) { if (tr) gw_log("fastx fast %s", (char *)P(a[0])); x_gm = 1; u32 r = x_load(d, n, (char *)P(a[0]), a[1], a[2], a[3], 0, a[5], a[6]); x_gm = 0; free(d);   // an error (no memory) goes back to the game as the original's would; a second try is not safe, the game has already been given frames
+      if (++nf == 1 || nf % 5000 == 0) gw_log("fast models: %u read here, %u by the original", nf, no); return r; }
+    free(d); }
+  if (tr) gw_log("fastx original %s", a[0] ? (char *)P(a[0]) : "?"); no++; return gcall_n(orig, 7, a);
+}
+#include "bones.h"
+#include "d3dx_check.h"
+static int xc_take(const char *tag, const void *p, u32 n) { if (!xc_cur) return 0; xc_add(tag, p, p ? n : 0); return 1; }
 SHIM(D3DX9_31, D3DXLoadMeshHierarchyFromXA, 7) {
   const char *name = (const char *)P(ARG(0)); size_t n; u8 *d = read_whole(name, &n);
   if (!d) { gw_log("d3dx: mesh file not found: %s", name); return 0x80070002u; }
@@ -2307,7 +2380,9 @@ static void d3dx_guard(Module *m) {   // host mode: prove the original DLL never
 u32 d3dx_export(Module *m, const char *name) {
   g_d3dxmod = m;
   if (g_mode == 1) d3dx_guard(m);
-  if (g_mode == 5 && strcmp(name, "D3DXCreateTextureFromFileExA") && strcmp(name, "D3DXCreateTextureFromFileInMemoryEx")) return 0;
+  if (g_mode == 5) { extern int hitex_wanted(void);
+    if (!strcmp(name, "D3DXLoadMeshHierarchyFromXA") && fastx_wanted()) { static int reg; if (!reg++) { shim_register("FASTX", "FX_LoadMeshHierarchyFromXA", 7, FX_LoadMeshHierarchyFromXA); shim_mark_co("FASTX", "FX_LoadMeshHierarchyFromXA"); } return thunk_for("FASTX", "FX_LoadMeshHierarchyFromXA"); }
+    if (!hitex_wanted() || (strcmp(name, "D3DXCreateTextureFromFileExA") && strcmp(name, "D3DXCreateTextureFromFileInMemoryEx"))) return 0; }
   if (g_mode == 2) {
     for (int k = 0; k < T_N; k++) if (!strcmp(name, tnames[k])) {
       char tn[100]; snprintf(tn, sizeof tn, "T_%s", name);

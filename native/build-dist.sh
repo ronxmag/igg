@@ -9,7 +9,7 @@
 # allow-jit on gwplay) when tools/notarise finds the admin's identity and profile.
 set -euo pipefail
 cd "$(dirname "$0")"
-VER="${GW_VER:-0.8.14}"; STAMP=$(date +%Y%m%d%H%M)
+VER="${GW_VER:-0.8.18}"; STAMP=$(date +%Y%m%d%H%M)
 SRCAPP="${GW_SRCAPP:?GW_SRCAPP = the Contents folder of a GodsWar.app that holds your client (Resources/Client)}"
 : "${GW_SERVER_IP:?GW_SERVER_IP = your login server}" "${GW_SITE:?GW_SITE = your website, e.g. play.example.com}" "${GW_UPDATE_PUBKEY:?GW_UPDATE_PUBKEY = the public key of tools/make-update-key.sh}"
 ./build-app.sh   # always: on 24 Dec 2026 an old build/gwplay was packed under a new version number and a fix was missing
@@ -17,6 +17,8 @@ grep -q dirty build/commit.txt && [ "${GW_DIRTY:-0}" != 1 ] && { echo "uncommitt
 OUT="dist/$VER"; rm -rf "$OUT"; mkdir -p "$OUT"; APP="$OUT/GodsWar Native.app"; M="$APP/Contents/MacOS"; R="$APP/Contents/Resources"
 mkdir -p "$M" "$R"
 cp build/gwplay "$M/gwplay"
+strip -S "$M/gwplay"   # drops only the debug notes: they name the folder this was built in (/Users/...). The code stays the same
+! strings - "$M/gwplay" | grep -q '/Users/' || { echo "the program still names a folder of this Mac: not packed"; exit 1; }
 # 0.8.1 (O62): gwupdate is built here for the app's minimum macOS (12.0) instead of copying the Wine app's (built for 13.0).
 MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}" bash gwupdate/build.sh "$M/gwupdate"
 cp -Rc "$SRCAPP/Resources/Client" "$R/Client"; find "$R/Client" -name .DS_Store -delete
@@ -27,6 +29,7 @@ GUARD="${GW_INIGUARD:-tools/check_ini_values.py}"; [ -f "$GUARD" ] || { echo "no
 FIXED=""; ! grep -qa "inibuf: long INI values have room" "$M/gwplay" || FIXED=--fixed
 python3 -I "$GUARD" "$R/Client" $FIXED || { echo "INI value too long: not packed"; exit 1; }
 echo "$VER.$STAMP" > "$R/app-version"
+bash tools/fastx_check.sh "$R/Client"   # FASTX-NEW: right but slow models, see tools/fastx_rebuild.sh
 mkdir -p "$R/Licences"; cp licences/README.txt licences/GPL-2.0.txt "$R/Licences/" || exit 1   # GPL-2 (unicorn): the text and where the source is; the app menu opens README.txt
 [ "${GW_NOHITEX:-0}" = 1 ] || cp dist/hitex/hitex.txt "$R/hitex.txt"   # build-hitex.sh; GW_NOHITEX=1: an app without the sharp interface pictures
 cat > "$M/GodsWar Native" <<'SH'

@@ -227,7 +227,7 @@ static void input_load(void) {
     const char *rest = line + off;
     if (!strcmp(e->cmd, "typefile")) { FILE *g = fopen(rest, "r"); if (!g) { gw_log("GW_INPUT: cannot open %s", rest); continue; }
       if (!fgets(e->text, sizeof e->text, g)) e->text[0] = 0; fclose(g); char *q = strpbrk(e->text, "\r\n"); if (q) *q = 0; strcpy(e->cmd, "type"); e->x = 1; }  // x=1: secret, not logged
-    else if (!strcmp(e->cmd, "type") || !strcmp(e->cmd, "shot") || !strcmp(e->cmd, "log")) snprintf(e->text, sizeof e->text, "%s", rest);
+    else if (!strcmp(e->cmd, "type") || !strcmp(e->cmd, "shot") || !strcmp(e->cmd, "log") || !strcmp(e->cmd, "pad")) snprintf(e->text, sizeof e->text, "%s", rest);
     else sscanf(rest, "%d %d", &e->x, &e->y);
     nev++;
   }
@@ -266,15 +266,24 @@ static void ctl_poll(void) {
     e->frame = g_present_frames + d; const char *rest = line + off;
     if (!strcmp(e->cmd, "typefile")) { FILE *g = fopen(rest, "r"); if (!g) continue;
       if (!fgets(e->text, sizeof e->text, g)) e->text[0] = 0; fclose(g); char *q = strpbrk(e->text, "\r\n"); if (q) *q = 0; strcpy(e->cmd, "type"); e->x = 1; }
-    else if (!strcmp(e->cmd, "type") || !strcmp(e->cmd, "shot") || !strcmp(e->cmd, "log")) snprintf(e->text, sizeof e->text, "%s", rest);
+    else if (!strcmp(e->cmd, "type") || !strcmp(e->cmd, "shot") || !strcmp(e->cmd, "log") || !strcmp(e->cmd, "pad")) snprintf(e->text, sizeof e->text, "%s", rest);
     else sscanf(rest, "%d %d", &e->x, &e->y);
     nev++;
   }
   fclose(f); unlink(tmp); gw_log("GW_CTL: queue now %d events (frame %d)", nev - evi, g_present_frames);
 }
 static int appclose_pending;   // scripted "appclose": exit once the asked-for save ran (host/setsync.c)
+// pad TYPE BUTTONS LT RT LX LY RX RY : a make-believe controller (buttons in hex, camera/gwpad.c), held until the next line. "pad 0" unplugs it
+static struct { u32 seq, btn; short s[4]; u8 lt, rt, type, z; } fpad;
+void (*gw_pad_reader)(void *);      // host/pad_mac.m: a real controller, set by the app shell
+// only a program with the controller part has the block: its frame hook (0x4D7320) goes into the section behind the program
+static u32 *pad_block(void) { static int has = -1; if (has < 0) { u32 to = 0x4d7325 + r32(0x4d7321); has = r8(0x4d7320) == 0xe8 && to >= 0x15df000 && to < 0x15e3000; } return has ? P(0x15de870) : NULL; }
+int gw_pad_part(void) { return g_present_frames > 0 && pad_block() != NULL; }   // for the phone shell: the running program has the controller part
+static void fakepad(const char *t) { int ty = 0, l = 0, r = 0, s[4] = {0}; u32 b = 0; sscanf(t, "%d %x %d %d %d %d %d %d", &ty, &b, &l, &r, s, s + 1, s + 2, s + 3);
+  fpad.btn = b; fpad.lt = l; fpad.rt = r; fpad.type = ty; for (int i = 0; i < 4; i++) fpad.s[i] = s[i]; if (!ty && pad_block()) memset(pad_block(), 0, sizeof fpad); }
 static void inject_due(void) {
   if (nev < 0) input_load();
+  if (fpad.type && pad_block()) { fpad.seq++; memcpy(pad_block(), &fpad, sizeof fpad); } else if (gw_pad_reader && pad_block()) gw_pad_reader(pad_block());
   ctl_poll();
   while (evi < nev && evs[evi].frame <= g_present_frames) {
     InEv *e = &evs[evi++]; const char *c = e->cmd;
@@ -286,6 +295,9 @@ static void inject_due(void) {
     else if (!strcmp(c, "rup")) { keystate[2] = 0; mouse_msg(0x205, e->x, e->y); }
     else if (!strcmp(c, "type")) { for (const char *p = e->text; *p; p++) key_event(vk_of((u8)*p), (u8)*p); }
     else if (!strcmp(c, "key")) { int ch = (e->x == 8 || e->x == 9 || e->x == 13 || e->x == 27) ? e->x : 0; key_event(e->x, ch); }
+    else if (!strcmp(c, "kdown")) { keystate[e->x & 255] = 0x80; post_msg(g_hwnd_main, 0x100, e->x, 1 | (e->x | 0x10) << 16); }   // a key held down until kup
+    else if (!strcmp(c, "kup")) { keystate[e->x & 255] = 0; post_msg(g_hwnd_main, 0x101, e->x, 0xC0000001u | (e->x | 0x10) << 16); }
+    else if (!strcmp(c, "pad")) fakepad(e->text);
     else if (!strcmp(c, "shot")) d3d_request_shot(e->text);
     else if (!strcmp(c, "peek")) { u32 p = r32(0x1575eac);  // main player's rank state (rank-display test)
       if (p) gw_log("PEEK main=%08x wr=%u ar=%u weff=%u aeff=%u wscore=%d ascore=%d caps a=%u w=%u magic=%02x%02x",
@@ -293,9 +305,16 @@ static void inject_due(void) {
         M[p + 0x9a1], M[p + 0x9a2], M[p + 0x9a3], M[p + 0x9a4]); if (p) gw_log("PEEK ids c=%u 248=%u state=%u", r32(p + 0xc), r32(p + 0x248), r32(0x1575f4c));
       const char *sv = getenv("GW_PEEK_FIND"); if (p && sv) { u32 v = (u32)atoi(sv);
         for (u32 o = 0; o < 0x23a68; o += 4) if (r32(p + o) == v) gw_log("PEEK find %u at +0x%x", v, o); } }
+    else if (!strcmp(c, "pos")) { u32 p = r32(0x1575eac), m = 0x15a47f0; float f[2], t[2]; if (p) { memcpy(f, P(p + 0x280), 4); memcpy(f + 1, P(p + 0x288), 4); memcpy(t, P(m + 0xf0), 4); memcpy(t + 1, P(m + 0xf8), 4);   // where the character is, what it does, where it is told to go (play tests)
+      gw_log("POS %.2f %.2f state %u to %.2f %.2f auto %d attack %d mouse %u,%u", f[0], f[1], r32(p + 0x14), t[0], t[1], M[m + 0x29], M[m + 0x11c], r32(0x1567e78), r32(0x1567e7c)); } }
+    else if (!strcmp(c, "near")) { u32 p = r32(0x1575eac), l = r32(0x15a47f0 + 0x64), v = r32(0x1576168); float a[3], q[3]; if (p && l && v) { memcpy(q, P(p + 0x280), 12); float g[6]; memcpy(g, P(v + 0x2c), sizeof g);   // the camera and what stands within 12 of the character
+      gw_log("NEAR me %.2f %.2f %.2f eye %.2f %.2f %.2f at %.2f %.2f %.2f fov %.3f", q[0], q[1], q[2], g[0], g[1], g[2], g[3], g[4], g[5], *(float *)P(v + 0xa0));
+      int i = 0; for (u32 n = r32(l); n != l && i < 2000; n = r32(n), i++) { u32 o = r32(n + 8); if (!o) continue; memcpy(a, P(o + 0x280), 12); float dx = a[0] - q[0], dz = a[2] - q[2];
+        if (dx * dx + dz * dz < 144) gw_log("NEAR %08x kind %u state %u at %.2f %.2f %.2f", o, r32(o + 0x10), r32(o + 0x14), a[0], a[1], a[2]); } } }
+    else if (!strcmp(c, "mem")) gw_log("MEM %08x = %08x %g", (u32)e->x, r32(e->x), *(float *)P((u32)e->x));   // mem ADDRESS 0 (decimal)
     else if (!strcmp(c, "log")) ;
     else if (!strcmp(c, "drawlog")) { extern int g_drawlog_req; g_drawlog_req = 1; }
-    else if (!strcmp(c, "uidump") || !strcmp(c, "vsize") || !strcmp(c, "uitest")) { extern void resize_ctl(const char *, int, int); resize_ctl(c, e->x, e->y); }
+    else if (!strcmp(c, "wins") || !strcmp(c, "uidump") || !strcmp(c, "vsize") || !strcmp(c, "uitest")) { extern void resize_ctl(const char *, int, int); resize_ctl(c, e->x, e->y); }
     else if (!strcmp(c, "quit")) { gw_log("GW_INPUT quit"); fflush(LOG); exit(0); }
     else if (!strcmp(c, "savereq")) { extern void setsync_request_save(void); setsync_request_save(); }   // like the iPhone going to the background
     else if (!strcmp(c, "appclose")) { extern void setsync_request_save(void); gw_log("GW_INPUT appclose (like closing the Mac window)"); setsync_request_save(); appclose_pending = 1; }

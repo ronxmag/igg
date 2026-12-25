@@ -1,13 +1,18 @@
 # Changelog
 
 ## 2026-12-25 (player programs brought up to the released versions)
-- `VERSIONS.md` is new: it says which released version each folder is the source of.
+- `VERSIONS.md` is new: it says which released version each folder is the source of, and which commit holds earlier versions of Native.
 - Launcher 1.2.4 (was 1.0.8): several game windows at once, more window sizes, skill bars and settings that follow the
   account between computers (needs a sign-up site with settings sync; `tools/make-launcher.sh --login`).
-- GodsWar Native 0.8.14: more of the drawing runs on the graphics chip, see-through trees have smooth edges, windows stay on
-  screen after a smaller resize, a second download can carry sharper pictures (yours; ours are not included), and the app
-  carries the GPL text with a menu item for it.
-- GodsWar Native 0.8.12 (was 0.7.0; the commit before this one): drawn with Metal, sharp letters and interface at any window size, free window resizing,
+- GodsWar Native 0.8.18: smoother with many players around. The models' bone and corner maths is done by the program itself, and
+  drawing is handed to a second processor core (`GW_FASTBONES=0`, `GW_FASTVTX=0`, `GW_DRAWTHREAD=0` switch each off). When a crowd
+  arrives, the picture stops for less than a second instead of up to five: known models are read by the program itself
+  (`GW_FASTX=0` switches it off). More of the drawing runs on the graphics chip, see-through trees have smooth edges, windows stay
+  on screen after a smaller resize, a second download can carry sharper pictures (yours; ours are not included), and the app
+  carries the GPL text with a menu item for it. (Versions 0.8.14 and 0.8.16 were not released on their own.)
+- GodsWar Native 0.8.18 also reads controllers (`host/pad_mac.m`; PlayStation, Xbox and others that macOS knows). It only tells the
+  game what is held down; what the buttons do is part of our client from 1.5.39 on, which is not in this repository.
+- GodsWar Native 0.8.12 (was 0.7.0): drawn with Metal, sharp letters and interface at any window size, free window resizing,
   settings that follow the account, fewer crashes. The updater inside the app is included now.
 - Server, editor and sign-up site are unchanged since 9 December. That site has no settings sync yet, so the launcher and Native leave it off when you build them with this copy.
 - `wine-desktop/` is new: our change to Wine in the GodsWar Mac app (LGPL).

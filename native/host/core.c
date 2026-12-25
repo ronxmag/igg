@@ -1383,7 +1383,7 @@ static uc_err run_guest(u32 start) {
     { extern void aot_code_snapshot(void); aot_code_snapshot(); }
 #endif
     patchdump_begin(); uifix_apply(); cullfix_apply(); uiset_apply(); aspect_apply(); patchdump_end();
-    inibuf_apply(); { void wfind_apply(void); wfind_apply(); }   // after the dump: their blocks' addresses differ per run
+    inibuf_apply(); { void wfind_apply(void); wfind_apply(); void bones_apply(void); bones_apply(); }   // after the dump: their blocks' addresses differ per run
     aot_plug_apply(); cc_start(); skipscale_start(); scalediff_start();
 #ifdef GW_AOT_HOST
     { extern void aot_code_verify(void); aot_code_verify(); }

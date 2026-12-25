@@ -14,8 +14,8 @@ SYNC=(); if [ -n "${GW_SITE:-}" ] && grep -q api/settings/v2 ../signup/app/gwsig
 nice -n 15 clang -O2 -g -Wall -Wno-unused-function -Wno-unused-variable -Wno-misleading-indentation -Wno-unused-but-set-variable -Wno-deprecated-declarations \
   -mmacosx-version-min="$MACOSX_DEPLOYMENT_TARGET" -Werror=unguarded-availability -Werror=unguarded-availability-new \
   ${SYNC[@]+"${SYNC[@]}"} -DGW_PATCHED_UC=1 -DGW_APP=1 -I/opt/homebrew/include -Ithird_party/unicorn-2.1.4/include -fobjc-arc \
-  host/*.c host/mac.m host/mtl.m third_party/lib/libunicorn-gw.a -lpthread -liconv -lz \
-  -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework CoreAudio -framework Metal -framework CoreText -framework CoreGraphics -framework ImageIO -Wl,-sectcreate,__TEXT,__gwcommit,build/commit.txt -o build/gwplay || exit 1
+  host/*.c host/mac.m host/pad_mac.m host/mtl.m third_party/lib/libunicorn-gw.a -lpthread -liconv -lz \
+  -framework Cocoa -framework QuartzCore -framework AudioToolbox -framework CoreAudio -framework Metal -framework CoreText -framework CoreGraphics -framework ImageIO -framework GameController -Wl,-sectcreate,__TEXT,__gwcommit,build/commit.txt -o build/gwplay || exit 1
 APP="build/GodsWar Native.app"
 mkdir -p "$APP/Contents/MacOS"
 cp build/gwplay "$APP/Contents/MacOS/gwplay"

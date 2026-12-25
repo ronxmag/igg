@@ -22,6 +22,7 @@
 #import <Cocoa/Cocoa.h>
 #import <QuartzCore/QuartzCore.h>
 #import <Metal/Metal.h>
+#import "pad_mac.h"
 #include <pthread.h>
 #include <spawn.h>
 void gw_log(const char *fmt, ...);
@@ -391,7 +392,7 @@ static int fps_value(NSString *v, int def) {
   for (NSUInteger i = 0; i < t.count; i += 2) { NSMenuItem *it = [m addItemWithTitle:t[i] action:@selector(pickFps:) keyEquivalent:@""]; it.target = self; it.representedObject = t[i + 1]; it.state = [S(@"fps", @"60") isEqual:t[i + 1]]; }
 }
 - (void)tick:(NSTimer *)t {
-  [view tick]; if (test_mode) [self step];
+  [view tick]; pad_poll(); if (test_mode) [self step];
   // the emulator block-buffers gwhost.log between Presents; flush about once a second from here too, so the
   // last lines survive a freeze followed by a force quit (stdio locks the stream, so this thread may call it)
   static double lastflush; double now = [NSDate timeIntervalSinceReferenceDate];
@@ -741,7 +742,7 @@ int main(int argc, char **argv) {
       NSString *txt = [NSString stringWithContentsOfFile:[NSString stringWithUTF8String:getenv("GW_APP_TEST")] encoding:NSUTF8StringEncoding error:nil];
       app->script = [txt componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
       if (test_show) { [app->win setFrameOrigin:NSMakePoint(40, 40)]; [app->win orderBack:nil]; NSLog(@"gwplay test: window %ld shown behind other windows", (long)app->win.windowNumber); }
-    } else { [app->win center]; [app->win makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; }
+    } else { [app->win center]; [app->win makeKeyAndOrderFront:nil]; [NSApp activateIgnoringOtherApps:YES]; pad_start(app->win); }
     app->t0 = [NSDate timeIntervalSinceReferenceDate];
     [NSTimer scheduledTimerWithTimeInterval:1.0 / 60 target:app selector:@selector(tick:) userInfo:nil repeats:YES];
     notice_show(app->view);

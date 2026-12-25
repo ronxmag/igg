@@ -67,7 +67,7 @@ typedef struct Obj {
   struct Obj *rt, *ds, *bb; State *curp /* device only: a State is 42 KB and was embedded in every Obj */; State *recst; Mask *recmask; int recording; u32 d3d; u32 pp[14]; int frames;
 } Obj;
 
-static void rq_sync(void); static void rq_init(void); static void obj_sync(struct Obj *s);
+void mw_idle(void); static void rq_sync(void); static void rq_init(void); static void obj_sync(struct Obj *s);
 static Obj **objs; static int nobjs, capobjs; static Obj **sbs; static int nsbs;   // sbs: every state block
 static u32 vt_d3d, vt_dev, vt_tex, vt_cube, vt_surf, vt_vb, vt_ib, vt_sb, vt_vdecl, vt_vs, vt_ps, vt_query, vt_swap, vt_voltex;
 static Obj *new_obj(int kind, u32 vt) {
@@ -718,6 +718,7 @@ static int fetch_vertices(State *s, int base, int first, int count, const u8 *up
   return rhw;
 }
 
+#include "vfast.h"
 // ---------- rasterizer ----------
 typedef struct { float x, y, z, iw; float c[4], sp[4]; float t[8][4]; float fog; } SV;  // screen vertex; attributes pre-multiplied by iw
 // compact render state snapshot read by the rasteriser (per queued job; the worker's current job via the TLS RS)
@@ -1153,7 +1154,7 @@ static void mtl_run_batch_2(Batch *b, int second) {
   for (int j = 0; j < b->nj; j++) {
     Job *jb = &b->jobs[j]; RState *s = &jb->st;
     if (jb->rt) jb->rt->mrt = 1;
-    if (jb->kind == 2) { if (second) continue; extern int mtl_unseen; mtl_unseen = jb->z != 0.f; void *bb = gpu_surface(jb->rt); if (g_gputri == 2 && !mtl_unseen) mtl_shadow_compare(bb, g_run_dir); gputri_tick(); mtl_present(bb, jb->rt->w, jb->rt->h, g_front, mtl_front_done); native_tick(jb->rt->w, jb->rt->h); continue; }
+    if (jb->kind == 2) { if (second) continue; extern int mtl_unseen; mtl_unseen = jb->z != 0.f; void *bb = gpu_surface(jb->rt); if (g_gputri == 2 && !mtl_unseen) mtl_shadow_compare(bb, g_run_dir); mtl_present(bb, jb->rt->w, jb->rt->h, g_front, mtl_front_done); native_tick(jb->rt->w, jb->rt->h); continue; }
     if (jb->kind == 1) { void *rt = gpu_surface(jb->rt); if (!rt) { static int w; if (!w++) gw_log("metal: depth-only clear without a target skipped"); continue; }
       mtl_clear(rt, gpu_depth(jb->ds), jb->cx0, jb->cy0, jb->cx1, jb->cy1, jb->fl, jb->col, jb->z); if (jb->fl & 1) mgpu_mark(jb->rt); continue; }
     const int chip = jb->ni && (second || g_gputri != 2);   // this job as vertices + indices
@@ -1280,6 +1281,7 @@ static void rq_init(void) {
   if (nrth > 1) for (int i = 0; i < nrth; i++) pthread_create(&rth[i], NULL, rworker, (void *)(intptr_t)i);
   gw_log("rasteriser: %d worker thread(s)%s", nrth > 1 ? nrth : 0, nrth > 1 ? ", deferred ring queue" : " (synchronous on the emulator thread)");
 }
+#include "drawthread.h"
 static void batch_reset(Batch *b) { b->nj = 0; b->ntri = 0; b->ngv = b->ngi = 0; b->area = 0; b->barrier = 0; }
 static void rq_collect(void) {   // called with rmu held
   unsigned long m = wmin(); ser_done = m;
@@ -1294,19 +1296,20 @@ static void rq_wait_upto(unsigned long need) {   // wait until every band finish
 static void rq_submit(void) {
   rq_init(); Batch *b = &bq[bbuild]; if (!b->nj) return;
   if (next_barrier) { b->barrier = 1; next_barrier = 0; }
+  mr_keep(b); if (mw_on) { mw_push(); batch_reset(&bq[bbuild]); ser_built = rq_sub + 1; ser_done = rq_sub; g_pix = rpix[0]; return; }
   if (nrth <= 1) { if (g_metal) mtl_run_batch(b); else run_batch(b, 0, 1); batch_reset(b); rq_sub++; ser_built = rq_sub + 1; ser_done = rq_sub; g_pix = rpix[0]; return; }
   pthread_mutex_lock(&rmu); rq_sub++; ser_built = rq_sub + 1; pthread_cond_broadcast(&rcv_go); pthread_mutex_unlock(&rmu);
   // the next building slot must be free: all bands done with the batch that used it RQ_N submissions ago
   if (rq_sub >= RQ_N) rq_wait_upto(rq_sub - RQ_N + 1);
   batch_reset(&bq[bbuild]);
 }
-static void rq_wait(void) { rq_wait_upto(rq_sub); }
+static void rq_wait(void) { mw_idle(); rq_wait_upto(rq_sub); }
 static void rq_sync(void) { rq_submit(); rq_wait(); if (g_metal) mtl_sync_all(); }
 // write-after-read across bands: a surface that a possibly unfinished batch samples as a texture must not be
 // overwritten by a later batch before every band is done reading it (e.g. the next frame's scene render into the
 // render target that the previous frame's composite is still reading in another band)
 static void rq_order_write(Obj *s) { if (s && s->rser > ser_done) { if (s->rser == ser_built) rq_submit(); next_barrier = 1; } }
-static void obj_sync(Obj *s) { if (s && ((s->rser > ser_done || s->wser > ser_done) || (g_metal && s->mgpu))) rq_sync(); }   // before the guest CPU touches s
+static void obj_sync(Obj *s) { if (s) mw_obj(s); if (s && ((s->rser > ser_done || s->wser > ser_done) || (g_metal && s->mgpu))) rq_sync(); }   // before the guest CPU touches s
 static Job *job_new(int kind) {
   Batch *b = &bq[bbuild];
   if (b->nj == b->cj) { b->cj = b->cj ? b->cj * 2 : 256; b->jobs = realloc(b->jobs, sizeof(Job) * b->cj); }
@@ -1334,7 +1337,7 @@ static u32 Dev_Clear(void) {   // queued as a raster job (rows split over the ba
     // the target is kept for depth-only clears too (Metal needs it); colour writes stay gated on fl & 1
     Job *j = job_new(1); j->rt = d->rt; j->ds = (fl & 2) ? d->ds : NULL; j->fl = fl; j->col = col; j->z = z;
     j->cx0 = x0; j->cy0 = y0; j->cx1 = x1; j->cy1 = y1; RS = &j->st; j->st.rs[22] = 1;
-    if (fl & 1) { d->rt->wser = ser_built; d->rt->dirty = 1; } if ((fl & 2) && d->ds) d->ds->wser = ser_built;
+    if (fl & 1) { d->rt->wser = ser_built; if (!mw_on) d->rt->dirty = 1; } if ((fl & 2) && d->ds) d->ds->wser = ser_built;
   }
   return 0;
 }
@@ -1423,7 +1426,7 @@ static void draw_tri_i(u32 a, u32 b, u32 c, int rhw) {
 static int g_gputri; static long gt_new, gt_old, gt_corner, gt_vert;
 #include <TargetConditionals.h>
 #define NEW_ON (TARGET_OS_IPHONE ? "0" : "1")   // measured on the Mac on 25 Dec 2026 (native-sharp/PLAN-0.8.14.md); never run on an iPhone
-static void gputri_tick(void) { static const char *e; static int once; if (!once) { once = 1; e = getenv("GW_GPUTRI"); if (!e) e = NEW_ON; } g_gputri = *e == '/' ? access(e, F_OK) == 0 : atoi(e);
+static void gputri_tick(void) { static const char *e; static int once; if (!once) { once = 1; e = getenv("GW_GPUTRI"); if (!e) e = NEW_ON; } int want = *e == '/' ? access(e, F_OK) == 0 : atoi(e); if (want != g_gputri) { mw_idle(); g_gputri = want; }   // game thread, once a frame; the drawing thread reads it
   static const char *ft; static int ftonce; if (!ftonce) { ftonce = 1; ft = getenv("GW_FASTTRI"); } if (ft && *ft == '/') g_fasttri = access(ft, F_OK) == 0;
   static int st = -1, n; if (st < 0) st = getenv("GW_TRISTAT") != NULL;
   if (st && ++n % 600 == 0) { gw_log("triangles, 600 frames: draws on the chip %ld, 3D draws not %ld, corners %ld, vertices %ld", gt_new, gt_old, gt_corner, gt_vert); gt_new = gt_old = gt_corner = gt_vert = 0; } }
@@ -1491,7 +1494,7 @@ static int draw_common(State *s, u32 type, u32 pc, int base, int minv, int nv, c
   memcpy(rsn->tex, s->tex, sizeof rsn->tex); memcpy(rsn->vp, s->vp, sizeof rsn->vp);
   rsn->fogw = s->vs || s->xf[3].m[11] != 0.f;   // perspective projection (_34 != 0): table fog on eye depth
   RS = rsn; RT = rt; DS = ds;
-  int rhw = fetch_vertices(s, base, minv, nv, up, upstride, vbuf);
+  int rhw = fetch_any(s, base, minv, nv, up, upstride, vbuf);
   tex_matrices(s, rsn, nv, rhw);
   clip_x0 = s->vp[0]; clip_y0 = s->vp[1]; clip_x1 = s->vp[0] + s->vp[2]; clip_y1 = s->vp[1] + s->vp[3];
   if (clip_x1 > RT->w) clip_x1 = RT->w; if (clip_y1 > RT->h) clip_y1 = RT->h;
@@ -1523,7 +1526,7 @@ static int draw_common(State *s, u32 type, u32 pc, int base, int minv, int nv, c
     rt->wser = ser_built; if (ds && jb->pp.zwrite) ds->wser = ser_built;
   }
   if (dl) rq_sync(); else rq_maybe_submit();
-  RT->dirty = 1;
+  if (!mw_on) RT->dirty = 1;   // Metal: the copy back (mtl_sync_all) sets it
   if (dl) {
     { float bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9; for (int k = 0; k < nv; k++) { SV a; if (!rhw && vbuf[k].w <= 0) continue; to_screen(&vbuf[k], rhw, &a);
         if (a.x < bx0) bx0 = a.x; if (a.y < by0) by0 = a.y; if (a.x > bx1) bx1 = a.x; if (a.y > by1) by1 = a.y; }
@@ -1569,6 +1572,7 @@ void d3d_request_shot(const char *name) { snprintf(shot_req, sizeof shot_req, "%
 // GW_KEEP: Metal completion handlers copy into g_front; the iOS restart keeps the buffer (runreset.h)
 GW_KEEP u32 *g_front; GW_KEEP int g_front_w, g_front_h; GW_KEEP volatile unsigned g_front_seq;
 static u32 Dev_Present(void) {
+  mw_idle(); { static long was; mw_frame(g_draws - was); was = g_draws; }
   { extern void resize_tick(void); resize_tick(); }   // live resize: a new UI window to place (host/resize.c)
   Obj *d = THIS; d->frames++; g_present_frames = d->frames; clock_on_present(); res_reclaim(d);
   { static int init; static uint64_t lt, lc, lw; static unsigned hist[7], hn; static const unsigned edge[6] = {34, 50, 80, 150, 300, 1000};
@@ -1597,6 +1601,7 @@ static u32 Dev_Present(void) {
   j->z = (float)frame_unseen;
   int png = d->frames <= 3 || (every && d->frames % every == 0) || (maxf && d->frames >= maxf) || (shot_req[0] && !frame_unseen);
   if (png) rq_sync(); else rq_submit();   // no wait: the guest starts the next frame while the workers finish this one
+  if (g_metal) gputri_tick(); mr_present(bb);
   if (png && (d->frames <= 3 || (every && d->frames % every == 0) || (maxf && d->frames >= maxf))) {
     char p[1300]; snprintf(p, sizeof p, "%s/frame%05d.png", dir, d->frames);
     png_write_argb(p, (u32 *)P(bb->mem), bb->w, bb->h, bb->pitch / 4, 1);
@@ -1630,11 +1635,12 @@ static u32 Tex_GetLevelDesc(void) { Obj *t = THIS; u32 l = ARG(1); if (l >= (u32
 static u32 Tex_GetSurfaceLevel(void) { Obj *t = THIS; u32 l = ARG(1); if (l >= (u32)t->levels) return D3DERR_INVALIDCALL; t->lv[l]->ref++; w32(ARG(2), t->lv[l]->g); return 0; }
 static int lock_x, lock_y;
 void **d3d_lastlock(int *x, int *y, int *w, int *h) { if (!lock_last) return NULL; *x = lock_x; *y = lock_y; *w = lock_last->w; *h = lock_last->h; return &lock_last->gl; }
-int d3d_hitex_attach(u32 tex, HiTex *h) { Obj *t = O(tex); if (!t || t->kind != K_TEX || !t->lv[0]) return 0; t->lv[0]->hi = h; return 1; }
+int d3d_hitex_attach(u32 tex, HiTex *h) { mw_idle(); Obj *t = O(tex); if (!t || t->kind != K_TEX || !t->lv[0]) return 0; t->lv[0]->hi = h; return 1; }
 static u32 lock_surface(Obj *s, u32 lr, u32 rect, u32 flags) {
   lock_last = s; lock_x = rect ? (int)r32(rect) : 0; lock_y = rect ? (int)r32(rect + 4) : 0;
   obj_sync(s); if (s->container && s->container->lv[0]) obj_sync(s->container->lv[0]);
   if (!(flags & 0x10)) {   // not D3DLOCK_READONLY
+    if (s->gl || s->hi || s->paste) mw_idle();   // letters and larger pictures share lists with the drawing thread
     if (s->gl) { if (rect) gl_dirty(s->gl, lock_x, lock_y, (int)r32(rect + 8), (int)r32(rect + 12)); else gl_dirty(s->gl, 0, 0, s->w, s->h); }
     if (g_metal && g_nat && hitex_world_on()) sheet_lock(s, rect); if (s->hi) hitex_drop(&s->hi); }
   u32 off = 0;
@@ -1803,7 +1809,7 @@ int d3d_selftest_release(void) {
 // buffers outside the arena. The GPU finishes first (its command buffers may still use them).
 void d3d_run_teardown(void) {
   int n = 0, nt = 0;
-  if (g_metal) mtl_pool((void (*)(void *))mtl_finish, NULL);
+  mw_idle(); if (g_metal) mtl_pool((void (*)(void *))mtl_finish, NULL);
   else if (nrth >= 0) rq_sync();   // CPU rasteriser: the band workers finish the queued batches
   for (int i = 0; i < nobjs; i++) { Obj *o = objs[i]; if (!o) continue; n++;
     free(o->cache); free(o->z); if (o->mt) { mtl_release(o->mt); nt++; } if (o->soft) mtl_release(o->soft);

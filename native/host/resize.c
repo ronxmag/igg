@@ -405,13 +405,16 @@ void login_view_tick(void) {
 static int rq_depth = 1;
 void resize_ctl(const char *cmd, int x, int y) {
   if (!g_hwnd_main) return;
+  if (!strcmp(cmd, "wins")) { rq_depth = -1; post_msg(g_hwnd_main, GW_MSG_RESIZE, RQ_DUMP, 0); }
   if (!strcmp(cmd, "uidump")) { rq_depth = x > 0 ? x : 1; post_msg(g_hwnd_main, GW_MSG_RESIZE, RQ_DUMP, 0); }
   else if (!strcmp(cmd, "uitest")) post_msg(g_hwnd_main, GW_MSG_RESIZE, RQ_TEST, 0);
   else if (!strcmp(cmd, "vsize")) post_msg(g_hwnd_main, GW_MSG_RESIZE, RQ_VSIZE, ((u32)y << 16) | (u32)(x & 0xffff));
 }
 int resize_on_msg(u32 msg, u32 wp, u32 lp) {
   if (msg != GW_MSG_RESIZE) return 0;
-  if (wp == RQ_DUMP) { u32 r = ui_root(); gw_log("UIDUMP root %08x (manager %08x)", r, r32(UI_ROOT_PTR)); if (r) dump_tree(r, 0, rq_depth); }
+  if (wp == RQ_DUMP && rq_depth < 0) { u32 g = r32(0x1576154); gw_log("WINS pointer %u on %08x", r32(0x15de8a8), r32(0x15de8ec));   // the windows showing (agent/wasd-sky)
+    for (int l = 3; g && l >= 0; l--) for (u32 p = r32(g + 0x1c8 + 16 * l), e = r32(g + 0x1cc + 16 * l); p && p < e; p += 4) { u32 w = r32(p); if (w && r8(w + 0x10d)) gw_log("WIN %08x layer %d vt %08x", w, l, r32(w)); } }
+  else if (wp == RQ_DUMP) { u32 r = ui_root(); gw_log("UIDUMP root %08x (manager %08x)", r, r32(UI_ROOT_PTR)); if (r) dump_tree(r, 0, rq_depth); }
   else if (wp == RQ_TEST) ui_test();
   else if (wp == RQ_VSIZE) apply_vsize((int)(lp & 0xffff), (int)(lp >> 16));
   else if (wp == RQ_SCAN) { if (g_vw && (g_vw != g_bw || g_vh != g_bh || nknown)) relayout_all(g_vw, g_vh, 1); }

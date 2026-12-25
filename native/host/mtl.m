@@ -567,6 +567,10 @@ void mtl_present(void *bb, int w, int h, uint32_t *front, void (*done)(void)) {
   commit();
 }
 
+uint8_t *mtl_copy_out(void *tex, int *w, int *h) { @autoreleasepool {   // test aid: every real pixel of a picture (malloc)
+  id<MTLTexture> t = (__bridge id<MTLTexture>)tex; need_cb(); end_enc(); size_t W = t.width, H = t.height; id<MTLBuffer> b = [dev newBufferWithLength:W * 4 * H options:MTLResourceStorageModeShared]; id<MTLBlitCommandEncoder> bl = [cb blitCommandEncoder];
+  [bl copyFromTexture:t sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0, 0, 0) sourceSize:MTLSizeMake(W, H, 1) toBuffer:b destinationOffset:0 destinationBytesPerRow:W * 4 destinationBytesPerImage:W * 4 * H]; [bl endEncoding];
+  id<MTLCommandBuffer> c = cb; commit(); [c waitUntilCompleted]; uint8_t *o = malloc(W * 4 * H); memcpy(o, b.contents, W * 4 * H); *w = (int)W; *h = (int)H; return o; } }
 void mtl_finish(void) {
   need_cb(); id<MTLCommandBuffer> c = cb; commit(); [c waitUntilCompleted];
 }

@@ -36,6 +36,13 @@ Needs the Xcode command line tools, cmake and ninja. `build-app.sh` and `build-d
 address in its `README.txt` before you give your build to anyone. `tools/check_ini_values.py` checks the client's settings files while
 packing. `tools/skill_ids.py` lists the skills a client knows; `launcher/publish_downloads.sh` checks it before a release.
 
+`host/fastx_ok.h` lists the models that the program reads itself, which is much faster. Every other model is loaded by the game's own
+`d3dx9_31.dll`: right, only slower. `build-dist.sh` runs `tools/fastx_check.sh`; if your client has new models it says FASTX-NEW, and
+`tools/fastx_rebuild.sh` makes the lists again. `GW_FASTX=0` switches the fast reading off.
+
+`host/pad_mac.m` reads a controller through Apple's GameController framework and puts its state where our client from 1.5.39 on looks
+for it. With another client it does nothing.
+
 Settings: `~/Library/Application Support/GodsWar Native/settings.ini`; `play-settings.example.ini` shows the keys.
 With `GW_SERVER_IP` and `GW_SITE` set, skill bars and settings follow the account through your website, if the `signup/` here has
 `/api/settings/v2` (`build-app.sh` checks; a player can switch it off with `GW_SYNC=0`).
