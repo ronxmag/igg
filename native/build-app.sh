@@ -7,6 +7,7 @@ cd "$(dirname "$0")"
 # API newer than the target. third_party/lib/libunicorn-gw.a must be built for the same target (build-unicorn.sh does).
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}"
 mkdir -p build
+[ ! -f third_party/link.sh ] || third_party/link.sh || exit 1   # not in the public copy
 [ -f third_party/lib/libunicorn-gw.a ] || { echo "run third_party/build-unicorn.sh first"; exit 1; }
 # The commit goes into the program itself (section __gwcommit), so a package can prove which source it was built from.
 git describe --always --abbrev=40 --dirty --exclude '*' > build/commit.txt

@@ -4,6 +4,9 @@
 - `VERSIONS.md` is new: it says which released version each folder is the source of, and which commit holds earlier versions of Native.
 - Launcher 1.2.4 (was 1.0.8): several game windows at once, more window sizes, skill bars and settings that follow the
   account between computers (needs a sign-up site with settings sync; `tools/make-launcher.sh --login`).
+- GodsWar Native 0.8.20: people who come into view no longer wear another character's hair, clothes or weapon for a moment (`host/dress.c`).
+  The game's own queue of parts gets more time per frame while somebody waits, and a newcomer's body stays unseen until its own parts are
+  on, for 1.5 seconds at most. `fast_dress=0` in settings.ini gives the old behaviour.
 - GodsWar Native 0.8.18: smoother with many players around. The models' bone and corner maths is done by the program itself, and
   drawing is handed to a second processor core (`GW_FASTBONES=0`, `GW_FASTVTX=0`, `GW_DRAWTHREAD=0` switch each off). When a crowd
   arrives, the picture stops for less than a second instead of up to five: known models are read by the program itself

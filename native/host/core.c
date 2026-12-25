@@ -1077,6 +1077,22 @@ static void cc_start(void) { const char *e = getenv("GW_CALLCOUNT"); if (!e) ret
   for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) { u32 a = (u32)strtoul(t, NULL, 16); uc_hook h;
     if (uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)cc_hook, NULL, a, a) == UC_ERR_OK) gw_log("callcount hook %08x", a); else gw_log("callcount hook %08x FAILED", a); }
   atexit(cc_dump); }
+// ---- GW_LOOKTRACE=1 (test only; addresses of the 2.51 exe, the same in retail): how the game dresses people who come into view.
+// "Appears" (0x472ff0) takes a figure of someone who left (0x4a6df0, by gender only) or makes one; "looks like this" (0x4e0146) only queues one
+// job per part (0x415a00); 0x403930 does 5 jobs a frame. tools/looktrace.py counts from these lines who wore what of whom, and for how long.
+// GW_DRESSJOBS=<1..127>: that number instead of 5 (a measurement, not a fix).
+static u32 lt_reuse;
+static void lt_hook(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)u; (void)size; (void)ud; int f = g_present_frames; u32 t = now_ms();
+  switch ((u32)addr) {
+    case 0x4a6b36: lt_reuse = rd(UC_X86_REG_EAX) != 0; break;
+    case 0x4730bc: { u32 g = rd(UC_X86_REG_EAX), m = rd(UC_X86_REG_EBX); if (g) gw_log("looktrace appear f=%d ms=%u node=%08x id=%u reused=%u name=%.31s", f, t, r32(g + 0x4c), r32(m + 4), lt_reuse, (char *)P(m + 12)); } break;
+    case 0x4e0169: { u32 g = rd(UC_X86_REG_EAX), m = rd(UC_X86_REG_EBX) + 4; if (g) gw_log("looktrace look f=%d ms=%u node=%08x id=%u hair=%u", f, t, r32(g + 0x4c), r32(m + 4), r32(m + 8)); } break;
+    case 0x4a6d3f: gw_log("looktrace leave f=%d ms=%u node=%08x", f, t, r32(rd(UC_X86_REG_ESI) + 0x4c)); break;
+    case 0x415a00: { u32 j = r32(r32(rd(UC_X86_REG_ESP) + 12)); gw_log("looktrace queue f=%d ms=%u node=%08x job=%u item=%u", f, t, r32(j + 4), r32(j), r32(j + 0x30)); } break;
+    case 0x403957: { u32 j = rd(UC_X86_REG_ESI); gw_log("looktrace run f=%d ms=%u node=%08x job=%u item=%u left=%u", f, t, r32(j + 4), r32(j), r32(j + 0x30), r32(0x157660c)); } break; } }
+static void lt_start(void) { const char *e = getenv("GW_DRESSJOBS"); if (e) { u8 *b = P(0x403d4c); if (b[-2] == 0x83 && b[-1] == 0xfd && *b == 5) { *b = (u8)atoi(e); gw_log("looktrace: %u jobs a frame", *b); } else gw_log("looktrace: GW_DRESSJOBS, unknown exe"); }
+  e = getenv("GW_LOOKTRACE"); if (!e || !atoi(e)) return; static const u32 at[] = {0x4a6b36, 0x4730bc, 0x4e0169, 0x4a6d3f, 0x415a00, 0x403957}; uc_hook h;
+  for (int i = 0; i < 6; i++) if (uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)lt_hook, NULL, at[i], at[i]) != UC_ERR_OK) gw_log("looktrace hook FAILED"); }
 // ---- GW_BLOCKTRACE=1 (AOT spike, 2026-12-14): a UC_HOOK_BLOCK over all guest code records every translated-block
 // start (address, size, execution count, first Present number). Written to <run>/blocks.tsv at exit. Used to check that statically discovered code covers everything the game really runs. Slow (one host
 // callback per guest block); for coverage runs only.
@@ -1383,8 +1399,8 @@ static uc_err run_guest(u32 start) {
     { extern void aot_code_snapshot(void); aot_code_snapshot(); }
 #endif
     patchdump_begin(); uifix_apply(); cullfix_apply(); uiset_apply(); aspect_apply(); patchdump_end();
-    inibuf_apply(); { void wfind_apply(void); wfind_apply(); void bones_apply(void); bones_apply(); }   // after the dump: their blocks' addresses differ per run
-    aot_plug_apply(); cc_start(); skipscale_start(); scalediff_start();
+    inibuf_apply(); { void wfind_apply(void); wfind_apply(); void bones_apply(void); bones_apply(); void dress_apply(void); dress_apply(); }   // after the dump: their blocks' addresses differ per run
+    aot_plug_apply(); cc_start(); lt_start(); skipscale_start(); scalediff_start();
 #ifdef GW_AOT_HOST
     { extern void aot_code_verify(void); aot_code_verify(); }
 #endif
