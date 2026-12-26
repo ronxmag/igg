@@ -93,7 +93,7 @@ func main() {
 	launcherVer := flag.String("launcher-version", "", "launcher version")
 	macNative := flag.String("mac-native", "", "GodsWar Native app zip (file name inside -dir); empty = keep the published one")
 	nativeVer := flag.String("native-version", "", "native app version")
-	keepFrom := flag.String("keep-native-from", "https://YOUR-DOMAIN.example/downloads/manifest.json", "published manifest to copy the native entry from when -mac-native is empty (\"\" = drop it)")
+	keepFrom := flag.String("keep-native-from", os.Getenv("GW_MANIFEST_URL"), "published manifest to copy the native entry from when -mac-native is empty (\"\" = drop it)")
 	newsFile := flag.String("news", "", "JSON array of news items for the launcher's What's new box (\"\" = none)")
 	flag.Parse()
 	raw, err := os.ReadFile(*keyPath)

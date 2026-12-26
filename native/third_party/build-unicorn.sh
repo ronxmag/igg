@@ -8,10 +8,11 @@
 # Also: gw_uc_async_stop in uc.c (thread-safe stop for the preemption watchdog), bigger softmmu TLB (include/exec/cpu-defs.h) and jump cache (include/hw/core/cpu.h TB_JMP_CACHE_BITS 14).
 # cmake's generated config breaks on paths with spaces, so the build runs in a temp dir.
 set -e
+# Native 0.8.1 (O62): objects carry the same minimum macOS as gwplay (default 12.0).
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d /tmp/gw-uc.XXXXXX)"
 cp -R "$here/unicorn-2.1.4" "$tmp/src"; mkdir "$tmp/build"; cd "$tmp/build"
 nice -n 15 cmake ../src -G Ninja -DCMAKE_BUILD_TYPE=Release -DUNICORN_ARCH=x86 -DUNICORN_BUILD_TESTS=OFF \
-  -DBUILD_SHARED_LIBS=OFF -DUNICORN_LEGACY_STATIC_ARCHIVE=ON >/dev/null
+  -DCMAKE_OSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-12.0}" -DBUILD_SHARED_LIBS=OFF -DUNICORN_LEGACY_STATIC_ARCHIVE=ON >/dev/null
 nice -n 15 ninja >/dev/null
 mkdir -p "$here/lib"; cp libunicorn.a "$here/lib/libunicorn-gw.a"; rm -rf "$tmp"; echo "ok: $here/lib/libunicorn-gw.a"

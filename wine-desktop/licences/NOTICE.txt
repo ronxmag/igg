@@ -1,0 +1,23 @@
+GodsWar.app: free software inside
+
+WINE
+GodsWar.app runs the game with Wine (WineCX 24.0.7, the Sikarugir build WS12WineCX24.0.7_7, based on Wine 9.0).
+Wine is Copyright (c) 1993-2024 the Wine project authors. It is free software under the GNU Lesser General Public
+License, version 2.1 or later: see Wine-LICENSE.txt and LGPL-2.1.txt beside this file. It comes with no warranty.
+
+We changed two files of Wine on 25 December 2026:
+  Contents/SharedSupport/wine/lib/wine/x86_64-windows/explorer.exe
+  Contents/SharedSupport/wine/lib/wine/i386-windows/explorer.exe
+Wine's desktop process no longer gives itself the lowest priority, so the game opens on a busy Mac too.
+The change, how it is made and how to undo it:
+  https://github.com/YOUR-GITHUB-USER/godswar-online   (folder wine-desktop)
+You may replace the Wine in this app with your own build.
+
+Wine's source code:
+  https://media.codeweavers.com/pub/crossover/source/crossover-sources-24.0.7.tar.gz   (WineCX 24.0.7)
+  https://github.com/Sikarugir-App   (the build we use)
+
+OTHER PARTS
+DXVK for Direct3D 9: licence in Contents/SharedSupport/d9vk/LICENSE.
+SDL 3 (controllers): licence in Contents/Resources/Client/SDL3-LICENSE.txt.
+Contents/Frameworks holds the libraries the Wine build needs, such as MoltenVK, FreeType, GnuTLS and SDL 2. Each has its own licence.

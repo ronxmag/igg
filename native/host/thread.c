@@ -17,7 +17,7 @@
 
 enum { T_RUN, T_READY, T_BLOCKED, T_SUSP, T_DONE };
 typedef struct GThread {
-  u32 h, tid, start, param, exitcode, stack; int state;
+  u32 h, tid, start, param, exitcode, stack, ssize; int state;
   uc_context *ctx; u8 teb[0x1000];
   u32 wh[64]; int nw, waitall; u32 cs;     // waited handles / contended critical section
   uint64_t deadline;                        // now_us() deadline, 0 = infinite
@@ -90,6 +90,7 @@ static void save_returning(GThread *t, int nargs, u32 ret) {
 #include <time.h>
 static uint64_t mono(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (uint64_t)ts.tv_sec * 1000000000ull + ts.tv_nsec; }
 static uint64_t since;   // when the running thread was resumed
+static uint64_t idle_ns;   // host sleeps while no guest thread was ready (not charged to any thread)
 static volatile unsigned g_switch_seq;   // bumped at every switch; the preemption watchdog watches it
 static void resume(int k) {
   g_switch_seq++;
@@ -113,7 +114,11 @@ static void schedule(void) {
       if (m->state == T_BLOCKED) { if (m->cs) { cs_take(m->cs, m); m->cs = 0; } set_result(m, 0); m->state = T_READY; continue; }
       gw_fatal("scheduler: no runnable thread");
     }
-    uint64_t now = now_us(); if (best > now) clock_sleep((u32)((best - now + 999) / 1000));
+    uint64_t now = now_us();
+    if (best > now) {   // the sleep is idle time: charge what ran so far to the thread that blocked, not the sleep
+      uint64_t n0 = mono(); if (since && cur < nthr) thr[cur]->run_ns += n0 - since;
+      clock_sleep((u32)((best - now + 999) / 1000));
+      since = mono(); idle_ns += since - n0; }
   }
 }
 // block the current thread (wait spec already filled in) and switch; the shim returns g_shim_jumped
@@ -140,7 +145,7 @@ int thread_yield_from_shim(int nargs, u32 ret) { main_thread(); return yield_cur
 // calls thread_preempt(), which round-robins to the next READY thread, or simply continues when none is.
 volatile int g_preempt_req;
 static unsigned long n_preempt, n_preempt_noop;
-static int preempt_ms = -1;
+static GW_KEEP int preempt_ms = -1;   // GW_KEEP: the watchdog thread outlives an iOS restart (runreset.h)
 #include <pthread.h>
 extern void gw_uc_async_stop(uc_engine *uc);   // patched unicorn (third_party/unicorn-2.1.4/uc.c)
 static void *watchdog(void *arg) {
@@ -157,7 +162,7 @@ static void *watchdog(void *arg) {
 }
 static void watchdog_start(void) {
   if (preempt_ms < 0) { const char *e = getenv("GW_PREEMPT"); preempt_ms = e ? atoi(e) : 10; }
-  static int started; if (started || preempt_ms <= 0) return; started = 1;
+  static GW_KEEP int started; if (started || preempt_ms <= 0) return; started = 1;
   pthread_t th; pthread_create(&th, NULL, watchdog, NULL); pthread_detach(th);
   gw_log("preemption watchdog: %d ms timeslice", preempt_ms);
 }
@@ -191,6 +196,12 @@ static u32 do_sleep(int nargs, u32 ms) {
   if (nthr <= 1) { clock_sleep(ms); return 0; }
   if (ms == 0) { yield_current(nargs, 0); return 0; }
   GThread *t = thr[cur]; t->nw = 0; t->cs = 0; block_current(nargs, deadline_for(ms)); return 0;
+}
+// host/pace.c: the main loop sleeps to the next frame time (EAX = 0). With one guest thread there is nothing to switch to.
+int thread_sleep_from_shim(int nargs, uint64_t until_us) {
+  main_thread();
+  if (nthr <= 1) { uint64_t now; while ((now = now_us()) < until_us) clock_sleep((u32)((until_us - now + 999) / 1000)); return 0; }
+  GThread *t = thr[cur]; t->nw = 0; t->cs = 0; block_current(nargs, until_us); return 1;
 }
 SHIM(KERNEL32, Sleep, 1) { return do_sleep(1, ARG(0)); }
 SHIM(KERNEL32, SleepEx, 2) { return do_sleep(2, ARG(0)); }
@@ -237,13 +248,21 @@ static void thread_finish(GThread *t, u32 code) {
   poke(); schedule();
 }
 static u32 sh_thread_return(void) { u32 eax; uc_reg_read(uc, UC_X86_REG_EAX, &eax); thread_finish(thr[cur], eax); return 0; }
+// Finished threads leave the table (it holds MAXT = 64) and give their stacks back. Before 14 Dec 2026 they stayed:
+// AudioSys starts a thread per music track, so after ~60 map changes CreateThread failed ("too many threads") and
+// each dead thread kept its 1 MB stack. The GThread itself stays alive for its handle (waits and exit codes).
+static void reap_done(void) {
+  for (int i = nthr - 1; i >= 1; i--) { GThread *t = thr[i]; if (t->state != T_DONE || i == cur) continue;
+    if (t->stack) { vm_free(t->stack, t->ssize); t->stack = 0; }
+    memmove(&thr[i], &thr[i + 1], (nthr - i - 1) * sizeof *thr); nthr--; if (cur > i) cur--; }
+}
 SHIM(KERNEL32, CreateThread, 6) {
-  main_thread();
+  main_thread(); reap_done();
   if (nthr >= MAXT) { gw_log("CreateThread: too many threads"); return 0; }
   if (!ret_trap) ret_trap = thunk_alloc_named("GWHOST", "ThreadReturn", 0, sh_thread_return);
   GThread *t = calloc(1, sizeof *t); t->tid = next_tid; next_tid += 4; t->start = ARG(2); t->param = ARG(3);
   u32 ss = ARG(1) ? ARG(1) : 0x100000; if (ss < 0x40000) ss = 0x40000; ss = (ss + 0xFFFF) & ~0xFFFFu;
-  t->stack = vm_alloc(ss, 0x10000); u32 top = t->stack + ss - 16;
+  t->stack = vm_alloc(ss, 0x10000); t->ssize = ss; u32 top = t->stack + ss - 16;
   w32(top - 4, t->param); w32(top - 8, ret_trap); u32 esp = top - 8, zero = 0, efl = 0x202;
   uc_context_alloc(uc, &t->ctx); uc_context_save(uc, t->ctx);   // segment/FPU/SSE state copied from the creator
   static const int R[] = {UC_X86_REG_EAX, UC_X86_REG_EBX, UC_X86_REG_ECX, UC_X86_REG_EDX, UC_X86_REG_ESI, UC_X86_REG_EDI, UC_X86_REG_EBP};
@@ -273,8 +292,18 @@ SHIM(KERNEL32, GetExitCodeThread, 2) { GThread *t = thr_of(ARG(0)); if (ARG(1)) 
 SHIM(KERNEL32, SetThreadPriority, 2) { return 1; }
 SHIM(KERNEL32, GetThreadPriority, 1) { return 0; }
 // stat line helper: wall time each guest thread ran since the previous call
+int thread_cur_tid(void) { return nthr ? thr[cur]->tid : 0; }   // 0 before the first CreateThread
 void thread_stats(void) {
   if (nthr <= 1) return; char b[512]; int o = 0; uint64_t now = mono(); if (since) { thr[cur]->run_ns += now - since; since = now; }
   for (int i = 0; i < nthr && o < 400; i++) { o += snprintf(b + o, sizeof b - o, " %x:%s=%ums", thr[i]->tid, thr[i]->state == T_DONE ? "done" : "", (u32)(thr[i]->run_ns / 1000000)); thr[i]->run_ns = 0; }
-  gw_log("guest threads (run time since last stat):%s; preemptions so far %lu (+%lu with nothing else ready)", b, n_preempt, n_preempt_noop);
+  u32 idle_ms = (u32)(idle_ns / 1000000); idle_ns = 0;
+  gw_log("guest threads (run time since last stat):%s idle=%ums; preemptions so far %lu (+%lu with nothing else ready)", b, idle_ms, n_preempt, n_preempt_noop);
 }
+
+#ifdef GW_RUN_RESET
+// iOS in-place restart (core.c gw_run_reset): the old run's guest threads (their handles go with the handle table)
+void thread_run_teardown(void) {
+  for (int i = 0; i < nthr; i++) if (thr[i]) { if (thr[i]->ctx) uc_context_free(thr[i]->ctx); free(thr[i]); thr[i] = NULL; }
+  nthr = 0;
+}
+#endif
