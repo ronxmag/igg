@@ -330,3 +330,16 @@ func TestChooseEngineFlagAndWindows(t *testing.T) {
 		t.Fatalf("windows must stay wine, got %q", e)
 	}
 }
+
+// 1.1.0 (the admin ml8): "Start another window" opens a NEW copy on the Mac ("open -n"), the Wine app with --add-window.
+func TestAnotherArgs(t *testing.T) {
+	w := anotherArgs("/G", EngineWine)
+	exe, _ := os.Executable() // 1.2.0 SETTINGS-SYNC: the Wine app gets the relay's path
+	if strings.Join(w, "|") != "-n|--env|GW_SYNC_HELPER="+exe+"|/G/GodsWar.app|--args|--add-window" {
+		t.Fatalf("wine: %q", w)
+	}
+	n := anotherArgs("/G", EngineNative)
+	if strings.Join(n, "|") != "-n|/G/"+NativeApp {
+		t.Fatalf("native: %q", n)
+	}
+}

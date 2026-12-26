@@ -45,8 +45,26 @@ One small program per platform: downloads the client zip from the VPS, checks it
   Corporation / Microsoft Code Signing PCA 2011, checked in the VM). If WinSxS has no x86 vc80.crt >= 762 with msvcp80.dll, it runs
   it elevated (one UAC prompt) with `/q:a /c:"msiexec /i vcredist.msi /qn /norestart"`; a declined prompt prints the manual
   install hint and the game still starts. `--force-runtime` runs it anyway (testing).
+- Settings sync (1.2.0, `setsync.go`, `relay*.go`): skill bars and the other per-character Settings/User elements follow the
+  account between Windows, the Mac Wine app, GodsWar Native and the iPhone (player site `/api/settings/v2`; Go port of
+  `native/exe-port/host/setsync.c`, same rules, state and switches). `gwlauncher --settings-relay --dir <play folder>` runs
+  in the background while the game plays: config.ini points at 127.0.0.1:<port>, the login connection is forwarded byte
+  for byte, the account comes from the login frame (memory only), the login answer waits for the pull (max 6 s), changes
+  are pushed 3 s after the game writes them and at exit, then config.ini gets the real server back. Windows: `Launch`
+  starts or reuses it. Mac Wine: the app's launcher script starts it (`launcher/app-build/apply_settings_relay.py`; needs a
+  new GodsWar.app build). Off: `GW_SYNC=0` or `settings-sync.off` in the data folder. Log: `settings-sync.log` there.
+  1.2.2: the game saves these files only at System > Quit or the window's close box (WM_CLOSE in the world = the game's
+  17 s logout countdown, then its own save); a force-quit saves nothing. An empty skill bar never replaces one with
+  skills, either way (`barSlots`, the Native guard's rule); a failed login pull no longer stops the session's uploads
+  (the character list is fetched first), but an element this computer never merged is not sent over the account's copy
+  (state `unmerged`; the next pull takes the server's); changes kept by the pull go up straight away; a pull answer after
+  the 6 s hold is not merged; requests carry `User-Agent: gwlauncher/<version> settings-sync`.
 - Testing flags: `--manifest-url`, `--channel-url`, `--allow-file-urls` (file:// manifest/channel/zips, still checked against
   the compiled-in key), `--no-patch`, `--no-launch`.
 - Test: `go test ./...` (9 tests, local HTTP server, no screen). Real run without launching: `HOME=/tmp/x ./gwlauncher-mac-1.0.0 --no-launch`.
 - Publish: `publish_downloads.sh <client version> <mac zip> <windows zip>`.
 - VPS: Caddy `/downloads/*` serves `/var/www/gwdownloads` (manifest, `files/`).
+
+## The updater inside GodsWar Native
+
+Its source is in [`native/gwupdate/`](../native/gwupdate/).

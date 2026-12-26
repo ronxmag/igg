@@ -57,6 +57,7 @@ type guiApp struct {
 	news       []NewsItem
 	sel        int // selected news item
 	server     string
+	multi      MultiWindow // 1.1.0: the server's multi-window answer (zero = off / not known)
 	hover      string
 	press      string
 	settings   bool
@@ -86,6 +87,7 @@ var (
 	rProgress = image.Rect(84, 470, 452, 488)
 	rUpdate   = image.Rect(462, 452, 576, 488)
 	rStart    = image.Rect(592, 440, 741, 495)
+	rAnother  = image.Rect(90, 392, 290, 420) // 1.1.0 (the admin ml8): another game window; the launcher stays open
 	rClose    = image.Rect(664, 94, 738, 126)
 	rPanel    = image.Rect(150, 34, 636, 508) // 1.0.7: display mode, sizes that fit, sound and volumes
 )
@@ -153,6 +155,8 @@ func (a *guiApp) windowSizes() []struct{ ID, Label string } {
 	if a.cfg.Platform == "mac" && a.cfg.Engine == EngineNative {
 		var out []struct{ ID, Label string }
 		for _, d := range all {
+			// 1.2.4: Native 0.8.4+ draws any shape (live resize; 0.8.3 already kept the window's shape), so every size from
+			// 1024 wide is offered; 1.0.9 offered 4:3 only
 			if w, _, _ := sizeWH(d.ID); w >= 1024 {
 				out = append(out, d)
 			}
@@ -167,21 +171,45 @@ func (a *guiApp) windowSizes() []struct{ ID, Label string } {
 // fitSize turns a saved or installed size that this screen cannot show into the largest one it can (review: a size saved
 // on a bigger monitor, or a 1.0.6 choice, would otherwise be written and then shrunk or clipped).
 func (a *guiApp) fitSize(size string) string {
+	sw, sh := gameScreenSize()
+	return fitSizeOn(size, a.windowSizes(), sw, sh, a.cfg.Platform == "mac")
+}
+
+// fitSizeOn: size as it is when it is offered (sizes) or, 1.0.9, when it is any other size that fits the known screen
+// (the game's own Display window offers 1920x1200 and 2560x1440 too); else the largest offered size of the same shape
+// (4:3 stays 4:3, 16:9 stays 16:9) that is not bigger, else the largest that is not bigger.
+func fitSizeOn(size string, sizes []struct{ ID, Label string }, sw, sh int, mac bool) string {
 	if size == "full" || size == "" {
 		return size
 	}
-	sizes := a.windowSizes()
 	for _, d := range sizes {
 		if d.ID == size {
 			return size
 		}
 	}
-	w, _, _ := sizeWH(size)
-	best := sizes[0].ID
+	w, h, ok := sizeWH(size)
+	margin := 40
+	if mac {
+		margin = 28
+	}
+	if ok && sw > 0 && sh > 0 && w <= sw && h+margin <= sh {
+		return size
+	}
+	best, bestArea, same, sameArea := sizes[0].ID, 0, "", 0
 	for _, d := range sizes {
-		if dw, _, _ := sizeWH(d.ID); dw <= w {
-			best = d.ID
+		dw, dh, _ := sizeWH(d.ID)
+		if dw > w || dh > h {
+			continue
 		}
+		if dw*dh > bestArea {
+			best, bestArea = d.ID, dw*dh
+		}
+		if h > 0 && dh > 0 && abs(dw*1000/dh-w*1000/h) < 20 && dw*dh > sameArea {
+			same, sameArea = d.ID, dw*dh
+		}
+	}
+	if same != "" {
+		return same
 	}
 	return best
 }
@@ -280,6 +308,10 @@ func (a *guiApp) render() *image.RGBA {
 		upLabel = "Working..."
 	}
 	pill(img, rUpdate, upLabel, 14, add("update", rUpdate, !a.busy && !a.settings && !a.started), !a.busy && !a.started)
+	if a.multi.On { // hidden while the server allows one window per account (or cannot be asked)
+		canAnother := a.root != "" && !a.busy && !a.started
+		pill(img, rAnother, "Start another window", 13, add("another", rAnother, canAnother && !a.settings), canAnother)
+	}
 	canStart := a.root != "" && !a.busy && !a.started
 	switch {
 	case artImg("start") == nil:
@@ -635,6 +667,8 @@ func (a *guiApp) click(id string) {
 		a.runUpdate()
 	case id == "start":
 		a.start()
+	case id == "another":
+		a.startAnother()
 	}
 }
 
@@ -684,6 +718,7 @@ func (a *guiApp) runUpdate() {
 	a.mu.Unlock()
 	a.redraw()
 	go a.checkServer()
+	go a.checkMulti()
 	before := readState(a.cfg.DataDir)
 	root, err := Update(a.cfg)
 	after := readState(a.cfg.DataDir)
@@ -730,6 +765,16 @@ func (a *guiApp) checkServer() {
 	a.set(func() { a.server = s })
 }
 
+// checkMulti refreshes the multi-window answer (shown or hidden button).
+func (a *guiApp) checkMulti() MultiWindow {
+	mw, err := FetchMultiWindow(a.cfg)
+	if err != nil && a.cfg.Logf != nil {
+		a.cfg.Logf("multi-window status: %v (button hidden)", err)
+	}
+	a.set(func() { a.multi = mw })
+	return mw
+}
+
 func (a *guiApp) start() {
 	a.mu.Lock()
 	root := a.root
@@ -759,6 +804,11 @@ func (a *guiApp) start() {
 	if err := applyUI(root, a.cfg.Platform, a.cfg.Engine, stNow.UI); err != nil && a.cfg.Logf != nil {
 		a.cfg.Logf("could not set the interface size: %v", err)
 	}
+	if a.cfg.Platform != "mac" && !gameRunning(root) { // 1.0.9: the world's aspect follows the window (16:9 etc.)
+		if err := windowAspect(root); err != nil && a.cfg.Logf != nil {
+			a.cfg.Logf("could not set the picture aspect: %v", err)
+		}
+	}
 	if stNow.Music != "" || stNow.Effects != "" {
 		err := applyVolumes(root, a.cfg.Platform, a.cfg.Engine, stNow.Music, stNow.Effects)
 		if err != nil && a.cfg.Logf != nil {
@@ -782,6 +832,41 @@ func (a *guiApp) start() {
 	}
 	time.Sleep(1500 * time.Millisecond)
 	a.quit()
+}
+
+// startAnother (1.1.0, the admin ml8 "Start another window"): opens one more game window and keeps the launcher open, so
+// it can be pressed again. It writes no settings and never updates: a window may already be playing from these files
+// (START wrote the settings for the first one).
+func (a *guiApp) startAnother() {
+	a.mu.Lock()
+	root := a.root
+	if root == "" || a.busy || a.started {
+		a.mu.Unlock()
+		return
+	}
+	a.status, a.detail = "Checking the server...", ""
+	a.mu.Unlock()
+	a.redraw()
+	// Ask again at every press: the switch may have been turned off since the window opened. With it off a second
+	// login would close the first window, so nothing starts.
+	if mw := a.checkMulti(); !mw.On {
+		a.set(func() {
+			a.status = "The server allows one game window right now."
+			a.detail = "Your open game window keeps playing."
+		})
+		return
+	}
+	a.set(func() { a.status = "Opening another game window..." })
+	ensureRuntime(a.cfg, false)
+	err := LaunchAnother(root, a.cfg.Platform, a.cfg.Engine)
+	a.set(func() {
+		if err != nil {
+			a.status, a.detail = "Could not open another window.", err.Error()
+			return
+		}
+		a.status = fmt.Sprintf("Another window is opening (%d at most).", a.multi.MaxWindows)
+		a.detail = "Press again for one more. One too many closes the oldest window."
+	})
 }
 
 // runGUI shows the launcher window; it returns an error when no window can be shown (the caller falls back).

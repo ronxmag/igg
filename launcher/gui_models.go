@@ -32,7 +32,7 @@ func applyModels(root, platform, engine, models string) ([]string, error) {
 	case platform != "mac":
 		return nil, setIniValue(filepath.Join(root, "config.ini"), "SYSTEM", "Avatar", models)
 	case engine == EngineNative:
-		p := filepath.Join(root, NativeApp, "Contents", "Resources", "settings.ini")
+		p := nativeSettings(root)
 		if _, err := os.Stat(p); err != nil {
 			return nil, nil
 		}
@@ -108,12 +108,14 @@ func LaunchEnv(root, platform, engine string, env []string) error {
 		return Launch(root, platform, engine)
 	}
 	args := []string{}
-	for _, e := range env {
-		args = append(args, "--env", e)
-	}
 	app := "GodsWar.app"
 	if engine == EngineNative {
 		app = NativeApp
+	} else {
+		env = append(env, syncHelperEnv()...) // SETTINGS-SYNC (relay_launch.go)
+	}
+	for _, e := range env {
+		args = append(args, "--env", e)
 	}
 	return exec.Command("/usr/bin/open", append(args, filepath.Join(root, app))...).Start()
 }
@@ -129,7 +131,7 @@ func installedModels(st State, platform, engine string) string {
 		}
 	case engine == EngineNative:
 		if st.NativeRoot != "" {
-			val = keyValue(filepath.Join(st.NativeRoot, NativeApp, "Contents", "Resources", "settings.ini"), "avatar")
+			val = keyValue(nativeSettings(st.NativeRoot), "avatar")
 		}
 	default:
 		home, _ := os.UserHomeDir()

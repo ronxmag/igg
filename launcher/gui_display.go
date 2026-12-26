@@ -22,8 +22,10 @@ import (
 
 // DisplaySizes are the window sizes offered (4:3: the game draws 1024x768 and stretches it); "full" = full screen.
 var DisplaySizes = []struct{ ID, Label string }{
-	{"800x600", "800 x 600"}, {"1024x768", "1024 x 768"}, {"1152x864", "1152 x 864"},
-	{"1280x960", "1280 x 960"}, {"1440x1080", "1440 x 1080"}, {"1600x1200", "1600 x 1200"},
+	// 1.0.9 (the admin 26 Nov): 4:3, 16:9 and 16:10, matching the game's own Display window (larger screens: Full screen)
+	{"800x600", "800 x 600"}, {"1024x768", "1024 x 768"}, {"1280x960", "1280 x 960"}, {"1600x1200", "1600 x 1200"},
+	{"1280x720", "1280 x 720"}, {"1366x768", "1366 x 768"}, {"1600x900", "1600 x 900"},
+	{"1920x1080", "1920 x 1080"}, {"1440x900", "1440 x 900"}, {"1680x1050", "1680 x 1050"},
 }
 
 // sizesThatFit: the DisplaySizes that fit the screen the game sees, with room for a title bar (Windows 40 px; Mac 28:
@@ -70,10 +72,15 @@ func knownSize(w, h int) string {
 	if w <= 0 || h <= 0 {
 		return ""
 	}
+	for _, s := range DisplaySizes { // exact first: 1280x960 and 1280x720 share a width
+		if sw, sh, ok := sizeWH(s.ID); ok && sw == w && sh == h {
+			return s.ID
+		}
+	}
 	best, bestD := "", 1<<30
 	for _, s := range DisplaySizes {
-		if sw, _, ok := sizeWH(s.ID); ok {
-			if d := abs(sw - w); d < bestD {
+		if sw, sh, ok := sizeWH(s.ID); ok {
+			if d := abs(sw-w) + abs(sh-h); d < bestD {
 				best, bestD = s.ID, d
 			}
 		}
@@ -110,8 +117,52 @@ func setWineSetting(root, key, value string) error {
 	return setKeyLine(p, regexp.MustCompile(`^\s*`+regexp.QuoteMeta(key)+`\s*=`), line)
 }
 
+// nativeSettings: Native's settings file. Since the first distributed build the app's launcher script keeps it in
+// ~/Library/Application Support/GodsWar Native (with the Client copy and run/); the bundle's Resources/settings.ini is
+// the pre-release layout, used only when that file is the one that exists (0.8.5: before this the launcher wrote only
+// there, so its size, sound and model choices never reached a distributed Native).
 func nativeSettings(root string) string {
+	if sup := os.Getenv("GW_NATIVE_SUPPORT"); sup != "" { // the app's launcher script honours the same override
+		return filepath.Join(sup, "settings.ini")
+	}
+	if home, err := os.UserHomeDir(); err == nil {
+		if p := filepath.Join(home, "Library", "Application Support", "GodsWar Native", "settings.ini"); statOK(p) {
+			return p
+		}
+	}
 	return filepath.Join(root, NativeApp, "Contents", "Resources", "settings.ini")
+}
+
+// dropKeyLines removes every "key=" line for the given keys, keeping the rest of the file and its mode.
+func dropKeyLines(path string, keys ...string) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	st, _ := os.Stat(path)
+	var out []string
+	changed := false
+	for _, l := range strings.Split(string(b), "\n") {
+		drop := false
+		for _, k := range keys {
+			if regexp.MustCompile(`^\s*` + regexp.QuoteMeta(k) + `\s*=`).MatchString(l) {
+				drop = true
+			}
+		}
+		if drop {
+			changed = true
+			continue
+		}
+		out = append(out, l)
+	}
+	if !changed {
+		return nil
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(strings.Join(out, "\n")), st.Mode().Perm()); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
 
 // nativePercent: the Native window as % of 1024x768 (its uisize, 100-200).
@@ -119,11 +170,12 @@ func nativePercent(size string) string {
 	if size == "full" {
 		return "auto"
 	}
-	w, _, ok := sizeWH(size)
+	w, h, ok := sizeWH(size)
 	if !ok {
 		return ""
 	}
-	return strconv.Itoa(min(200, max(100, (w*100+512)/1024)))
+	// Native draws a 4:3 picture: a widescreen size gets the largest 4:3 picture that fits its height (1.0.9)
+	return strconv.Itoa(min(200, max(100, min((w*100+512)/1024, (h*100+384)/768))))
 }
 
 // applyDisplay writes the size ("" = untouched) and sound ("" = untouched) choices for the installed game.
@@ -163,6 +215,15 @@ func applyDisplay(root, platform, engine, size, sound string) error {
 		}
 		if pc := nativePercent(size); pc != "" {
 			note(setKeyLine(p, regexp.MustCompile(`^\s*uisize\s*=`), "uisize="+pc))
+		}
+		// 0.8.5: Native opens a chosen width x height at that size and shape (fitted to the screen) when it has no
+		// remembered window (winw/winh, written when the player drags it), so a NEW choice here replaces the drag.
+		// Play applies the stored choice at every start: the same size again must leave the drag alone.
+		if w, h, ok := sizeWH(size); ok && size != "full" &&
+			(strings.TrimSpace(keyValue(p, "width")) != strconv.Itoa(w) || strings.TrimSpace(keyValue(p, "height")) != strconv.Itoa(h)) {
+			note(setKeyLine(p, regexp.MustCompile(`^\s*width\s*=`), "width="+strconv.Itoa(w)))
+			note(setKeyLine(p, regexp.MustCompile(`^\s*height\s*=`), "height="+strconv.Itoa(h)))
+			note(dropKeyLines(p, "winw", "winh"))
 		}
 		if sound != "" {
 			note(setKeyLine(p, regexp.MustCompile(`^\s*sound\s*=`), "sound="+map[bool]string{true: "1", false: "0"}[sound == SoundOn]))
@@ -232,6 +293,11 @@ func installedDisplay(st State, platform, engine string) (string, string) {
 		size := "full"
 		if pc, err := strconv.Atoi(u); err == nil {
 			size = knownSize(1024*pc/100, 768*pc/100)
+		}
+		if w, e1 := strconv.Atoi(strings.TrimSpace(keyValue(p, "width"))); e1 == nil && u != "auto" {
+			if h, e2 := strconv.Atoi(strings.TrimSpace(keyValue(p, "height"))); e2 == nil && (w != 1024 || h != 768) {
+				size = knownSize(w, h) // 0.8.5: a chosen size is kept as width/height
+			}
 		}
 		return size, snd(keyValue(p, "sound"))
 	default:
@@ -327,7 +393,7 @@ func gameDisplayFull(root, platform, engine string) (string, string, int64) {
 			}
 		}
 		ui := kv["UIScale"]
-		if ui != UINormal && ui != UICompact && ui != UILarge {
+		if !validUI(ui) {
 			ui = ""
 		}
 		if size != "" || ui != "" {
@@ -457,3 +523,5 @@ func installedVolumes(st State, platform, engine string) (string, string) {
 	}
 	return music, effects
 }
+
+func statOK(p string) bool { _, err := os.Stat(p); return err == nil }

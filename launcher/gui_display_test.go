@@ -15,15 +15,15 @@ func TestApplyDisplay(t *testing.T) {
 	root := t.TempDir()
 	ini := filepath.Join(root, "config.ini")
 	os.WriteFile(ini, []byte("[SYSTEM]\r\nSCREENWIDTH=1024\r\nSCREENHEIGHT=768\r\nISWINDOWS=0\r\nSOUND=1\r\n"), 0o644)
-	if err := applyDisplay(root, "windows", EngineWine, "1440x1080", SoundOff); err != nil {
+	if err := applyDisplay(root, "windows", EngineWine, "1440x900", SoundOff); err != nil {
 		t.Fatal(err)
 	}
-	if iniValue(ini, "SYSTEM", "SCREENWIDTH") != "1440" || iniValue(ini, "SYSTEM", "SCREENHEIGHT") != "1080" ||
+	if iniValue(ini, "SYSTEM", "SCREENWIDTH") != "1440" || iniValue(ini, "SYSTEM", "SCREENHEIGHT") != "900" ||
 		iniValue(ini, "SYSTEM", "ISWINDOWS") != "0" || iniValue(ini, "SYSTEM", "FULL_WINDOWS") != "0" || iniValue(ini, "SYSTEM", "SOUND") != "0" {
 		b, _ := os.ReadFile(ini)
 		t.Fatalf("windows config.ini: %q", b)
 	}
-	if s, snd := installedDisplay(State{ClientRoot: root}, "windows", EngineWine); s != "1440x1080" || snd != SoundOff {
+	if s, snd := installedDisplay(State{ClientRoot: root}, "windows", EngineWine); s != "1440x900" || snd != SoundOff {
 		t.Fatalf("windows read-back %s %s", s, snd)
 	}
 	// Mac Wine: settings.conf sizes ("auto" = full screen) and SOUND in the prefix's config.ini
@@ -54,6 +54,35 @@ func TestApplyDisplay(t *testing.T) {
 	}
 	if s, snd := installedDisplay(State{NativeRoot: root}, "mac", EngineNative); s != "1600x1200" || snd != SoundOff {
 		t.Fatalf("native read-back %s %s", s, snd)
+	}
+	// 0.8.5: the distributed Native keeps settings.ini in Application Support (the launcher wrote only the bundle copy
+	// before); a chosen size goes in as width/height and replaces a remembered drag (winw/winh)
+	sup := filepath.Join(home, "Library", "Application Support", "GodsWar Native", "settings.ini")
+	os.MkdirAll(filepath.Dir(sup), 0o755)
+	os.WriteFile(sup, []byte("# x\nwidth=1024\nheight=768\nsound=1\nwinw=1198\nwinh=903\nuisize=117\n"), 0o600)
+	applyDisplay(root, "mac", EngineNative, "1600x900", SoundOff)
+	b, _ = os.ReadFile(sup)
+	if got := string(b); got != "# x\nwidth=1600\nheight=900\nsound=0\nuisize=117\n" {
+		t.Fatalf("native support settings: %q", got)
+	}
+	if st, _ := os.Stat(sup); st.Mode().Perm() != 0o600 {
+		t.Fatalf("native settings mode %v", st.Mode().Perm())
+	}
+	if s, snd := installedDisplay(State{NativeRoot: root}, "mac", EngineNative); s != "1600x900" || snd != SoundOff {
+		t.Fatalf("native support read-back %s %s", s, snd)
+	}
+	// Play applies the stored size at every start: the same size again keeps a drag the player made since
+	os.WriteFile(sup, []byte("width=1600\nheight=900\nwinw=1400\nwinh=800\nuisize=117\n"), 0o600)
+	applyDisplay(root, "mac", EngineNative, "1600x900", "")
+	if b, _ = os.ReadFile(sup); !strings.Contains(string(b), "winw=1400\n") || !strings.Contains(string(b), "winh=800\n") {
+		t.Fatalf("native drag lost on a repeat apply: %q", b)
+	}
+	applyDisplay(root, "mac", EngineNative, "full", "")
+	if b, _ = os.ReadFile(sup); !strings.Contains(string(b), "uisize=auto\n") || !strings.Contains(string(b), "width=1600\n") {
+		t.Fatalf("native full: %q", b)
+	}
+	if s, _ := installedDisplay(State{NativeRoot: root}, "mac", EngineNative); s != "full" {
+		t.Fatalf("native full read-back %s", s)
 	}
 	// "" leaves everything as it is
 	os.WriteFile(ini, []byte("[SYSTEM]\r\nSCREENWIDTH=800\r\n"), 0o644)
@@ -95,10 +124,23 @@ func TestSizesThatFit(t *testing.T) {
 	if got := sizesThatFit(1000, 643, false); len(got) != 1 || got[0].ID != "800x600" {
 		t.Fatalf("200%% VM screen: %v", got)
 	}
-	if got := sizesThatFit(1920, 1080, false); got[len(got)-1].ID != "1280x960" {
+	if got := sizesThatFit(1920, 1080, false); func() bool {
+		for _, d := range got {
+			if d.ID == "1920x1080" || d.ID == "1600x1200" {
+				return true
+			}
+		}
+		return false
+	}() || len(got) < 5 {
 		t.Fatalf("1080p: %v", got)
 	}
-	if got := sizesThatFit(1440, 812, true); got[len(got)-1].ID != "1024x768" { // MacBook Air, Dock shown (review)
+	if got := sizesThatFit(1440, 812, true); func() bool { // MacBook Air, Dock shown (review): 1024x768 yes, 1280x960 no
+		has := map[string]bool{}
+		for _, d := range got {
+			has[d.ID] = true
+		}
+		return !has["1024x768"] || has["1280x960"]
+	}() {
 		t.Fatalf("mac 1440x900: %v", got)
 	}
 	if len(sizesThatFit(0, 0, false)) != len(DisplaySizes) || len(sizesThatFit(300, 200, false)) != 1 {
@@ -264,5 +306,56 @@ func TestDefaultModelsOnce(t *testing.T) {
 	}
 	if defaultModelsOnce(State{}, root, "mac", EngineNative) || defaultModelsOnce(State{}, root, "windows", EngineWine) {
 		t.Fatal("only the Mac Wine app")
+	}
+}
+
+// 1.0.9: a new Mac player gets Native without a question; an existing Wine install keeps Wine; Windows is always wine.
+func TestChooseEngineDefaults(t *testing.T) {
+	data := t.TempDir()
+	cfg := &Config{Platform: "mac", DataDir: data}
+	if e := chooseEngine(cfg, "", ""); e != EngineNative {
+		t.Fatalf("new player: %s", e)
+	}
+	data2 := t.TempDir()
+	writeState(data2, State{ClientRoot: "/x/GodsWar"})
+	if e := chooseEngine(&Config{Platform: "mac", DataDir: data2}, "", ""); e != EngineWine {
+		t.Fatalf("existing Wine install: %s", e)
+	}
+	if e := chooseEngine(&Config{Platform: "mac", DataDir: t.TempDir()}, EngineWine, ""); e != EngineWine {
+		t.Fatalf("saved wine: %s", e)
+	}
+	if e := chooseEngine(&Config{Platform: "windows", DataDir: t.TempDir()}, "", ""); e != EngineWine {
+		t.Fatalf("windows: %s", e)
+	}
+}
+
+// 1.0.9: a size the game's Display window offers but launcher Settings does not (2560x1440) is kept when it fits the
+// screen, and shrinks with its shape when it does not.
+func TestFitSizeKeepsGameSizes(t *testing.T) {
+	cases := []struct {
+		size   string
+		sw, sh int
+		want   string
+	}{
+		{"2560x1440", 3840, 2160, "2560x1440"},
+		{"1920x1200", 2560, 1600, "1920x1200"},
+		{"2560x1440", 1920, 1200, "1920x1080"},
+		{"1920x1200", 1728, 1117, "1680x1050"},
+		{"1280x960", 1728, 1117, "1280x960"},
+		{"full", 1728, 1117, "full"},
+	}
+	for _, c := range cases {
+		if got := fitSizeOn(c.size, sizesThatFit(c.sw, c.sh, true), c.sw, c.sh, true); got != c.want {
+			t.Errorf("%s on %dx%d: got %s, want %s", c.size, c.sw, c.sh, got, c.want)
+		}
+	}
+}
+
+// 1.0.9: Native's 4:3 picture fits a widescreen window's height.
+func TestNativePercentWidescreen(t *testing.T) {
+	for in, want := range map[string]string{"1024x768": "100", "1280x960": "125", "1600x1200": "156", "1920x1080": "141", "1366x768": "100", "1680x1050": "137", "full": "auto"} {
+		if got := nativePercent(in); got != want {
+			t.Errorf("%s: got %s, want %s", in, got, want)
+		}
 	}
 }

@@ -7,7 +7,7 @@ OUT="$(cd "${1:?usage: build.sh OUTDIR}" 2>/dev/null && pwd || (mkdir -p "$1" &&
 VER="$(sed -n 's/^const Version = "\(.*\)"/\1/p' launcher.go)"
 : "${GW_MANIFEST_URL:?set GW_MANIFEST_URL, e.g. https://your.host/downloads/manifest.json}"
 : "${GW_UPDATE_PUBKEY:?set GW_UPDATE_PUBKEY, the base64 public key printed by tools/make-update-key.sh}"
-LDF="-s -w -X main.PublicKey=$GW_UPDATE_PUBKEY -X main.DefaultManifestURL=$GW_MANIFEST_URL${GW_NEWS_HOST:+ -X main.NewsHost=$GW_NEWS_HOST}"
+LDF="-s -w -X main.PublicKey=$GW_UPDATE_PUBKEY -X main.DefaultManifestURL=$GW_MANIFEST_URL${GW_NEWS_HOST:+ -X main.NewsHost=$GW_NEWS_HOST}${GW_LOGIN_ADDR:+ -X main.syncLiveLogin=$GW_LOGIN_ADDR}"
 go test ./... >/dev/null
 # The Mac build uses cgo for the launcher window (AppKit, gui_window_darwin.m); one build per architecture, then lipo.
 export MACOSX_DEPLOYMENT_TARGET=11.0
@@ -15,6 +15,11 @@ GOOS=darwin GOARCH=arm64 CGO_ENABLED=1 CC="clang -arch arm64" go build -trimpath
 GOOS=darwin GOARCH=amd64 CGO_ENABLED=1 CC="clang -arch x86_64" go build -trimpath -ldflags "$LDF" -o "$OUT/.amd64" .
 lipo -create "$OUT/.arm64" "$OUT/.amd64" -output "$OUT/gwlauncher-mac-$VER"
 rm "$OUT/.arm64" "$OUT/.amd64"; chmod 755 "$OUT/gwlauncher-mac-$VER"
+# Developer ID signing (tools/notarise/README.md): only when a "Developer ID Application" identity and the gwnotary
+# notarytool profile both exist; otherwise "skipped" and nothing changes. Runs here, before the binary is copied into the
+# app and before publish_downloads.sh hashes it for the manifest (launchers self-update to this bare file).
+NOTARISE="$(cd ../../.. && pwd)/tools/notarise/notarise.sh"
+[ ! -f "$NOTARISE" ] || bash "$NOTARISE" --binary "$OUT/gwlauncher-mac-$VER"
 # Microsoft's VC++ 2005 SP1 (MFC security update) x86 redistributable, embedded in the Windows exe (runtime_windows.go).
 # Not in git: fetched from microsoft.com when missing and always checked against the pinned sha256.
 VCR=vcredist/vcredist_x86.exe; VCSUM="$(sed -n 's/^const VCRedistSHA256 = "\(.*\)"/\1/p' runtime_windows.go)"
@@ -72,4 +77,6 @@ cat > "$APP/Contents/Info.plist" <<PL
 </dict></plist>
 PL
 codesign --force --sign - "$APP"; codesign --verify --strict "$APP"
+# Same condition: hardened runtime, notarised and stapled before publish_downloads.sh zips it (GodsWar-Launcher-mac.zip).
+[ ! -f "$NOTARISE" ] || bash "$NOTARISE" "$APP"
 echo "built $VER in $OUT"

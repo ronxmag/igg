@@ -141,3 +141,85 @@ func TestUISetFailureFallsBack(t *testing.T) {
 		t.Fatalf("not back to normal: exe same %v, LevelExp same %v, mode %q", bytes.Equal(exe0, exe1), bytes.Equal(lvl0, lvl1), m)
 	}
 }
+
+// 1.0.9: a widescreen set (client 1.5.10 UISets/1920x1080) switches; normal is byte-exact. The aspect follows the window
+// (setAspect / windowAspect from config.ini) and goes back to stock.
+func TestUISetWidescreen(t *testing.T) {
+	src := os.Getenv("GW_UISET_CLIENT_WIDE")
+	if src == "" {
+		t.Skip("GW_UISET_CLIENT_WIDE not set")
+	}
+	root := filepath.Join(t.TempDir(), "c")
+	if out, err := exec.Command("cp", "-cR", src, root).CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	exe := filepath.Join(root, "GodsWar.exe")
+	exe0, _ := os.ReadFile(exe)
+	for _, ui := range []string{"1920x1080", "1366x768", UICompact, "2560x1600"} {
+		if err := setUISet(root, ui); err != nil {
+			t.Fatal(ui, err)
+		}
+		m, _ := os.ReadFile(filepath.Join(root, ".ui-mode"))
+		if uiFromMode(string(m)) != ui {
+			t.Fatalf("%s: mode %q", ui, m)
+		}
+	}
+	ini := filepath.Join(root, "config.ini")
+	setIniValue(ini, "SYSTEM", "SCREENWIDTH", "1920")
+	setIniValue(ini, "SYSTEM", "SCREENHEIGHT", "1080")
+	if err := windowAspect(root); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(exe)
+	if string(b[aspectOff:aspectOff+4]) != string(aspectFor(1920, 1080)) {
+		t.Fatal("aspect not written from config.ini")
+	}
+	if err := setAspect(root, 1366, 768); err != nil { // one this launcher wrote can be changed again
+		t.Fatal(err)
+	}
+	if err := setUISet(root, UINormal); err != nil {
+		t.Fatal(err)
+	}
+	if err := setAspect(root, 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	b, _ = os.ReadFile(exe)
+	if !bytes.Equal(b, exe0) {
+		t.Fatal("normal + stock aspect is not byte-exact")
+	}
+}
+
+// 1.0.9: START on Windows with a 16:9 choice on a 1728x1117 screen: the window shrinks with its shape (1600x900), the
+// interface set is the one chosen (1920x1080), and the picture aspect follows the window (16:9).
+func TestStartSequenceWidescreen(t *testing.T) {
+	src := os.Getenv("GW_UISET_CLIENT_WIDE")
+	if src == "" {
+		t.Skip("GW_UISET_CLIENT_WIDE not set")
+	}
+	root := filepath.Join(t.TempDir(), "c")
+	if out, err := exec.Command("cp", "-cR", src, root).CombinedOutput(); err != nil {
+		t.Fatal(string(out))
+	}
+	size := fitSizeOn("1920x1080", sizesThatFit(1728, 1117, false), 1728, 1117, false)
+	if size != "1600x900" {
+		t.Fatalf("fit: %s", size)
+	}
+	if err := applyDisplay(root, "windows", EngineWine, size, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := applyUI(root, "windows", EngineWine, "1920x1080"); err != nil {
+		t.Fatal(err)
+	}
+	if err := windowAspect(root); err != nil {
+		t.Fatal(err)
+	}
+	ini := filepath.Join(root, "config.ini")
+	if iniValue(ini, "SYSTEM", "SCREENWIDTH") != "1600" || iniValue(ini, "SYSTEM", "SCREENHEIGHT") != "900" {
+		t.Fatal("window size not written")
+	}
+	m, _ := os.ReadFile(filepath.Join(root, ".ui-mode"))
+	b, _ := os.ReadFile(filepath.Join(root, "GodsWar.exe"))
+	if strings.TrimSpace(string(m)) != "1920x1080" || string(b[aspectOff:aspectOff+4]) != string(aspectFor(1600, 900)) {
+		t.Fatalf("mode %q aspect %x", m, b[aspectOff:aspectOff+4])
+	}
+}
