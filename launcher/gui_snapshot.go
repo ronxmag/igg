@@ -51,6 +51,18 @@ func writeSnapshots(dir string) error {
 		{"06-settings-windows", "windows", func(a *guiApp) {
 			a.root, a.server, a.news, a.status, a.settings = tmp, "online", sampleNews, "Ready to play. Press START.", true
 		}},
+		{"08-another-on-mac", "mac", func(a *guiApp) {
+			a.root, a.server, a.news, a.status = tmp, "online", sampleNews, "Ready to play. Press START."
+			a.multi = MultiWindow{On: true, MaxWindows: 2}
+		}},
+		{"09-another-pressed-off-windows", "windows", func(a *guiApp) {
+			a.root, a.server, a.news = tmp, "online", sampleNews
+			a.status, a.detail = "The server allows one game window right now.", "Your open game window keeps playing."
+		}},
+		{"10-another-opened-windows", "windows", func(a *guiApp) {
+			a.root, a.server, a.news, a.multi = tmp, "online", sampleNews, MultiWindow{On: true, MaxWindows: 2}
+			a.status, a.detail = "Another window is opening (2 at most).", "Press again for one more. One too many closes the oldest window."
+		}},
 		{"07-offline", "windows", func(a *guiApp) {
 			a.root, a.server, a.news = tmp, "offline", sampleNews
 			a.status, a.detail = "Could not check for updates. You can still play.", "Get https://YOUR-DOMAIN.example/downloads/manifest.json: no such host"

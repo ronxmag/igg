@@ -49,6 +49,9 @@ For automation: `sudo ./setup.sh --vps --yes --config config/godswar.env` (all a
 | `editor/` | Web editor: characters, items, rates, accounts |
 | `signup/` | Public sign-up / password-reset website |
 | `launcher/` | Player launcher with self-updating client (Go) |
+| `native/` | GodsWar Native: the client on a Mac without Wine (GPL-2) |
+| `wine-desktop/` | Our small change to Wine for the Mac app (LGPL) |
+| `VERSIONS.md` | Which released version each folder matches |
 | `tools/` | Helper scripts (admin account, update-signing key) |
 | `docs/` | Guides |
 | `local/` | **Your private files.** Ignored by git |
@@ -79,4 +82,8 @@ unofficial preservation project and is not affiliated with them.
 
 ## Licence
 
-GPL-3.0, see `server/LICENSE`. Credits and upstream projects: `server/NOTICE.md`.
+GPL-3.0, see `LICENSE`. Credits and upstream projects: `server/NOTICE.md`.
+
+`native/` is under the GPL 2, because it links the unicorn CPU emulator: see `native/COPYING`.
+
+`wine-desktop/` is a small change to Wine, used in the Mac app. It is under the LGPL 2.1 or later, as Wine is: see `wine-desktop/licences`.

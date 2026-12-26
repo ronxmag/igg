@@ -1,6 +1,9 @@
 // gwhost: runs the unmodified GodsWar Origin.exe (i386 PE) on arm64 macOS under unicorn,
 // with host-side Win32/D3D9 shims. See ../POINTER-MODEL.md.
 #pragma once
+#ifdef GW_AOT_HOST
+#include "uc_names.h"   // AOT host: the unicorn API is implemented over lifted C (aot/uc_aot.c); no emulator linked
+#endif
 #include <unicorn/unicorn.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -58,6 +61,10 @@ void heap_free(u32 p);
 u32 heap_size(u32 p);
 u32 heap_realloc(u32 p, u32 size, int zero);
 u32 vm_alloc(u32 size, u32 align);       // page allocator (VirtualAlloc)
+void vm_free(u32 p, u32 size);           // give a vm_alloc range back (zero pages, reused by vm_alloc)
+void vm_stats(u32 *used_mb, u32 *free_mb);
+void heap_stats(u32 *used_kb, u32 *live_kb, u32 *big_idle_kb);
+int guest_used_range(int i, u32 *lo, u32 *hi);   // i = 0, 1, ...: guest memory handed out so far; 0 = no more
 u32 gstrdup(const char *s);
 u32 gwstrdup(const char *utf8);
 
@@ -100,6 +107,11 @@ typedef struct { uint64_t decode_ns, read_ns, read_b, sleep_us, texbytes, open_n
 extern SpikeCtr g_sc; uint64_t mono_ns(void);
 void spike_samples_log(void); void spike_shims_log(int show); void spike_samples_reset(void); extern int g_spike_ms;
 char *map_path(const char *guestpath, int forwrite);    // malloc'd host path
+extern char g_data_dir[1024];                           // iOS: downloaded packs and updates (GW_DATA_DIR); "" elsewhere
+extern int (*gw_fetch_missing)(const char *rel);        // iOS: fetch the data pack holding rel (1 = installed)
+void net_keepalive(int on);   // net.c: replay the client's Ping on the game socket every 15 s while on
+void map_path_flush_cache(void);
+int map_path_is_code(const char *rel);
 u32 tls_teb(void);
 
 // d3d9 entry for user32 (present target)
@@ -109,3 +121,6 @@ u32 user_window_proc(u32 hwnd);
 
 #define WAIT_OBJECT_0 0
 #define WAIT_TIMEOUT 0x102
+
+// iOS in-place restart: host globals defined after this point are reset between runs (runreset.h)
+#include "runreset.h"

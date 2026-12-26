@@ -27,9 +27,14 @@ func dataDir() string {
 }
 
 func main() {
+	// SETTINGS-SYNC (1.2.0): the background settings relay mode, before anything else (no lock, no window, no update)
+	if len(os.Args) > 1 && os.Args[1] == "--settings-relay" {
+		os.Exit(runSettingsRelay(os.Args[2:]))
+	}
 	noLaunch := flag.Bool("no-launch", false, "download and install only")
 	manifest := flag.String("manifest-url", DefaultManifestURL, "manifest address (testing)")
 	channel := flag.String("channel-url", DefaultChannelURL, "update channel address (testing)")
+	status := flag.String("status-url", DefaultStatusURL, "multi-window status address (testing)")
 	allowFile := flag.Bool("allow-file-urls", false, "accept file:// manifest, channel and download addresses (testing)")
 	forceRuntime := flag.Bool("force-runtime", false, "Windows: run the Visual C++ 2005 runtime installer even when the runtime is present (testing)")
 	noPatch := flag.Bool("no-patch", false, "update the client with the full zip only")
@@ -53,10 +58,11 @@ func main() {
 	cfg := &Config{
 		ManifestURL: *manifest, PubKey: ed25519.PublicKey(key), DataDir: dataDir(),
 		Platform: PlatformName(), Version: Version, NoLaunch: *noLaunch,
-		ChannelURL: *channel, NoPatch: *noPatch,
+		ChannelURL: *channel, StatusURL: *status, NoPatch: *noPatch,
 		HTTP: httpClient(*allowFile), Logf: func(f string, a ...any) { fmt.Printf(f+"\n", a...) },
 	}
 	os.MkdirAll(cfg.DataDir, 0o755)
+	writeSyncHelperPointer(cfg.DataDir) // SETTINGS-SYNC: for a GodsWar.app opened without the launcher
 	if p, ok := DelegateTarget(cfg); ok {
 		os.Setenv("GW_LAUNCHER_DELEGATED", "1")
 		if runtime.GOOS == "windows" {
@@ -78,7 +84,7 @@ func main() {
 	engineAsked := false
 	if !*noLaunch && !*showNews && *engineFlag == "" && !*noGUI && os.Getenv("GW_NO_GUI") == "" {
 		cfg.Logf = guiLog(cfg.DataDir)
-		// Mac: Wine or Native is still asked on the first start and when Option is held (review d11, d146 keep it).
+		// Mac: Native for a new player (1.0.9), Wine or Native asked when Option is held.
 		cfg.Engine = chooseEngine(cfg, readState(cfg.DataDir).Engine, "")
 		engineAsked = true
 		err := runGUI(cfg)
@@ -125,7 +131,7 @@ func main() {
 }
 
 // chooseEngine: Windows always runs GodsWar.exe (wine). On a Mac the -engine flag wins; otherwise the saved choice,
-// asked on the first start and again whenever Option is held while GodsWar opens (review console d11 = ask).
+// Native for a new player (1.0.9; the admin 26 Nov), asked again whenever Option is held while GodsWar opens.
 func chooseEngine(cfg *Config, saved, flagValue string) string {
 	if cfg.Platform != "mac" {
 		return EngineWine
@@ -134,8 +140,15 @@ func chooseEngine(cfg *Config, saved, flagValue string) string {
 	switch {
 	case flagValue == EngineWine || flagValue == EngineNative:
 		e = flagValue
-	case saved == "" || optionHeld():
+	case optionHeld():
 		e = askEngine(saved)
+	case saved == "":
+		// 1.0.9 (the admin 26 Nov): a NEW Mac player gets Native without a question; a player who already has the Wine client
+		// installed (older launchers saved no engine) keeps Wine. Holding Option still asks.
+		e = EngineNative
+		if readState(cfg.DataDir).ClientRoot != "" {
+			e = EngineWine
+		}
 	}
 	if e != EngineNative {
 		e = EngineWine

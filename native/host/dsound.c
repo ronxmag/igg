@@ -1,3 +1,4 @@
+#include <TargetConditionals.h>
 // DirectSound 8 + WINMM mmio on the host, for AudioSys.dll (which keeps its own Vorbis decoder and threads).
 //
 // Sound buffers keep their PCM in guest memory (Lock returns pointers into it). A software mixer converts
@@ -13,6 +14,9 @@
 #include <AudioToolbox/AudioToolbox.h>
 #undef Handle
 #include "gw.h"
+#ifdef GW_RUN_RESET   // the audio thread outlives an iOS restart: this file keeps its globals and resets them in ds_run_reset
+#pragma clang section data="" bss=""
+#endif
 #include <math.h>
 #include <pthread.h>
 #include <fcntl.h>
@@ -100,7 +104,11 @@ static void sink_init(void) {
   if (sink >= 0) return; sink = 0; const char *e = getenv("GW_AUDIO"); if (!e) e = "";
   if (!strncmp(e, "wav:", 4)) { wavf = fopen(e + 4, "wb"); if (wavf) { wav_header(wavf, 0); sink = 1; gw_log("audio: mixing to %s", e + 4); } }
   else if (!strcmp(e, "coreaudio")) {
+#if TARGET_OS_IPHONE
+    AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_RemoteIO, kAudioUnitManufacturer_Apple, 0, 0};   // iOS shell
+#else
     AudioComponentDescription d = {kAudioUnitType_Output, kAudioUnitSubType_DefaultOutput, kAudioUnitManufacturer_Apple, 0, 0};
+#endif
     AudioComponent c = AudioComponentFindNext(NULL, &d);
     if (c && AudioComponentInstanceNew(c, &au) == noErr) {
       AudioStreamBasicDescription f = {OUT_RATE, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
@@ -250,6 +258,9 @@ SHIM(WINMM, mmioOpenA, 3) {
   free(path); u32 h = h_new(H_FILE); Handle *x = h_get(h); x->v3 = 7; MMF *m = calloc(1, sizeof *m); m->fd = fd; m->buf = heap_alloc(MMBUF, 1); x->p = m;
   return h;
 }
+#ifdef GW_RUN_RESET
+void ds_mmio_free(void *p) { MMF *m = p; close(m->fd); free(m); }   // iOS restart (core.c gw_run_reset)
+#endif
 SHIM(WINMM, mmioClose, 2) { MMF *m = mmf_of(ARG(0)); if (m) { close(m->fd); heap_free(m->buf); free(m); h_get(ARG(0))->p = NULL; h_get(ARG(0))->type = H_FREE; } return 0; }
 SHIM(WINMM, mmioRead, 3) { MMF *m = mmf_of(ARG(0)); if (!m) return (u32)-1; ssize_t n = pread(m->fd, P(ARG(1)), ARG(2), m->pos); if (n < 0) return (u32)-1; m->pos += n; return (u32)n; }
 SHIM(WINMM, mmioSeek, 3) { MMF *m = mmf_of(ARG(0)); if (!m) return (u32)-1; i32 off = ARG(1); u32 o = ARG(2);
@@ -273,3 +284,14 @@ SHIM(WINMM, mmioSetInfo, 3) { MMF *m = mmf_of(ARG(0)); if (!m) return 256; m->po
 SHIM(WINMM, mmioAdvance, 3) { MMF *m = mmf_of(ARG(0)); if (!m) return 256; u32 info = ARG(1); m->pos = m->bufoff + (r32(info + 28) - m->buf); mm_fill(m, m->pos); mm_info(m, info); return 0; }
 SHIM(WINMM, mmioCreateChunk, 3) { return 256; }
 SHIM(WINMM, mmioWrite, 3) { return (u32)-1; }
+
+#ifdef GW_RUN_RESET
+// iOS in-place restart (core.c gw_run_reset): the old run's buffers stop (their PCM is in the arena, which is replaced)
+// and the COM objects are made again by the new run; the output unit keeps running (it mixes nothing meanwhile).
+void ds_run_reset(void) {
+  pthread_mutex_lock(&dmu); DSB *b = bufs; bufs = NULL; pthread_mutex_unlock(&dmu);
+  int n = 0; while (b) { DSB *x = b->next; free(b); b = x; n++; }
+  vt_ds = vt_dsb = vt_dsn = vt_ds3d = vt_dsl = 0; g_ds = g_listener = 0; mixed_us = 0;
+  gw_log("restart: %d sound buffers of the old run freed", n);
+}
+#endif
