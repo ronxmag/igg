@@ -680,6 +680,7 @@ int main(int argc, char **argv) {
       for (int i = 0; i < 3; i++) { snprintf(b, sizeof b, "%d", fps_value(s[i], d[i])); setenv(k[i], b, 0); } }
     if (g_native) setenv("GW_NATIVE", "1", 1);   // hitex.c
     if ([S(@"fast_dress", @"1") isEqual:@"0"]) setenv("GW_FASTDRESS", "0", 0);   // dress.c: people who come into view, as the original does it
+    if ([S(@"crowd_spread", @"1") isEqual:@"0"]) setenv("GW_CROWDSPREAD", "0", 0);   // crowd.c: a crowd that appears at once, all in one picture as the original does it
     setenv("GW_SHOT_EVERY", "0", 0); setenv("GW_STAT_EVERY", "250", 0);
     setenv("GW_SPIKE", "80", 0);   // 2026-11-18: slow-frame log + frame-time histogram in gwhost.log (cheap; no sampler, no shim timing)
     // GW_TEST_SOUND=1: sound stays on in a GW_APP_TEST run (0.8.7 sound-on resize tests; test mode alone turns it off)

@@ -67,6 +67,21 @@ static const u8 KS[256] = {
 
 };
 #define KA_MAXFD 1024
+// GW_MSGWAIT (test only): when did a message reach this Mac? A thread looks every 2 ms how many bytes have arrived on the game's socket (read by the
+// game + held + still in the system); the message sizes, in order, say which byte is whose. So a message also waits while the picture stands still.
+int g_mw_on; static volatile u32 mw_got[KA_MAXFD], mw_gen; static volatile int mw_fd = -1; static u32 mw_sum, mw_sumgen, mw_rd, mw_miss; static volatile u32 mw_wr;
+static struct { u32 gen, total; uint64_t t; } mw_ring[1 << 16]; extern uint64_t now_us(void); static u32 mw_held(int fd);
+static void *mw_thread(void *u) { u32 g = 0, last = 0; for (;;) { usleep(2000); int fd = mw_fd; if (fd < 0) continue; u32 gen = mw_gen; if (gen != g) { g = gen; last = 0; }
+    u32 a = mw_got[fd], b = mw_held(fd); int n = 0; if (ioctl(fd, FIONREAD, &n) < 0) continue; a += b + (u32)n; if (a <= last || gen != mw_gen) continue; last = a;
+    u32 w = mw_wr; mw_ring[w & 65535].gen = gen; mw_ring[w & 65535].total = a; mw_ring[w & 65535].t = now_us(); __sync_synchronize(); mw_wr = w + 1; } return u; }
+static void mw_read(int fd, u32 n) { if (!g_mw_on || fd < 0 || fd >= KA_MAXFD) return; if (mw_fd != fd) { mw_gen++; mw_fd = fd; } mw_got[fd] += n; }
+static void mw_forget(int fd) { mw_got[fd] = 0; if (mw_fd == fd) { mw_fd = -1; mw_gen++; } }
+uint64_t mw_arrival(u32 size) { static int on; if (!on) { on = 1; pthread_t th; pthread_create(&th, NULL, mw_thread, NULL); pthread_detach(th); }
+  if (mw_sumgen != mw_gen) { mw_sumgen = mw_gen; mw_sum = 0; } mw_sum += size; uint64_t now = now_us();
+  if (mw_fd >= 0 && mw_sum > mw_got[mw_fd]) mw_miss++;   // more bytes in messages than read: the sizes do not add up
+  for (; mw_rd != mw_wr; mw_rd++) { u32 i = mw_rd & 65535; if ((int)(mw_ring[i].gen - mw_gen) < 0) continue; if (mw_ring[i].total >= mw_sum) return mw_ring[i].t < now ? mw_ring[i].t : now; }
+  return now; }
+void mw_sizes(u32 *sum, u32 *got, u32 *miss) { *sum = mw_sum; *got = mw_fd >= 0 ? mw_got[mw_fd] : 0; *miss = mw_miss; }
 // rx: bytes the host read for the game while it waited (the server stops a session whose writes block for 5 s, so the
 // socket is drained too); recv, select and FIONREAD serve them first, in order, unchanged.
 typedef struct { u32 sent, inj, seq; u8 ping[8]; u8 have_ping, partial, eof; u8 *rx; size_t rxn, rxcap; } KaSock;
@@ -75,7 +90,7 @@ static GW_KEEP KaSock ka[KA_MAXFD];
 static GW_KEEP u32 ka_seq;
 static GW_KEEP pthread_mutex_t ka_mu = PTHREAD_MUTEX_INITIALIZER;
 static GW_KEEP volatile int ka_on;
-static void ka_reset(int fd) { if (fd >= 0 && fd < KA_MAXFD) { pthread_mutex_lock(&ka_mu); free(ka[fd].rx); memset(&ka[fd], 0, sizeof ka[fd]); ka[fd].seq = ++ka_seq; pthread_mutex_unlock(&ka_mu); } }
+static void ka_reset(int fd) { if (fd >= 0 && fd < KA_MAXFD) { pthread_mutex_lock(&ka_mu); free(ka[fd].rx); memset(&ka[fd], 0, sizeof ka[fd]); ka[fd].seq = ++ka_seq; mw_forget(fd); pthread_mutex_unlock(&ka_mu); } }
 static void ka_drain(int fd) {   // caller holds ka_mu
   KaSock *k = &ka[fd];
   while (!k->eof && k->rxn < (64u << 20)) {
@@ -84,6 +99,7 @@ static void ka_drain(int fd) {   // caller holds ka_mu
     if (r > 0) k->rxn += (size_t)r; else { if (r == 0) k->eof = 1; break; }
   }
 }
+static u32 mw_held(int fd) { return (u32)ka[fd].rxn; }
 static int ka_buffered(int fd) { return fd >= 0 && fd < KA_MAXFD && (ka[fd].rxn || ka[fd].eof); }
 static void *ka_thread(void *u) {
   (void)u;
@@ -191,12 +207,12 @@ SHIM_ORD(WS2_32, 16, recv, 4) {
     if (!(fl & MSG_PEEK)) { memmove(k->rx, k->rx + n, k->rxn - n); k->rxn -= n; }
     int closed = !n && k->eof; pthread_mutex_unlock(&ka_mu);
     if (nl()) gw_log("NET recv(%x, %u) -> %zu (held)%s", ARG(0), ARG(2), n, closed ? " (peer closed)" : "");
-    if (n || closed) { hexlog("rx", ARG(0), P(ARG(1)), (int)n); return (u32)n; }
+    if (n && !(fl & MSG_PEEK)) mw_read(fd, (u32)n); if (n || closed) { hexlog("rx", ARG(0), P(ARG(1)), (int)n); return (u32)n; }
   }
   ssize_t r = recv(fd, P(ARG(1)), ARG(2), fl);
   if (r < 0 && (errno == EWOULDBLOCK || errno == EAGAIN)) { if (nl() >= 3) gw_log("NET recv(%x) would block", ARG(0)); return fail(); }
   if (nl()) gw_log("NET recv(%x, %u) -> %zd%s", ARG(0), ARG(2), r, r < 0 ? strerror(errno) : r == 0 ? " (peer closed)" : "");
-  if (r < 0) return fail(); hexlog("rx", ARG(0), P(ARG(1)), (int)r); (void)peerclosed_logged; return (u32)r;
+  if (r < 0) return fail(); hexlog("rx", ARG(0), P(ARG(1)), (int)r); (void)peerclosed_logged; if (r > 0 && !(fl & MSG_PEEK)) mw_read(fd, (u32)r); return (u32)r;
 }
 SHIM_ORD(WS2_32, 20, sendto, 6) { struct sockaddr_in a; g2h_addr(ARG(4), ARG(5), &a); ssize_t r = sendto(sfd(ARG(0)), P(ARG(1)), ARG(2), 0, (struct sockaddr *)&a, sizeof a); if (r < 0) return fail(); return (u32)r; }
 SHIM_ORD(WS2_32, 17, recvfrom, 6) { struct sockaddr_in a; socklen_t l = sizeof a; ssize_t r = recvfrom(sfd(ARG(0)), P(ARG(1)), ARG(2), 0, (struct sockaddr *)&a, &l); if (r < 0) return fail(); h2g_addr(&a, ARG(4), ARG(5)); return (u32)r; }
