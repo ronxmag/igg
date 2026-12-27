@@ -1,16 +1,22 @@
 # RANK-DISPLAY (2026-11-18): show a lower armour / weapon rank effect than the gear earns, chosen per character with
 # the server's /rank command. GodsWar.exe 1.5.1 (Origin layout). Three stubs at CAVE (.rdata slack, executable).
-# Per-player fields (unused by the client: no instruction touches +0x9a1..+0x9a4):
-#   +0x9a1 armour cap, +0x9a2 weapon cap (255 = none, 0 = no effect), +0x9a3 word 'RK' = caps valid.
+# Version 2 (client 1.5.41): the caps used to be at +0x9a1..+0x9a4, which is the start of the title text above the head, so the
+# client wiped them whenever it drew that text. Now the player object is 8 bytes larger (one allocation, 0x4a6b63: 0x23a68 -> 0x23a70)
+# and they live in its new tail, which no instruction of the client knows:
+#   +0x23a68 armour cap, +0x23a69 weapon cap (255 = none, 0 = no effect), +0x23a6a word 'RK' = caps valid.
 # Hooks (each a 5-byte jmp; replaced bytes are re-executed in the stub):
 #   0x4a7168 weapon rank (FUN_4a7010, esi = player, ebp = score) -> wpn
 #   0x4a7615 armour rank (FUN_4a7370, ebx = player, [esp+0xc] = score) -> arm
 #   0x4eccd9 10199 _MSG_CD_INFO handler (edi+4 = packet, esi = player) -> ttl
+#   0x4a6bb9 end of the player's creation, for a new and for a reused object (esi = player) -> new: no caps yet
 #   0x4eccc0 je (player not found) retargeted -> miss: own avatar (main player id == packet id) gets its caps too
 # Clamp = score <= threshold[cap-1], so the existing loop picks rank <= cap and its own effect id.
 .intel_syntax noprefix
 .text
 .set CAVE, 0x9C3500
+.set ARMCAP, 0x23a68
+.set WPNCAP, 0x23a69
+.set VALID, 0x23a6a
 .macro JMPA target
     .byte 0xe9
     .long \target - CAVE - (. - start) - 4
@@ -23,9 +29,9 @@ start:
 wpn:                                    # CAVE + 0
     mov ebp, eax
     xor edi, edi
-    cmp word ptr [esi+0x9a3], 0x4B52
+    cmp word ptr [esi+VALID], 0x4B52
     jne wdone
-    movzx ecx, byte ptr [esi+0x9a2]
+    movzx ecx, byte ptr [esi+WPNCAP]
     cmp ecx, 255
     je wdone
     test ecx, ecx
@@ -53,9 +59,9 @@ wdone:
 .p2align 4
 arm:
     xor edi, edi
-    cmp word ptr [ebx+0x9a3], 0x4B52
+    cmp word ptr [ebx+VALID], 0x4B52
     jne adone
-    movzx ecx, byte ptr [ebx+0x9a1]
+    movzx ecx, byte ptr [ebx+ARMCAP]
     cmp ecx, 255
     je adone
     test ecx, ecx
@@ -113,10 +119,10 @@ setcaps:                                # esi = player, edi+4 = packet; keeps al
     cmp dword ptr [edi+0x54], 0x4B525747
     jne sclear
     mov al, [edi+0x58]
-    mov [esi+0x9a1], al
+    mov [esi+ARMCAP], al
     mov al, [edi+0x59]
-    mov [esi+0x9a2], al
-    mov word ptr [esi+0x9a3], 0x4B52
+    mov [esi+WPNCAP], al
+    mov word ptr [esi+VALID], 0x4B52
     pushad
     push 1
     CALLA 0x4a7010
@@ -127,6 +133,10 @@ setcaps:                                # esi = player, edi+4 = packet; keeps al
     pop eax
     ret
 sclear:
-    mov word ptr [esi+0x9a3], 0
+    mov word ptr [esi+VALID], 0
     pop eax
     ret
+new:                                    # CAVE + 0x16D: the pool hands out used objects, so forget the last player's caps
+    and dword ptr [esi+ARMCAP], 0
+    fld dword ptr [0x96165c]            # the replaced instruction
+    JMPA 0x4a6bbf

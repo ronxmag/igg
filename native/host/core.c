@@ -277,9 +277,15 @@ static void hook_sysenter(uc_engine *u, void *ud) {
   wr(UC_X86_REG_EAX, ret); if (g_edx_set) wr(UC_X86_REG_EDX, g_ret_edx);
   g_esp = save_esp; g_shim_jumped = save_j; g_edx_set = save_e;
 }
+// A UC_HOOK_CODE anywhere (tests only: GW_LOOKTRACE, GW_MSGWAIT, GW_CALLCOUNT, GW_SCALEDIFF, GW_AOTREC, GW_PICKLOG) makes unicorn leave EIP
+// alone when it is stopped at the start of a block (cpu-exec.c), so a stop from another thread repeats or skips guest code (26 Dec 2026:
+// "unhandled guest exception e06d7363" at a start; before that AudioSys at frame 1). With such a hook the stop is made at the next shim call.
+extern void gw_uc_async_stop(uc_engine *uc); static volatile int g_code_hooks, g_stop_due;
+uc_err gw_code_hook(void *f, u32 a) { uc_hook h; if (!g_code_hooks) { g_code_hooks = 1; gw_log("code hooks on: outside stops wait for the next shim call"); } return uc_hook_add(uc, &h, UC_HOOK_CODE, f, NULL, a, a); }
+void gw_stop_soon(void) { if (g_code_hooks) g_stop_due = 1; else gw_uc_async_stop(uc); }   // from the watchdog or the profiler thread
 static void hook_intr(uc_engine *u, u32 intno, void *ud) {
   (void)u; (void)ud;
-  if (intno == 0x2e) { on_thunk(); return; }
+  if (intno == 0x2e) { on_thunk(); if (g_stop_due) { g_stop_due = 0; gw_uc_async_stop(uc); } return; }
   if (intno == 3) { gw_log("int3 at %s (ignored)", addr_sym(rd(UC_X86_REG_EIP))); return; }
   gw_fatal("CPU exception/interrupt %u at %s", intno, addr_sym(rd(UC_X86_REG_EIP)));
 }
@@ -1050,7 +1056,7 @@ static void prof_sample(u32 eip) {
   if (prof_samples % 500 == 0) prof_dump(); }
 extern int g_present_frames; extern void gw_uc_async_stop(uc_engine *uc);
 static void *prof_thread(void *arg) { (void)arg;
-  for (;;) { usleep((useconds_t)prof_ms * 1000); if (g_present_frames >= prof_from && g_present_frames < prof_to && in_emu) { g_prof_req = 1; gw_uc_async_stop(uc); } } return NULL; }
+  for (;;) { usleep((useconds_t)prof_ms * 1000); if (g_present_frames >= prof_from && g_present_frames < prof_to && in_emu) { g_prof_req = 1; gw_stop_soon(); } } return NULL; }
 static void prof_start(void) { const char *e = getenv("GW_PROF"); if (!e || (prof_ms = atoi(e)) <= 0) return;
   if (getenv("GW_PROF_FROM")) prof_from = atoi(getenv("GW_PROF_FROM")); if (getenv("GW_PROF_TO")) prof_to = atoi(getenv("GW_PROF_TO"));
   Module *m = mod_by_base(0x400000); if (m) { prof_lo = m->base + 0x1000; prof_hi = m->base + m->size; }
@@ -1075,7 +1081,7 @@ static void cc_hook(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (voi
 static void cc_start(void) { const char *e = getenv("GW_CALLCOUNT"); if (!e) return; char buf[512]; snprintf(buf, sizeof buf, "%s", e);
   if (getenv("GW_PROF_FROM")) prof_from = atoi(getenv("GW_PROF_FROM")); if (getenv("GW_PROF_TO")) prof_to = atoi(getenv("GW_PROF_TO"));
   for (char *t = strtok(buf, ","); t; t = strtok(NULL, ",")) { u32 a = (u32)strtoul(t, NULL, 16); uc_hook h;
-    if (uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)cc_hook, NULL, a, a) == UC_ERR_OK) gw_log("callcount hook %08x", a); else gw_log("callcount hook %08x FAILED", a); }
+    if (gw_code_hook((void *)cc_hook, a) == UC_ERR_OK) gw_log("callcount hook %08x", a); else gw_log("callcount hook %08x FAILED", a); }
   atexit(cc_dump); }
 // ---- GW_LOOKTRACE=1 (test only; addresses of the 2.51 exe, the same in retail): how the game dresses people who come into view.
 // "Appears" (0x472ff0) takes a figure of someone who left (0x4a6df0, by gender only) or makes one; "looks like this" (0x4e0146) only queues one
@@ -1092,7 +1098,20 @@ static void lt_hook(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (voi
     case 0x403957: { u32 j = rd(UC_X86_REG_ESI); gw_log("looktrace run f=%d ms=%u node=%08x job=%u item=%u left=%u", f, t, r32(j + 4), r32(j), r32(j + 0x30), r32(0x157660c)); } break; } }
 static void lt_start(void) { const char *e = getenv("GW_DRESSJOBS"); if (e) { u8 *b = P(0x403d4c); if (b[-2] == 0x83 && b[-1] == 0xfd && *b == 5) { *b = (u8)atoi(e); gw_log("looktrace: %u jobs a frame", *b); } else gw_log("looktrace: GW_DRESSJOBS, unknown exe"); }
   e = getenv("GW_LOOKTRACE"); if (!e || !atoi(e)) return; static const u32 at[] = {0x4a6b36, 0x4730bc, 0x4e0169, 0x4a6d3f, 0x415a00, 0x403957}; uc_hook h;
-  for (int i = 0; i < 6; i++) if (uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)lt_hook, NULL, at[i], at[i]) != UC_ERR_OK) gw_log("looktrace hook FAILED"); }
+  for (int i = 0; i < 6; i++) if (gw_code_hook((void *)lt_hook, at[i]) != UC_ERR_OK) gw_log("looktrace hook FAILED"); }
+// ---- GW_MSGWAIT=1 (test only): how long each server message waits between reaching this Mac (net.c; Net.dll makes the message at 0x10006afa, object in esi) and the
+// game taking it (0x4de864, object in ebx). <run>/msgwait.tsv: ms, picture, message number, 1 = about your own character, wait in us, messages left.
+extern int g_mw_on; extern uint64_t mw_arrival(u32 size); extern void mw_sizes(u32 *sum, u32 *got, u32 *miss);
+static struct { u32 o; uint64_t t; } mw_tab[65536]; static FILE *mw_f;
+static void mw_hook(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)u; (void)size; (void)ud;
+  int in = addr == 0x10006afa; u32 o = rd(in ? UC_X86_REG_ESI : UC_X86_REG_EBX); if (!o) return; u32 h = (o * 2654435761u) >> 16;
+  if (in) { uint64_t at = mw_arrival(r32(o + 4) & 0xffff); for (int i = 0; i < 64; i++, h = (h + 1) & 65535) if (!mw_tab[h].o || mw_tab[h].o == o) { mw_tab[h].o = o; mw_tab[h].t = at; return; } return; }
+  for (int i = 0; i < 64; i++, h = (h + 1) & 65535) if (mw_tab[h].o == o && mw_tab[h].t) { u32 me = r32(0x1575eac), c = r32(0x1576150), b = r32(c + 0x38); uint64_t w = now_us() - mw_tab[h].t; mw_tab[h].t = 0;
+    fprintf(mw_f, "%u\t%d\t%u\t%d\t%llu\t%u\n", now_ms(), g_present_frames, r32(o + 4) >> 16, me && r32(o + 8) == r32(me + 0x248), (unsigned long long)w, b ? (r32(c + 0x3c) - b) / 4 : 0); return; } }
+static void mw_end(void) { fclose(mw_f); u32 a, b, c; mw_sizes(&a, &b, &c); gw_log("msgwait: messages add up to %u of %u bytes read, %u times too many", a, b, c); }
+static void mw_start(void) { const char *e = getenv("GW_MSGWAIT"); if (!e || !atoi(e)) return; g_mw_on = 1; char p[2048]; snprintf(p, sizeof p, "%s/msgwait.tsv", g_run_dir); if (!(mw_f = fopen(p, "w"))) return; setvbuf(mw_f, NULL, _IOLBF, 0);
+  static const u32 at[] = {0x10006afa, 0x4de864}; uc_hook h; for (int i = 0; i < 2; i++) if (gw_code_hook((void *)mw_hook, at[i]) != UC_ERR_OK) gw_log("msgwait hook FAILED");
+  gw_log("msgwait: %s", !memcmp(P(0x10006afa), "\x8d\x45\x08\x50", 4) && !memcmp(P(0x4de864), "\x8b\xcb", 2) ? "on" : "unknown Net.dll or exe, numbers mean nothing"); atexit(mw_end); }
 // ---- GW_BLOCKTRACE=1 (AOT spike, 2026-12-14): a UC_HOOK_BLOCK over all guest code records every translated-block
 // start (address, size, execution count, first Present number). Written to <run>/blocks.tsv at exit. Used to check that statically discovered code covers everything the game really runs. Slow (one host
 // callback per guest block); for coverage runs only.
@@ -1213,7 +1232,7 @@ static void ar_start(void) { const char *e = getenv("GW_AOTREC"); if (!e) return
   ar_tab = calloc(AR_TAB, sizeof(ArB)); ar_list = calloc(AR_TAB, 4); ar_load_flagabi();
   char p[2048]; snprintf(p, sizeof p, "%s/aotrec.bin", g_run_dir); ar_out = fopen(p, "wb"); uc_hook h;
   for (char *t = strtok(buf, ","); t && ar_nfn < AR_MAXFN; t = strtok(NULL, ",")) { u32 a = (u32)strtoul(t, NULL, 16); ar_fn[ar_nfn++] = a;
-    uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)ar_entry, NULL, a, a); }
+    gw_code_hook((void *)ar_entry, a); }
   uc_hook_add(uc, &h, UC_HOOK_BLOCK, (void *)ar_block, NULL, 1, 0);
   atexit(ar_report); gw_log("aotrec: %d functions, %d calls each, frames [%d,%d)", ar_nfn, ar_max, prof_from, prof_to); }
 // ---- GW_AOT=<hexaddr>[,...] (AOT spike, gwhost-rec only): REPLACE these guest functions with their lifted C in the
@@ -1291,9 +1310,29 @@ static void uifix_apply(void) {
 // 0.8.10; the stock list has 344). The reader now gets a 64 KB block of its own. (Not the end of the exe's data section:
 // our exe patches keep their variables there.) GW_INIBUF=0: off.
 // Applied after patchdump_end: the block's address differs per run and must not get into a patch dump.
+static int inibuf_mode(void) { const char *e = getenv("GW_INIBUF");   // 0 off, 1 bigger buffer, 2 put the table back at quit
+#ifdef GW_AOT_HOST
+  return e && !atoi(e) ? 0 : 2;
+#else
+  return e ? atoi(e) : 1;
+#endif
+}
+// The iPhone runs game code translated in advance, with the old buffer's address in it, so there the overrun still happens. What it
+// spoils is only used at exit: the error-text table at 0xa3a404 (12 bytes; no text is ever loaded into it, and nothing reads it during
+// play). So the healthy, empty table is remembered when the game creates its graphics device, before Skill.ini is read, and put back
+// when the game asks to quit. On the Mac: GW_INIBUF=2, for tests.
+static u32 ini_tab[3]; static int ini_have;
+void inibuf_note(void) {
+  if (inibuf_mode() != 2 || ini_have || M[0x90af90] != 0xb9 || r32(0x90af91) != 0xa3a404) return;
+  u32 h = r32(0xa3a408); if (h < 0x10000 || r32(h) != h || r32(h + 4) != h || r32(h + 8) != h || r32(0xa3a40c)) { gw_log("inibuf: the error-text table is not empty, left alone"); return; }
+  for (int i = 0; i < 3; i++) ini_tab[i] = r32(0xa3a404 + 4 * i); ini_have = 1; }
+void inibuf_restore(void) {
+  if (!ini_have || r32(0xa3a408) == ini_tab[1]) return;
+  gw_log("inibuf: error-text table put back before the exit (%08x -> %08x)", r32(0xa3a408), ini_tab[1]);
+  for (int i = 0; i < 3; i++) w32(0xa3a404 + 4 * i, ini_tab[i]); }
 static void inibuf_apply(void) {
 #ifndef GW_AOT_HOST
-  const char *e = getenv("GW_INIBUF"); if (e && !atoi(e)) return;
+  if (inibuf_mode() != 1) return;
   if (M[0x6de2e4] != 0xba || M[0x6de30f] != 0xb8 || r32(0x6de2e5) != 0xa3a200 || r32(0x6de310) != 0xa3a200) { gw_log("inibuf: not stock, left alone"); return; }
   u32 b = heap_alloc(65000, 1); w32(0x6de2e5, b); w32(0x6de310, b); gw_flush_code(0x6de2e0, 0x40); gw_log("inibuf: long INI values have room");
 #endif
@@ -1387,8 +1426,8 @@ static void sd_report(void) { if (sd_calls) gw_log("scalediff total: %lu calls c
 static void scalediff_start(void) { if (!getenv("GW_SCALEDIFF")) return;
   if (getenv("GW_PROF_FROM")) prof_from = atoi(getenv("GW_PROF_FROM")); if (getenv("GW_PROF_TO")) prof_to = atoi(getenv("GW_PROF_TO"));
   static const u32 sites[] = {0x6986be, 0x698757, 0x698009, 0x6980c9};
-  for (int i = 0; i < 4; i++) { uc_hook h; uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)sd_before_hook, NULL, sites[i], sites[i]);
-    uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)sd_after_hook, NULL, sites[i] + 2, sites[i] + 2); }
+  for (int i = 0; i < 4; i++) { uc_hook h; gw_code_hook((void *)sd_before_hook, sites[i]);
+    gw_code_hook((void *)sd_after_hook, sites[i] + 2); }
   atexit(sd_report); gw_log("scalediff on"); }
 // set only while run_guest's own uc_emu_start runs: the one caller that handles a preemption stop (the AOT host takes
 // a stop only then; a top-level gcall, such as a DllMain, would die on one)
@@ -1399,8 +1438,8 @@ static uc_err run_guest(u32 start) {
     { extern void aot_code_snapshot(void); aot_code_snapshot(); }
 #endif
     patchdump_begin(); uifix_apply(); cullfix_apply(); uiset_apply(); aspect_apply(); patchdump_end();
-    inibuf_apply(); { void wfind_apply(void); wfind_apply(); void bones_apply(void); bones_apply(); void dress_apply(void); dress_apply(); }   // after the dump: their blocks' addresses differ per run
-    aot_plug_apply(); cc_start(); lt_start(); skipscale_start(); scalediff_start();
+    inibuf_apply(); { void wfind_apply(void); wfind_apply(); void bones_apply(void); bones_apply(); void dress_apply(void); dress_apply(); void crowd_apply(void); crowd_apply(); }   // after the dump: their blocks' addresses differ per run
+    aot_plug_apply(); cc_start(); lt_start(); mw_start(); skipscale_start(); scalediff_start();
 #ifdef GW_AOT_HOST
     { extern void aot_code_verify(void); aot_code_verify(); }
 #endif

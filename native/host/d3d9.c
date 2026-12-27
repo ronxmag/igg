@@ -357,6 +357,7 @@ static u32 D3D_CreateDevice(void) {
   int w = d->pp[0] ? d->pp[0] : 1024, h = d->pp[1] ? d->pp[1] : 768;
   d->pp[0] = w; d->pp[1] = h; w32(pp, w); w32(pp + 4, h);
   if (!d->pp[2]) { d->pp[2] = F_X8R8G8B8; w32(pp + 8, F_X8R8G8B8); }
+  { extern void inibuf_note(void); inibuf_note(); }
   gw_log("CreateDevice %dx%d fmt=%u windowed=%u autodepth=%u depthfmt=%u flags=%x behaviour=%x", w, h, d->pp[2], d->pp[8], d->pp[9], d->pp[10], d->pp[11], ARG(4));
   d->bb = new_surface(w, h, F_A8R8G8B8, NULL, 0); d->bb->usage = 1; d->rt = d->bb;
   if (d->pp[9]) { d->ds = new_surface(w, h, F_D24S8, NULL, 0); d->ds->z = malloc((size_t)w * h * 4); for (int i = 0; i < w * h; i++) d->ds->z[i] = 1.0f; }

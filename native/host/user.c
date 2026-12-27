@@ -302,7 +302,7 @@ static void inject_due(void) {
     else if (!strcmp(c, "peek")) { u32 p = r32(0x1575eac);  // main player's rank state (rank-display test)
       if (p) gw_log("PEEK main=%08x wr=%u ar=%u weff=%u aeff=%u wscore=%d ascore=%d caps a=%u w=%u magic=%02x%02x",
         p, r32(p + 0x974), r32(p + 0x978), r32(p + 0x96c), r32(p + 0x970), (int)r32(p + 0x97c), (int)r32(p + 0x980),
-        M[p + 0x9a1], M[p + 0x9a2], M[p + 0x9a3], M[p + 0x9a4]); if (p) gw_log("PEEK ids c=%u 248=%u state=%u", r32(p + 0xc), r32(p + 0x248), r32(0x1575f4c));
+        M[p + 0x23a68], M[p + 0x23a69], M[p + 0x23a6a], M[p + 0x23a6b]); if (p) gw_log("PEEK ids c=%u 248=%u state=%u", r32(p + 0xc), r32(p + 0x248), r32(0x1575f4c));
       const char *sv = getenv("GW_PEEK_FIND"); if (p && sv) { u32 v = (u32)atoi(sv);
         for (u32 o = 0; o < 0x23a68; o += 4) if (r32(p + o) == v) gw_log("PEEK find %u at +0x%x", v, o); } }
     else if (!strcmp(c, "pos")) { u32 p = r32(0x1575eac), m = 0x15a47f0; float f[2], t[2]; if (p) { memcpy(f, P(p + 0x280), 4); memcpy(f + 1, P(p + 0x288), 4); memcpy(t, P(m + 0xf0), 4); memcpy(t + 1, P(m + 0xf8), 4);   // where the character is, what it does, where it is told to go (play tests)
@@ -310,7 +310,7 @@ static void inject_due(void) {
     else if (!strcmp(c, "near")) { u32 p = r32(0x1575eac), l = r32(0x15a47f0 + 0x64), v = r32(0x1576168); float a[3], q[3]; if (p && l && v) { memcpy(q, P(p + 0x280), 12); float g[6]; memcpy(g, P(v + 0x2c), sizeof g);   // the camera and what stands within 12 of the character
       gw_log("NEAR me %.2f %.2f %.2f eye %.2f %.2f %.2f at %.2f %.2f %.2f fov %.3f", q[0], q[1], q[2], g[0], g[1], g[2], g[3], g[4], g[5], *(float *)P(v + 0xa0));
       int i = 0; for (u32 n = r32(l); n != l && i < 2000; n = r32(n), i++) { u32 o = r32(n + 8); if (!o) continue; memcpy(a, P(o + 0x280), 12); float dx = a[0] - q[0], dz = a[2] - q[2];
-        if (dx * dx + dz * dz < 144) gw_log("NEAR %08x kind %u state %u at %.2f %.2f %.2f", o, r32(o + 0x10), r32(o + 0x14), a[0], a[1], a[2]); } } }
+        if (dx * dx + dz * dz < (e->x ? e->x * e->x : 144)) gw_log("NEAR %08x id %u kind %u state %u at %.2f %.2f %.2f", o, r32(o + 0x248), r32(o + 0x10), r32(o + 0x14), a[0], a[1], a[2]); } } }
     else if (!strcmp(c, "mem")) gw_log("MEM %08x = %08x %g", (u32)e->x, r32(e->x), *(float *)P((u32)e->x));   // mem ADDRESS 0 (decimal)
     else if (!strcmp(c, "log")) ;
     else if (!strcmp(c, "drawlog")) { extern int g_drawlog_req; g_drawlog_req = 1; }
@@ -393,7 +393,7 @@ SHIM(USER32, DispatchMessageW, 1) { return dispatch(ARG(0)); }
 SHIM(USER32, DispatchMessageA, 1) { return dispatch(ARG(0)); }
 SHIM(USER32, PostMessageA, 4) { post_msg(ARG(0), ARG(1), ARG(2), ARG(3)); return 1; }
 SHIM(USER32, PostMessageW, 4) { post_msg(ARG(0), ARG(1), ARG(2), ARG(3)); return 1; }
-SHIM(USER32, PostQuitMessage, 1) { gw_log("PostQuitMessage(%d)", ARG(0)); post_msg(0, 0x12, ARG(0), 0); g_quit = 1; return 0; }
+SHIM(USER32, PostQuitMessage, 1) { extern void inibuf_restore(void); inibuf_restore(); gw_log("PostQuitMessage(%d)", ARG(0)); post_msg(0, 0x12, ARG(0), 0); g_quit = 1; return 0; }
 SHIM(USER32, SendMessageW, 4) { Wnd *w = wnd(ARG(0)); if (!w) return 0; return gcall(w->wndproc, 4, ARG(0), ARG(1), ARG(2), ARG(3)); }
 SHIM(USER32, CallWindowProcW, 5) { return gcall(ARG(0), 4, ARG(1), ARG(2), ARG(3), ARG(4)); }
 SHIM(USER32, DefWindowProcW, 4) { u32 m = ARG(1); if (m == WM_NCCREATE) return 1; if (m == 0x10) { gw_log("WM_CLOSE -> DestroyWindow"); } return 0; }
