@@ -302,7 +302,7 @@ static void lua_hooks(void) {
   static int done; if (done) return; done = 1;
   if (getenv("GW_WATCHROOT")) { u32 r = strtoul(getenv("GW_WATCHROOT"), NULL, 16); if (r < 0x1000) r = ui_root(); uc_hook h;
     uc_hook_add(uc, &h, UC_HOOK_MEM_WRITE, (void *)hk_watch, NULL, r + 0x98, r + 0xb7); gw_flush_code(0x400000, 0x600000); gw_log("resize: watching window %08x", r); }
-  if (getenv("GW_PICKLOG")) { uc_hook h; uc_hook_add(uc, &h, UC_HOOK_CODE, (void *)hk_ray, NULL, 0x76e740, 0x76e740); gw_flush_code(0x76e740, 32); }
+  if (getenv("GW_PICKLOG")) { extern uc_err gw_code_hook(void *f, u32 a); gw_code_hook((void *)hk_ray, 0x76e740); gw_flush_code(0x76e740, 32); }
   // expected bytes: get sites "flds 0x40(%esp); fstpl (%esp)", element set "mov (%ecx),%eax; mov 0x94(%eax),%eax; call *%eax",
   // UIAPI set "mov %eax,%ecx; fstps 0xc(%esp); call *%edx"
   static const u8 g1[] = {0xd9, 0x44, 0x24, 0x40, 0xdd, 0x1c, 0x24}, s1[] = {0x8b, 0x01, 0x8b, 0x80, 0x94, 0x00, 0x00, 0x00, 0xff, 0xd0},

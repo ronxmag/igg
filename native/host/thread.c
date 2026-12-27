@@ -147,7 +147,7 @@ volatile int g_preempt_req;
 static unsigned long n_preempt, n_preempt_noop;
 static GW_KEEP int preempt_ms = -1;   // GW_KEEP: the watchdog thread outlives an iOS restart (runreset.h)
 #include <pthread.h>
-extern void gw_uc_async_stop(uc_engine *uc);   // patched unicorn (third_party/unicorn-2.1.4/uc.c)
+extern void gw_stop_soon(void);   // core.c: gw_uc_async_stop, patched unicorn (third_party/unicorn-2.1.4/uc.c)
 static void *watchdog(void *arg) {
   (void)arg; unsigned last = g_switch_seq;
   for (;;) {
@@ -155,7 +155,7 @@ static void *watchdog(void *arg) {
     unsigned now = g_switch_seq;
     // gw_uc_async_stop, not uc_emu_stop: the latter touches unicorn's per-thread JIT bookkeeping and is not
     // safe from this thread. Re-issued while pending, because a stop landing between two uc_emu_start calls is lost.
-    if (now == last && nthr > 1) { g_preempt_req = 1; gw_uc_async_stop(uc); }
+    if (now == last && nthr > 1) { g_preempt_req = 1; gw_stop_soon(); }
     last = now;
   }
   return NULL;
