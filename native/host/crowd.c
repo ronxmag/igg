@@ -34,7 +34,9 @@ static u32 cr_code; static void b1(int v) { M[cr_code++] = (u8)v; } static void 
 static void call(const char *n, shim_fn f) { shim_register("CROWD", n, 0, f); b1(0xE8); rel(thunk_for("CROWD", n)); }
 void crowd_apply(void) {
 #ifndef GW_AOT_HOST
-  const char *e = getenv("GW_CROWDSPREAD"); if (e && !atoi(e)) { gw_log("crowd spread: off"); return; }
+  const char *e = getenv("GW_CROWDSPREAD"); if (!memcmp(M + 0x15e3000, "GWDRESS1", 8)) {   // the game files do it themselves (see dress.c)
+    int off = e && !atoi(e); if (off) w32(0x15e5000, r32(0x15e5000) | 2); gw_log("crowd spread: %s in the game files", off ? "switched off" : "done"); return; }
+  if (e && !atoi(e)) { gw_log("crowd spread: off"); return; }
   static const struct { u32 a; int n; const char *b; } at[] = {{0x4c12fe, 5, "\xe8\xbd\xd4\x01\x00"}, {0x4ebc5a, 5, "\xe8\x91\x73\xf8\xff"}, {0x4de83a, 6, "\x8b\x0d\x50\x61\x57\x01"}, {0x4e36e2, 2, "\x33\xc0"}};
   for (unsigned i = 0; i < sizeof at / sizeof *at; i++) if (memcmp(M + at[i].a, at[i].b, at[i].n)) { gw_log("crowd spread: another exe (at %08x), left to the original", at[i].a); return; }
   if ((e = getenv("GW_CROWD_MS"))) cr_budget = (u32)atoi(e); if ((e = getenv("GW_CROWD_CAP"))) cr_cap = (u32)atoi(e); cr_trace = (e = getenv("GW_CROWDTRACE")) && atoi(e);

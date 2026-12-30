@@ -9,7 +9,7 @@
 # allow-jit on gwplay) when tools/notarise finds the admin's identity and profile.
 set -euo pipefail
 cd "$(dirname "$0")"
-VER="${GW_VER:-0.8.22}"; STAMP=$(date +%Y%m%d%H%M)
+VER="${GW_VER:-0.8.26}"; STAMP=$(date +%Y%m%d%H%M)
 SRCAPP="${GW_SRCAPP:?GW_SRCAPP = the Contents folder of a GodsWar.app that holds your client (Resources/Client)}"
 : "${GW_SERVER_IP:?GW_SERVER_IP = your login server}" "${GW_SITE:?GW_SITE = your website, e.g. play.example.com}" "${GW_UPDATE_PUBKEY:?GW_UPDATE_PUBKEY = the public key of tools/make-update-key.sh}"
 ./build-app.sh   # always: on 24 Dec 2026 an old build/gwplay was packed under a new version number and a fix was missing
