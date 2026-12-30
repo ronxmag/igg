@@ -67,13 +67,13 @@ static void mix(short *out, int frames) {
     const u8 *m = P(d->mem); u32 from = (u32)b->pos * d->align;
     int wrapped = 0;
     for (int i = 0; i < frames; i++) {
-      u32 f = (u32)b->pos; if (f >= nfr) { if (b->looping) { b->pos -= nfr; f = (u32)b->pos; wrapped = 1; } else { b->playing = 0; break; } }
+      u32 f = (u32)b->pos; if (f >= nfr) { if (b->looping) { b->pos -= nfr; f = (u32)b->pos; wrapped = 1; } else { b->playing = 0; b->pos = 0; break; } }
       const u8 *p = m + (size_t)f * d->align; float L, R;
       if (d->bits == 8) { L = (p[0] - 128) / 128.f; R = d->ch > 1 ? (p[1] - 128) / 128.f : L; }
       else { int16_t a, c; memcpy(&a, p, 2); L = a / 32768.f; if (d->ch > 1) { memcpy(&c, p + 2, 2); R = c / 32768.f; } else R = L; }
       acc[2 * i] += L * gl; acc[2 * i + 1] += R * gr; b->pos += step;
     }
-    if (b->playing && (u32)b->pos >= nfr && !b->looping) b->playing = 0;
+    if (b->playing && (u32)b->pos >= nfr && !b->looping) { b->playing = 0; b->pos = 0; }   // DirectSound: at its end a one-shot stands at the start again; without this Play was silent the second time
     u32 to = (u32)(b->playing ? b->pos : nfr) * d->align; if (to > d->size) to = d->size;
     notify_cross(b, from, to, wrapped);
     if (!b->playing) for (int i = 0; i < b->nnt; i++) if (b->nt[i].off == 0xFFFFFFFF) b->fired[i] = 1;

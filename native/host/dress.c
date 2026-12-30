@@ -8,8 +8,12 @@
 // caller), NPCs and monsters (other messages), changes on somebody in view. Somebody who comes back to the same spot (DR_NEAR) in less
 // than DR_BACK ms was just seen there: DR_CAPBACK ms at most for him, and he comes back almost solid at once. (Our server takes a player away
 // and brings him back whenever he changes equipment; the original then fades him in again from nothing.)
+// Game files with this in the exe itself (native/client-tools/dress, from the client after 1.5.41): the exe's own version does the work, this
+// one stays out, and fast_dress=0 is passed on to it. Since 28 Dec 2026 gwdress.c waits 3 s, not 1.5 s,
+// and drops the parts of somebody who has left; this version, for older game files, does not.
 #include "gw.h"
 #include <math.h>
+#define EXE_DRESS (!memcmp(M + 0x15e3000, "GWDRESS1", 8))   // section .gwdress; +0x2000: the words the exe and the host share
 #define DR_CAP 1500    // of moving picture: a frame counts for DR_FRAME ms at most (while the picture stands still loading, nobody is missed)
 #define DR_FRAME 250
 #define DR_BACK 2000
@@ -27,7 +31,7 @@ static void dr_drop(int i, const char *why) { Dr *d = &dr[i]; u32 ms = now_ms() 
   if (dr_trace) gw_log("looktrace shown f=%d ms=%u node=%08x why=%s after=%u hidden=1", g_present_frames, now_ms(), d->node, why, ms); dr[i] = dr[--dr_n]; }
 static void dr_show(int i, const char *why) { Dr *d = &dr[i]; if (dr_valid(d)) wf(d->fig + 0x5c4, d->would); dr_drop(i, why); }
 static u32 DR_Appear(void) { u32 g = ARG(0); if (!g) return 0; u32 id = r32(g + 0x248), t = now_ms(); dr_all++;
-  for (int i = dr_n; i-- > 0;) if (dr[i].fig == g || dr[i].id == id) dr_show(i, "again");
+  for (int i = dr_n; i-- > 0;) if (dr[i].fig == g || (dr[i].id == id && !dr_valid(&dr[i]))) dr_show(i, "again");   // on a second figure while the first is still there: the first waits on for its own parts (client-tools/dress/gwdress.c)
   if (dr_n == DR_MAX || g == r32(0x1575eac)) return g;
   Dr *d = &dr[dr_n++]; *d = (Dr){g, id, r32(g), r32(g + 0x4c), t, g_present_frames, 0, DR_CAP, 0, 1.0f};
   for (int i = 0; i < 128; i++) if (dr_gone[i].id == id && dr_gone[i].t && t - dr_gone[i].t < DR_BACK && fabsf(rf(g + 0x280) - dr_gone[i].x) < DR_NEAR && fabsf(rf(g + 0x288) - dr_gone[i].z) < DR_NEAR) { d->cap = DR_CAPBACK; while (d->would > 0.3f) d->would = dr_step(d->would); dr_back++; break; }
@@ -35,7 +39,7 @@ static u32 DR_Appear(void) { u32 g = ARG(0); if (!g) return 0; u32 id = r32(g + 
 static u32 DR_Leave(void) { u32 g = ARG(0); for (int i = dr_n; i-- > 0;) if (dr[i].fig == g) dr_drop(i, "left"); dr_gone[dr_ngone].id = r32(g + 0x248); dr_gone[dr_ngone].t = now_ms(); dr_gone[dr_ngone].x = rf(g + 0x280); dr_gone[dr_ngone].z = rf(g + 0x288); dr_ngone = (dr_ngone + 1) % 128; return 0; }
 static u32 DR_Begin(void) {   // once a frame, before the queue is worked on
   uint64_t last = dr_t0; dr_t0 = now_us(); u32 dt = last ? (u32)((dr_t0 - last) / 1000) : 0;
-  dr_us = dr_budget >= 0 ? dr_budget : dt > 120 ? 40000 : dt < 36 ? 12000 : (int)dt * 1000 / 3;   // a third of the last frame, 12 to 40 ms
+  dr_us = dr_budget >= 0 ? dr_budget : dt > 120 ? 150000 : dt < 36 ? 12000 : (int)dt * 1000 / 3;   // a third of the last frame, 12 to 40 ms; 150 ms when it took over 120 ms
   if (!dr_n) return 0; static u8 waits[DR_MAX]; memset(waits, 0, dr_n);
   for (int i = 0; i < dr_n; i++) if (!dr[i].node) dr[i].node = r32(dr[i].fig + 0x4c);   // a new figure gets its nodes after it is made
   u32 head = r32(0x1576608), left = r32(0x157660c); for (u32 n = head ? r32(head) : 0; n && n != head && left--; n = r32(n)) { u32 nd = r32(r32(n + 8) + 4); for (int i = 0; i < dr_n; i++) if (dr[i].node == nd) { waits[i] = 1; break; } }
@@ -47,11 +51,14 @@ static u32 DR_Begin(void) {   // once a frame, before the queue is worked on
   return 0; }
 static u32 DR_More(void) { if (!dr_n || now_us() - dr_t0 >= (u32)dr_us) return 0; dr_extra++; return 1; }   // after 5 parts and after each one more
 static void dr_end(void) { gw_log("fast dress: %lu came into view, %lu shown at the limit, %lu were back at once, longest unseen %u ms, %lu extra parts", dr_all, dr_capped, dr_back, dr_long, dr_extra); }
+static void dr_exe_end(void) { u32 a = 0x15e5008; gw_log("fast dress (game files): %u came into view, %u shown at the limit, %u were back at once, longest unseen %u ms, %u extra parts; crowd: %u pauses, longest behind %u ms, %u times at the limit",
+  r32(a), r32(a + 4), r32(a + 8), r32(a + 12), r32(a + 16), r32(a + 20), r32(a + 24), r32(a + 28)); }
 static u32 dr_code; static void b1(int v) { M[dr_code++] = (u8)v; } static void bs(const char *s, int n) { for (int i = 0; i < n; i++) b1(s[i]); } static void rel(u32 to) { w32(dr_code, to - (dr_code + 4)); dr_code += 4; }
 static u32 dr_thunk(const char *n, int args, shim_fn f) { shim_register("DRESS", n, args, f); return thunk_for("DRESS", n); }
 void dress_apply(void) {
 #ifndef GW_AOT_HOST
-  const char *e = getenv("GW_FASTDRESS"); if (e && !atoi(e)) { gw_log("fast dress: off"); return; }
+  const char *e = getenv("GW_FASTDRESS"); if (EXE_DRESS) { int off = e && !atoi(e); if (off) w32(0x15e5000, r32(0x15e5000) | 1); atexit(dr_exe_end); gw_log("fast dress: %s in the game files", off ? "switched off" : "done"); return; }
+  if (e && !atoi(e)) { gw_log("fast dress: off"); return; }
   static const struct { u32 a; int n; const char *b; } at[] = {{0x4730bc, 6, "\x8b\xe8\x33\xf6\x3b\xee"}, {0x4a6d51, 5, "\x8b\x06\x8b\x50\x34"}, {0x403930, 5, "\x51\x53\x55\x56\x57"},
     {0x403d47, 12, "\x83\xc5\x01\x83\xfd\x05\x0f\x8c\xe4\xfb\xff\xff"}, {0x403937, 7, "\x83\x3d\x0c\x66\x57\x01\x00"}, {0x4a6bce, 2, "\xd9\xe8"}, {0x4a6bd6, 6, "\xd9\x9e\xc4\x05\x00\x00"}, {0x4a6813, 6, "\xd9\x86\xc4\x05\x00\x00"}, {0x961dd0, 8, "\0\0\0\xa0\x99\x99\x99\x3f"}};
   for (unsigned i = 0; i < sizeof at / sizeof *at; i++) if (memcmp(M + at[i].a, at[i].b, at[i].n)) { gw_log("fast dress: another exe (at %08x), left to the original", at[i].a); return; }
