@@ -1,5 +1,6 @@
 using Godswar.Server.Application.Rates;
 using Godswar.Server.Application.Titles;
+using Godswar.Server.Domain.World.Content;
 using Godswar.Server.State;
 
 namespace Godswar.Server.Game;
@@ -30,6 +31,11 @@ internal sealed partial class GameSessionRegistry
                     shared = TitleExpiryPolicy.IsEnabled;
                     var now = DateTimeOffset.UtcNow;
                     var tick = await store.AdvanceBattlefieldRoundsAsync(now, shared ? 0 : days, cancellationToken);
+                    if (tick.PindusRoundOver)
+                    {
+                        await SendPindusRoundOverAsync(cancellationToken);
+                    }
+
                     if (tick.Settled + tick.TitlesExpired > 0)
                     {
                         Console.WriteLine(
@@ -60,5 +66,41 @@ internal sealed partial class GameSessionRegistry
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
         }
+    }
+
+    private async Task SendPindusRoundOverAsync(CancellationToken cancellationToken)
+    {
+        var returned = 0;
+        foreach (var context in SnapshotWorldReadySessions())
+        {
+            if (context.MapId != PindusReturningHelperProtocol.MapId)
+            {
+                continue;
+            }
+
+            try
+            {
+                var result = await RunOperatorActionAsync(
+                    context.Session,
+                    new PindusRoundOverAction(),
+                    cancellationToken);
+                if (result.StartsWith("moved", StringComparison.Ordinal))
+                {
+                    returned++;
+                }
+                else
+                {
+                    Console.WriteLine(
+                        $"[battlefield] PindusRoundOver skipped character={context.CharacterName} result={result}");
+                }
+            }
+            catch (Exception error) when (error is not OperationCanceledException)
+            {
+                Console.Error.WriteLine(
+                    $"[battlefield] PindusRoundOver failed character={context.CharacterName}: {error.Message}");
+            }
+        }
+
+        Console.WriteLine($"[battlefield] PindusRoundOver returned={returned}");
     }
 }

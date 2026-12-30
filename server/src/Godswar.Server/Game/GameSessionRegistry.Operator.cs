@@ -23,6 +23,8 @@ internal sealed record OperatorTeleportAction(
     float X,
     float Z) : OperatorSessionAction(ActorName);
 
+internal sealed record PindusRoundOverAction() : OperatorSessionAction("PindusRoundOver");
+
 /// <summary>Reload the character from the database and refresh the client.</summary>
 internal sealed record OperatorReloadAction(
     string ActorName,

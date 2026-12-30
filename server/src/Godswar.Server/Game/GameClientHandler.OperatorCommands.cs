@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Godswar.Server.Application.Operators;
 using Godswar.Server.Application.Progression;
+using Godswar.Server.Domain.World.Content;
 using Godswar.Server.Packets;
 using Godswar.Server.Protocol;
 using Godswar.Server.State;
@@ -633,6 +634,23 @@ internal sealed partial class GameClientHandler
                 $"{instance.Label}: {string.Join(", ", instance.Players)}")
             .ToArray();
         return lines.Length == 0 ? "no players in the world" : string.Join('\n', lines);
+    }
+
+    private async Task<string> ReturnHomeAfterPindusRoundAsync(
+        CancellationToken cancellationToken)
+    {
+        if (_character is not { } character ||
+            character.CurrentMap != PindusReturningHelperProtocol.MapId ||
+            !PindusReturningHelperProtocol.TryResolveCapital(
+                character.Camp,
+                out var mapId,
+                out var x,
+                out var z))
+        {
+            return "not on Pindus or faction has no capital";
+        }
+
+        return await OperatorTeleportSelfAsync(mapId, x, z, cancellationToken);
     }
 
     private async Task<string> OperatorTeleportSelfAsync(
@@ -1345,6 +1363,7 @@ internal sealed partial class GameClientHandler
                     teleport.X,
                     teleport.Z,
                     cancellationToken),
+                PindusRoundOverAction => await ReturnHomeAfterPindusRoundAsync(cancellationToken),
                 OperatorReloadAction reload => await ReloadAfterOperatorChangeAsync(
                     reload.Reason,
                     cancellationToken),
