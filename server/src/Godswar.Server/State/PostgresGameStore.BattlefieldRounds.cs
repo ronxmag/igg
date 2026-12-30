@@ -350,7 +350,11 @@ internal sealed partial class PostgresGameStore : IBattlefieldRoundStore
         }
 
         await transaction.CommitAsync(cancellationToken);
-        return new BattlefieldRoundTick(due.Count, rewarded, expired);
+        return new BattlefieldRoundTick(
+            due.Count,
+            rewarded,
+            expired,
+            due.Any(static round => round.Battlefield == BattlefieldRewardPolicy.Pindus));
     }
 
     private static async Task<int> SettleBattlefieldRoundAsync(

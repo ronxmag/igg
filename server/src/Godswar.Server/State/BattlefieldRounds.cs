@@ -47,7 +47,11 @@ internal sealed record BattlefieldStatistics(
     IReadOnlyList<long> TopKills,
     long OwnPoints);
 
-internal sealed record BattlefieldRoundTick(int Settled, int Rewarded, int TitlesExpired);
+internal sealed record BattlefieldRoundTick(
+    int Settled,
+    int Rewarded,
+    int TitlesExpired,
+    bool PindusRoundOver = false);
 
 /// <summary>What a Holy Water claim or hand-in did, and the refreshed character to install when the bag changed.</summary>
 internal enum HolyWaterOutcome
