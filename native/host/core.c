@@ -1087,18 +1087,22 @@ static void cc_start(void) { const char *e = getenv("GW_CALLCOUNT"); if (!e) ret
 // "Appears" (0x472ff0) takes a figure of someone who left (0x4a6df0, by gender only) or makes one; "looks like this" (0x4e0146) only queues one
 // job per part (0x415a00); 0x403930 does 5 jobs a frame. tools/looktrace.py counts from these lines who wore what of whom, and for how long.
 // GW_DRESSJOBS=<1..127>: that number instead of 5 (a measurement, not a fix).
-static u32 lt_reuse;
+// "seen" = the first picture that draws a newcomer more than 2 % solid (at 0x4c1440, just before drawing: +0x74 is his material, +0x18 in it how solid), whoever hid him or not.
+static u32 lt_reuse, lt_new[256];
+static void lt_seen(int f, u32 t) { for (int i = 0; i < 256; i++) if (lt_new[i]) { u32 g = lt_new[i], m = r32(g + 0x74); float a = m ? rf(m + 0x18) : 0; if (a > 0.02f) { lt_new[i] = 0; gw_log("looktrace seen f=%d ms=%u node=%08x id=%u solid=%.3f", f, t, r32(g + 0x4c), r32(g + 0x248), a); } } }
+static void lt_watch(u32 g) { int k = -1; for (int i = 0; i < 256; i++) { if (lt_new[i] == g) return; if (k < 0 && !lt_new[i]) k = i; } if (k >= 0) lt_new[k] = g; }
 static void lt_hook(uc_engine *u, uint64_t addr, uint32_t size, void *ud) { (void)u; (void)size; (void)ud; int f = g_present_frames; u32 t = now_ms();
   switch ((u32)addr) {
     case 0x4a6b36: lt_reuse = rd(UC_X86_REG_EAX) != 0; break;
-    case 0x4730bc: { u32 g = rd(UC_X86_REG_EAX), m = rd(UC_X86_REG_EBX); if (g) gw_log("looktrace appear f=%d ms=%u node=%08x id=%u reused=%u name=%.31s", f, t, r32(g + 0x4c), r32(m + 4), lt_reuse, (char *)P(m + 12)); } break;
+    case 0x4730bc: { u32 g = rd(UC_X86_REG_EAX), m = rd(UC_X86_REG_EBX); if (g) gw_log("looktrace appear f=%d ms=%u node=%08x id=%u reused=%u name=%.31s", f, t, r32(g + 0x4c), r32(m + 4), lt_reuse, (char *)P(m + 12)); if (g) lt_watch(g); } break;
+    case 0x4c1440: lt_seen(f, t); break;
     case 0x4e0169: { u32 g = rd(UC_X86_REG_EAX), m = rd(UC_X86_REG_EBX) + 4; if (g) gw_log("looktrace look f=%d ms=%u node=%08x id=%u hair=%u", f, t, r32(g + 0x4c), r32(m + 4), r32(m + 8)); } break;
-    case 0x4a6d3f: gw_log("looktrace leave f=%d ms=%u node=%08x", f, t, r32(rd(UC_X86_REG_ESI) + 0x4c)); break;
+    case 0x4a6d3f: for (int i = 0; i < 256; i++) if (lt_new[i] == rd(UC_X86_REG_ESI)) lt_new[i] = 0; gw_log("looktrace leave f=%d ms=%u node=%08x", f, t, r32(rd(UC_X86_REG_ESI) + 0x4c)); break;
     case 0x415a00: { u32 j = r32(r32(rd(UC_X86_REG_ESP) + 12)); gw_log("looktrace queue f=%d ms=%u node=%08x job=%u item=%u", f, t, r32(j + 4), r32(j), r32(j + 0x30)); } break;
     case 0x403957: { u32 j = rd(UC_X86_REG_ESI); gw_log("looktrace run f=%d ms=%u node=%08x job=%u item=%u left=%u", f, t, r32(j + 4), r32(j), r32(j + 0x30), r32(0x157660c)); } break; } }
 static void lt_start(void) { const char *e = getenv("GW_DRESSJOBS"); if (e) { u8 *b = P(0x403d4c); if (b[-2] == 0x83 && b[-1] == 0xfd && *b == 5) { *b = (u8)atoi(e); gw_log("looktrace: %u jobs a frame", *b); } else gw_log("looktrace: GW_DRESSJOBS, unknown exe"); }
-  e = getenv("GW_LOOKTRACE"); if (!e || !atoi(e)) return; static const u32 at[] = {0x4a6b36, 0x4730bc, 0x4e0169, 0x4a6d3f, 0x415a00, 0x403957}; uc_hook h;
-  for (int i = 0; i < 6; i++) if (gw_code_hook((void *)lt_hook, at[i]) != UC_ERR_OK) gw_log("looktrace hook FAILED"); }
+  e = getenv("GW_LOOKTRACE"); if (!e || !atoi(e)) return; static const u32 at[] = {0x4a6b36, 0x4730bc, 0x4e0169, 0x4a6d3f, 0x415a00, 0x403957, 0x4c1440}; uc_hook h;
+  for (int i = 0; i < 7; i++) if (gw_code_hook((void *)lt_hook, at[i]) != UC_ERR_OK) gw_log("looktrace hook FAILED"); }
 // ---- GW_MSGWAIT=1 (test only): how long each server message waits between reaching this Mac (net.c; Net.dll makes the message at 0x10006afa, object in esi) and the
 // game taking it (0x4de864, object in ebx). <run>/msgwait.tsv: ms, picture, message number, 1 = about your own character, wait in us, messages left.
 extern int g_mw_on; extern uint64_t mw_arrival(u32 size); extern void mw_sizes(u32 *sum, u32 *got, u32 *miss);
