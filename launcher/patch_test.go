@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -264,6 +265,25 @@ func TestE2ELiveChannel(t *testing.T) {
 	if diffs == 0 {
 		t.Logf("patched 1.5.5 == 1.5.6 Windows tree")
 	}
+}
+
+// One update run of the Windows path on a real client copy and a local channel, for tests/trial_update.py:
+// GW_TRIAL_ROOT = client folder, GW_TRIAL_CHAN = channel folder, GW_TRIAL_PUB = base64 key, GW_TRIAL_DATA = data folder,
+// GW_TRIAL_STEP = "54 56".
+func TestTrialChannel(t *testing.T) {
+	root, chanDir := os.Getenv("GW_TRIAL_ROOT"), os.Getenv("GW_TRIAL_CHAN")
+	if root == "" || chanDir == "" {
+		t.Skip("set GW_TRIAL_ROOT and GW_TRIAL_CHAN")
+	}
+	key, _ := base64.StdEncoding.DecodeString(os.Getenv("GW_TRIAL_PUB"))
+	step := strings.Fields(os.Getenv("GW_TRIAL_STEP"))
+	from, _ := strconv.Atoi(step[0])
+	to, _ := strconv.Atoi(step[1])
+	srv := httptest.NewServer(http.FileServer(http.Dir(chanDir)))
+	defer srv.Close()
+	c := &Config{PubKey: ed25519.PublicKey(key), DataDir: os.Getenv("GW_TRIAL_DATA"), Platform: "windows", HTTP: http.DefaultClient, Logf: t.Logf, ChannelURL: srv.URL}
+	got, err := c.PatchClient(root, from, to)
+	t.Logf("TRIAL release=%d err=%v", got, err)
 }
 
 func copyTree(src, dst string) error {

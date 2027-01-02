@@ -29,7 +29,7 @@ import (
 // pull no longer stops the session's uploads (the character list is fetched first); changes kept by the pull go up
 // straight away; a pull answer later than the login hold is not merged; requests carry a User-Agent.
 // 1.2.3 (23 Dec 2026): settings sync also carries the Game window's switches (Game.ini, the admin jo11); setsync_options.go.
-const Version = "1.2.4"
+const Version = "1.2.5"
 
 // PublicKey is the raw Ed25519 public key (same trust root as gwupdate).
 // Both are set at build time: go build -ldflags "-X main.PublicKey=... -X main.DefaultManifestURL=..." (see build.sh).
@@ -109,6 +109,7 @@ type Config struct {
 	Platform    string // "mac" or "windows"
 	Version     string
 	NoLaunch    bool
+	busyBefore  bool   // an update already stopped on a file in use (putback.go)
 	Engine      string // EngineWine (default) or EngineNative
 	ChannelURL  string // signed update channel for in-place patching ("" = DefaultChannelURL)
 	StatusURL   string // 1.1.0: multi-window answer of the player site ("" = DefaultStatusURL)
@@ -443,6 +444,9 @@ func findRoot(stage, want string) (string, error) {
 
 // Update checks the manifest, updates the launcher copy and the client, and returns the client root.
 func Update(c *Config) (string, error) {
+	if s := readState(c.DataDir); c.Platform == "windows" && s.ClientRoot != "" && !c.recoverClient(s.ClientRoot) {
+		return "", &busyError{Path: "the older files", Err: errors.New("a file is in use"), Whole: false}
+	}
 	m, err := c.FetchManifest()
 	if err != nil {
 		return "", err
@@ -487,7 +491,9 @@ func Update(c *Config) (string, error) {
 		if !ok {
 			return "", fmt.Errorf("no %s client in the manifest", c.Platform)
 		}
-		c.patchFirst(cf, &st)
+		if err := c.patchFirst(cf, &st); err != nil {
+			return "", err
+		}
 		root, ver, err := c.install(cf, "client", st.ClientRoot, st.ClientVersion, func(d string) (string, error) { return findClientRoot(d, c.Platform) })
 		if err != nil {
 			return "", err
@@ -548,7 +554,7 @@ func (c *Config) install(f File, dir, haveRoot, haveVer string, find func(string
 	os.RemoveAll(old)
 	if _, err := os.Stat(live); err == nil {
 		if err := os.Rename(live, old); err != nil {
-			return "", "", err
+			return "", "", &busyError{Path: dir, Err: err, Whole: true}
 		}
 	}
 	if err := os.Rename(stage, live); err != nil {
@@ -563,25 +569,30 @@ func (c *Config) install(f File, dir, haveRoot, haveVer string, find func(string
 
 // patchFirst (Windows): when the installed client is older than the manifest's, try the signed update channel first.
 // On success the client counts as cf.Version, so install() has nothing to download; on any problem install()
-// downloads the full zip as before. A running game (its files are locked on Windows) skips patching.
-func (c *Config) patchFirst(cf File, st *State) {
+// downloads the full zip as before. A file in use (a running game: its files are locked on Windows) is an error the player
+// can mend by closing the game, so the first time it is returned; a second try in the same launcher takes the full zip.
+func (c *Config) patchFirst(cf File, st *State) error {
 	if c.Platform != "windows" || c.NoPatch || cf.Release < 1 || st.ClientRoot == "" || st.ClientVersion == "" {
-		return
+		return nil
 	}
 	if CompareVersions(cf.Version, st.ClientVersion) <= 0 {
-		return
+		return nil
 	}
 	if _, err := os.Stat(filepath.Join(st.ClientRoot, "GodsWar.exe")); err != nil {
-		return
+		return nil
 	}
 	cur := InstalledRelease(st.ClientRoot)
 	if cur < 1 {
 		c.logf("installed client has no release number; downloading the full client")
-		return
+		return nil
 	}
 	if gameRunning(st.ClientRoot) {
 		c.logf("GodsWar is running; close it to update")
-		return
+		if !c.busyBefore {
+			c.busyBefore = true
+			return &busyError{Path: "GodsWar.exe", Err: errors.New("the game is running"), Whole: true}
+		}
+		return nil
 	}
 	if err := setUISet(st.ClientRoot, UINormal); err != nil { // the channel's file hashes are of the stock layouts
 		c.logf("could not put the interface back to normal before updating: %v", err)
@@ -590,16 +601,23 @@ func (c *Config) patchFirst(cf File, st *State) {
 		c.logf("could not put the picture aspect back before updating: %v", err)
 	}
 	got, err := c.PatchClient(st.ClientRoot, cur, cf.Release)
+	var busy *busyError
+	if errors.As(err, &busy) && !c.busyBefore {
+		c.busyBefore = true
+		c.logf("in-place update stopped: %v", err)
+		return err
+	}
 	if err != nil {
 		c.logf("in-place update stopped (%v); downloading the full client instead", err)
-		return
+		return nil
 	}
 	if got == cf.Release {
 		c.logf("client updated in place to %s (release %d)", cf.Version, got)
 		st.ClientVersion = cf.Version
-		return
+		return nil
 	}
 	c.logf("update channel reached release %d, not %d; downloading the full client instead", got, cf.Release)
+	return nil
 }
 
 // markRelease records the channel release of a client that equals the manifest's (after a full install, or for a

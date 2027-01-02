@@ -75,6 +75,7 @@ func ensureSettingsRelay(dataDir, root string) bool {
 		os.Remove(filepath.Join(stateDir, "relay.json"))
 	}
 	if syncOff(dataDir, stateDir) {
+		NewSyncer(root, stateDir, logf).RepairSkillFile() // SKILL-BAR GUARD: no relay will do it (1.2.5)
 		return false
 	}
 	exe, err := os.Executable()

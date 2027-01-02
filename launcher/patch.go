@@ -267,22 +267,27 @@ func (c *Config) applyRelease(m *chanManifest, payload, client, work string) err
 		}
 		list = append(list, staged{e, tmp})
 	}
+	paths := []string{}
+	for _, s := range list {
+		paths = append(paths, s.e.Path)
+	}
+	for _, d := range m.Delete {
+		if !skipOnPlatform(c.Platform, d) {
+			paths = append(paths, d)
+		}
+	}
+	undo, err := keepOld(work, client, m.Version, paths)
+	if err != nil {
+		return err
+	}
 	for _, s := range list {
 		target := filepath.Join(client, filepath.FromSlash(s.e.Path))
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
+		err := os.MkdirAll(filepath.Dir(target), 0o755)
+		if err == nil {
+			err = moveFile(s.tmp, target)
 		}
-		if err := os.Rename(s.tmp, target); err != nil {
-			// Different volume: copy beside the target, then rename.
-			near := filepath.Join(filepath.Dir(target), ".gwupdate-"+strconv.Itoa(os.Getpid()))
-			if err := copyFile(s.tmp, near); err != nil {
-				os.Remove(near)
-				return fmt.Errorf("could not replace %s: %v", s.e.Path, err)
-			}
-			if err := os.Rename(near, target); err != nil {
-				os.Remove(near)
-				return fmt.Errorf("could not replace %s: %v", s.e.Path, err)
-			}
+		if err != nil {
+			return c.failBusy(undo, s.e.Path, err)
 		}
 	}
 	for _, d := range m.Delete {
@@ -292,10 +297,15 @@ func (c *Config) applyRelease(m *chanManifest, payload, client, work string) err
 		target := filepath.Join(client, filepath.FromSlash(d))
 		if _, err := os.Lstat(target); err == nil {
 			if err := os.Remove(target); err != nil {
-				return err
+				return c.failBusy(undo, d, err)
 			}
 		}
 	}
+	// The release number is written while the old files are still kept: a stop before this line is undone by the next start.
+	if err := writeRelease(client, m.Version); err != nil {
+		return c.failBusy(undo, releaseMarker, err)
+	}
+	undo.forget()
 	return nil
 }
 
@@ -409,7 +419,7 @@ func (c *Config) fetchPayload(url, dest string, limit int64) error {
 
 // PatchClient brings the client at root from its installed release up to want (the signed downloads manifest's
 // release for this platform's client). It returns the release reached; the caller compares it with want.
-// An error means the folder still holds a playable client (every file it had, or a valid mix the next run finishes).
+// An error means the folder still holds every file it had; only a busyError with Whole=false leaves a mix (putback.go).
 func (c *Config) PatchClient(root string, current, want int) (int, error) {
 	if current < 1 || want <= current {
 		return current, nil
@@ -427,6 +437,9 @@ func (c *Config) PatchClient(root string, current, want int) (int, error) {
 	work := filepath.Join(c.DataDir, "updates")
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return current, err
+	}
+	if !c.recoverClient(root) {
+		return current, &busyError{Path: "the older files", Err: errors.New("a file is in use"), Whole: false}
 	}
 	for cand := current + 1; cand <= want; {
 		folder := base + strconv.Itoa(cand) + "/"
@@ -473,9 +486,6 @@ func (c *Config) PatchClient(root string, current, want int) (int, error) {
 			if strings.HasPrefix(err.Error(), "checksum") || strings.Contains(err.Error(), "zip") {
 				os.Remove(payload)
 			}
-			return current, err
-		}
-		if err := writeRelease(root, m.Version); err != nil {
 			return current, err
 		}
 		os.Remove(payload)

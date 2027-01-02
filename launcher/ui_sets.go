@@ -89,17 +89,31 @@ func aspectFor(w, h int) []byte {
 	return b
 }
 
-// setAspect writes the projection aspect for a w x h window (0 = stock). Only the 2.51 Origin exe (its size) whose site holds
+// knownExe: the 2.51 Origin program, untouched (its size) or with our own patches, which add sections named .gw... to its
+// header. The same rule as known_exe in mac-app/GodsWar-app-script.sh. Never by the size of a patched one: every patch
+// changes it, and launchers up to 1.2.4 therefore left the picture's shape alone from client 1.5.39 on.
+func knownExe(b []byte) bool {
+	if len(b) < aspectOff+4 {
+		return false
+	}
+	return len(b) == 6676480 || (string(b[:2]) == "MZ" && reOurSection.Match(b[:1024]))
+}
+
+var reOurSection = regexp.MustCompile(`\.gw(cam|walk|dress)`)
+
+// setAspect writes the projection aspect for a w x h window (0 = stock). Only a known program (knownExe) whose site holds
 // a plausible aspect (1.0..3.0, i.e. stock or one this launcher wrote) is touched.
 func setAspect(root string, w, h int) error {
 	exe := filepath.Join(root, "GodsWar.exe")
-	fi, err := os.Stat(exe)
-	if err != nil || fi.Size() != 6676480 {
+	b, err := os.ReadFile(exe)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	b, err := os.ReadFile(exe)
 	if err != nil {
 		return err
+	}
+	if !knownExe(b) {
+		return nil
 	}
 	have := math.Float32frombits(binary.LittleEndian.Uint32(b[aspectOff : aspectOff+4]))
 	if !(have >= 1.0 && have <= 3.0) {
@@ -284,6 +298,9 @@ func applyUI(root, platform, engine, ui string) error {
 	case platform != "mac":
 		if gameRunning(root) { // a running GodsWar.exe cannot be written: never half-switch the folder (review M1)
 			return errors.New("GodsWar is running; the interface size applies at the next start")
+		}
+		if dragResizeOn(root) { // UI-ROBUST: Drag resize scales the stock interface itself (Display > UI scale); a set would
+			ui = UINormal // start it at another layout than the 1024x768 one it moves from
 		}
 		return setUISet(root, ui)
 	case engine == EngineNative:

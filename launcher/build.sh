@@ -19,6 +19,7 @@ rm "$OUT/.arm64" "$OUT/.amd64"; chmod 755 "$OUT/gwlauncher-mac-$VER"
 # notarytool profile both exist; otherwise "skipped" and nothing changes. Runs here, before the binary is copied into the
 # app and before publish_downloads.sh hashes it for the manifest (launchers self-update to this bare file).
 NOTARISE="$(cd ../../.. && pwd)/tools/notarise/notarise.sh"
+export GW_NOTARISE="${GW_NOTARISE:-0}"   # off unless GW_NOTARISE=1: a signed app shows the name on the certificate to players
 [ ! -f "$NOTARISE" ] || bash "$NOTARISE" --binary "$OUT/gwlauncher-mac-$VER"
 # Microsoft's VC++ 2005 SP1 (MFC security update) x86 redistributable, embedded in the Windows exe (runtime_windows.go).
 # Not in git: fetched from microsoft.com when missing and always checked against the pinned sha256.
