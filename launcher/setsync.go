@@ -369,7 +369,7 @@ func (s *Syncer) putElement(file, root string, text []byte) bool {
 		return false
 	}
 	if file == "Skill.xml" { // SKILL-BAR GUARD: never write an element the client cannot read (setsync_skill.go)
-		if fixed, n := skillBarRepair(text); n > 0 {
+		if fixed, n := skillBarRepair(text, s.skillKnown()); n > 0 {
 			s.logf("SYNC pull: %d unreadable skill-bar entries repaired before writing", n)
 			text = fixed
 		}

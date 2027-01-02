@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"encoding/base64"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -109,6 +110,10 @@ func main() {
 	hadClient := readState(cfg.DataDir).Root(cfg.Engine) != ""
 	root, err := Update(cfg)
 	if err != nil {
+		var busy *busyError
+		if errors.As(err, &busy) && !busy.Whole { // a mix of old and new files must not be started
+			fail(cfg, "A game file is in use. Close GodsWar and open the launcher again. "+err.Error())
+		}
 		// A client that is already installed can still be played when the VPS is unreachable.
 		root = readState(cfg.DataDir).Root(cfg.Engine)
 		if root == "" {

@@ -63,6 +63,10 @@ func writeSnapshots(dir string) error {
 			a.root, a.server, a.news, a.multi = tmp, "online", sampleNews, MultiWindow{On: true, MaxWindows: 2}
 			a.status, a.detail = "Another window is opening (2 at most).", "Press again for one more. One too many closes the oldest window."
 		}},
+		{"11-file-in-use", "windows", func(a *guiApp) {
+			a.root, a.server, a.news = tmp, "online", sampleNews
+			a.status, a.detail = "A game file is in use. Close GodsWar and press Update.", "could not replace Text/a.dat: The process cannot access the file because it is being used by another process."
+		}},
 		{"07-offline", "windows", func(a *guiApp) {
 			a.root, a.server, a.news = tmp, "offline", sampleNews
 			a.status, a.detail = "Could not check for updates. You can still play.", "Get https://YOUR-DOMAIN.example/downloads/manifest.json: no such host"

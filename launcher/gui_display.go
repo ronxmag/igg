@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -178,6 +179,18 @@ func nativePercent(size string) string {
 	return strconv.Itoa(min(200, max(100, min((w*100+512)/1024, (h*100+384)/768))))
 }
 
+// dragResizeOn: the Windows client's Drag resize switch (System > Display; Display.ini Resize=1, off by default there).
+// Only with a gwdisplay.dll that grows a 1024x768 start to Display.ini's size on Windows (UI-ROBUST, marked by its
+// "kept on screen" log text); with an older dll the size stays in config.ini as before, so launcher and client can ship in
+// either order.
+func dragResizeOn(root string) bool {
+	if strings.TrimSpace(iniValue(filepath.Join(root, displayIniRel), "Display", "Resize")) != "1" {
+		return false
+	}
+	b, err := os.ReadFile(filepath.Join(root, "gwdisplay.dll"))
+	return err == nil && bytes.Contains(b, []byte("kept on screen"))
+}
+
 // applyDisplay writes the size ("" = untouched) and sound ("" = untouched) choices for the installed game.
 func applyDisplay(root, platform, engine, size, sound string) error {
 	var errs []string
@@ -195,6 +208,15 @@ func applyDisplay(root, platform, engine, size, sound string) error {
 			if size == "full" {
 				w, h = gameScreenSize() // the borderless window covers the screen (unknown: keep the old size)
 				ok, borderless = w > 0 && h > 0, "1"
+			}
+			if ok && size != "full" && dragResizeOn(root) {
+				// UI-ROBUST (Windows session 24 Dec): with Drag resize on, gwdisplay.dll needs a 1024x768 start (any other
+				// start turns resize off for the session); it grows the window to Display.ini's Width x Height after it
+				ds := filepath.Join(root, displayIniRel)
+				note(setIniValue(ds, "Display", "Width", strconv.Itoa(w)))
+				note(setIniValue(ds, "Display", "Height", strconv.Itoa(h)))
+				note(setIniValue(ds, "Display", "Full", "0"))
+				w, h = 1024, 768
 			}
 			if ok {
 				note(setIniValue(ini, "SYSTEM", "SCREENWIDTH", strconv.Itoa(w)))
@@ -279,6 +301,14 @@ func installedDisplay(st State, platform, engine string) (string, string) {
 		ini := filepath.Join(st.ClientRoot, "config.ini")
 		w, _ := strconv.Atoi(iniValue(ini, "SYSTEM", "SCREENWIDTH"))
 		h, _ := strconv.Atoi(iniValue(ini, "SYSTEM", "SCREENHEIGHT"))
+		if dragResizeOn(st.ClientRoot) && w == 1024 && h == 768 { // UI-ROBUST: the size it grows to
+			ds := filepath.Join(st.ClientRoot, displayIniRel)
+			if dw, e1 := strconv.Atoi(iniValue(ds, "Display", "Width")); e1 == nil && dw >= 640 {
+				if dh, e2 := strconv.Atoi(iniValue(ds, "Display", "Height")); e2 == nil && dh >= 480 {
+					w, h = dw, dh
+				}
+			}
+		}
 		size := knownSize(w, h)
 		if iniValue(ini, "SYSTEM", "ISWINDOWS") == "1" || iniValue(ini, "SYSTEM", "FULL_WINDOWS") == "1" {
 			size = "full"

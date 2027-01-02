@@ -163,6 +163,8 @@ func runSettingsRelay(args []string) int {
 	os.MkdirAll(*data, 0o755)
 	stateDir := syncStateDir(*data, *dir)
 	logf := syncLogger(*data, syncLogTag(stateDir))
+	sy := NewSyncer(*dir, stateDir, logf)
+	sy.RepairSkillFile() // SKILL-BAR GUARD: before the game reads it; also when the sync is off or this is another server (1.2.5)
 	if syncOff(*data, stateDir) {
 		logf("SYNC: off")
 		return 3
@@ -190,8 +192,6 @@ func runSettingsRelay(args []string) int {
 	if *watchPid > 0 && !pidAlive(*watchPid) {
 		return 3
 	}
-	sy := NewSyncer(*dir, stateDir, logf)
-	sy.RepairSkillFile() // SKILL-BAR GUARD: before the game reads it
 	var (
 		mu        sync.Mutex
 		lastStamp = sy.FileStamp()

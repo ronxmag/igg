@@ -294,16 +294,40 @@ static int put_element(const char *file, const char *root, const char *text, siz
 // skillN / rskill id that is not a section of the client's Magic.ini (+0x265372). Every time the game opens Skill.xml to
 // read it (after the login pull), the file is repaired in place: ritem="-1" added, unknown skill ids emptied to -1; the file
 // as it was goes to run/settings-sync-backup/Skill.xml.unreadable. A readable file is never rewritten. The same rule is in
-// the player site (gwsignup.py) and the launcher (setsync_skill.go); tools/skill_ids.py --check keeps the lists equal.
+// the player site (gwsignup.py) and the launcher (setsync_skill.go).
+// 0.8.28: the ids are those of the Magic.ini in the client folder, read at every repair: the client that is installed now
+// decides, also after an update or a way back. The list below only when that file cannot be used; tools/skill_ids.py --check
+// keeps it and the other two equal to the newest Magic.ini.
 static const int SKILL_RANGES[][2] = {
   {0,104}, {250,364}, {500,609}, {750,874}, {2000,2095}, {2100,2194}, {2200,2289}, {2300,2372}, {2400,2471},
   {2500,2571}, {2600,2671}, {2700,2771}, {2780,2783}, {2800,2886}, {2900,2998}, {3000,3005}, {3025,3039},
   {3050,3050}, {3060,3065}, {3100,3112}, {3120,3132}, {4500,4502}, {4510,4511}, {4520,4521}, {4530,4531},
   {4600,4603}, {4610,4617}, {4620,4633}, {4640,4646}, {4650,4650}, {4660,4660}, {4670,4670}, {4680,4680},
   {4690,4690}, {4695,4695}, {4700,4700}, {4710,4710}, {4720,4721}, {4730,4735}, {4740,4765}, {4798,4813},
-  {4820,4829}, {4850,4889}, {4901,4904}, {5000,5008}, {5100,5141}, {5149,5150}, {5160,5165}, {5200,5221},
+  {4820,4829}, {4850,4889}, {4901,4904}, {4910,4915}, {5000,5008}, {5100,5141}, {5149,5150}, {5160,5165}, {5200,5221},
   {5300,5303}, {5400,5417}, {5500,5506}, {5510,5554}, {5560,5569}, {5600,5613}, {5622,5631}, {5960,5963}};
+#define SKILL_ID_MAX 1000000
+#define SKILL_FILE_MIN 1000   // fewer sections, or no [0]: a broken or half-written file, not a client's (the smallest has 1,688)
+// section numbers of a Magic.ini (UTF-16 with a byte order mark, or plain bytes) -> a bit map, NULL = not usable
+static u8 *magic_ids(const char *x, size_t n) {
+  const u8 *p = (const u8 *)x; int step = 1, lo = 0, hi = -1; size_t i = 0;
+  if (n >= 2 && ((p[0] == 0xff && p[1] == 0xfe) || (p[0] == 0xfe && p[1] == 0xff))) { if (n & 1) return NULL; step = 2; lo = p[0] == 0xfe; hi = !lo; i = 2; }
+  u8 *m = calloc(1, SKILL_ID_MAX / 8 + 1); int cnt = 0, st = 1, dg = 0; long v = 0;   // st: 0 = inside a line, 1 = at its start, 2 = after "["
+  for (; i + (size_t)step <= n; i += (size_t)step) {
+    int c = hi >= 0 && p[i + (size_t)hi] ? '?' : p[i + (size_t)lo];
+    if (c == '\n') st = 1;
+    else if (st == 1) { st = c == '[' ? 2 : 0; v = 0; dg = 0; }
+    else if (st == 2) {
+      if (c >= '0' && c <= '9' && dg < 6) { v = v * 10 + c - '0'; dg++; }
+      else { if (c == ']' && dg && !(m[v >> 3] >> (v & 7) & 1)) { m[v >> 3] |= (u8)(1 << (v & 7)); cnt++; } st = 0; }
+    }
+  }
+  if (cnt < SKILL_FILE_MIN || !(m[0] & 1)) { free(m); return NULL; }
+  return m;
+}
+static u8 *skill_ids;   // of the installed client; set by skill_file_repair for its run, NULL = the list
 static int skill_known(long v) {
+  if (skill_ids) return v >= 0 && v < SKILL_ID_MAX && (skill_ids[v >> 3] >> (v & 7) & 1);
   for (size_t i = 0; i < sizeof SKILL_RANGES / sizeof SKILL_RANGES[0]; i++) if (v >= SKILL_RANGES[i][0] && v <= SKILL_RANGES[i][1]) return 1;
   return 0;
 }
@@ -338,12 +362,15 @@ int skill_bar_repair(const char *e, size_t n, Buf *b) {
 static void skill_file_repair(void) {
   char *rp = map_path(rel_of("Skill.xml"), 0); size_t n = 0; char *x = slurp(rp, &n); free(rp);
   if (!x || !n) { free(x); return; }
+  rp = map_path("Localization/en_us/Settings/Sys/Magic.ini", 0); size_t mn = 0; char *mx = slurp(rp, &mn); free(rp);
+  skill_ids = mx ? magic_ids(mx, mn) : NULL; free(mx); if (!skill_ids) gw_log("SYNC: no usable Magic.ini, skill ids from the built-in list");
   El el[64]; int ne = elements(x, el, 64), ch = 0; Buf b = {0}; size_t last = 0;
   for (int i = 0; i < ne; i++) {
     Buf t = {0}; int k = skill_bar_repair(x + el[i].a, el[i].b - el[i].a, &t);
     if (k) { bput(&b, x + last, el[i].a - last); bput(&b, t.p, t.n); last = el[i].b; ch += k; }
     free(t.p);
   }
+  free(skill_ids); skill_ids = NULL;
   if (!ch) { free(x); free(b.p); return; }
   bput(&b, x + last, n - last);
   char bk[1300]; snprintf(bk, sizeof bk, "%s/settings-sync-backup", g_run_dir); mkdir(bk, 0755);

@@ -359,3 +359,46 @@ func TestNativePercentWidescreen(t *testing.T) {
 		}
 	}
 }
+
+// UI-ROBUST (Windows session 24 Dec): with Drag resize on, START keeps the game at a 1024x768 start and puts the chosen
+// size in Display.ini for gwdisplay.dll to grow to; Settings still shows the chosen size; no interface set is applied.
+func TestApplyDisplayDragResize(t *testing.T) {
+	root := t.TempDir()
+	ini := filepath.Join(root, "config.ini")
+	ds := filepath.Join(root, displayIniRel)
+	os.MkdirAll(filepath.Dir(ds), 0o755)
+	os.WriteFile(ini, []byte("[SYSTEM]\r\nSCREENWIDTH=1200\r\nSCREENHEIGHT=700\r\nISWINDOWS=0\r\nSOUND=1\r\n"), 0o644)
+	os.WriteFile(ds, []byte("[Display]\r\nWidth=1200\r\nHeight=700\r\nFull=0\r\nResize=1\r\nSaved=5\r\n"), 0o644)
+	dll := filepath.Join(root, "gwdisplay.dll")
+	os.WriteFile(dll, []byte("MZ old dll"), 0o644) // 1.5.38 dll: it cannot grow from Display.ini, so config.ini keeps the size
+	applyDisplay(root, "windows", EngineWine, "1440x900", "")
+	if iniValue(ini, "SYSTEM", "SCREENWIDTH") != "1440" {
+		t.Fatal("old dll: the size must stay in config.ini")
+	}
+	os.WriteFile(dll, []byte("MZ ... resize: layout -> %dx%d ... %d kept on screen"), 0o644)
+	if err := applyDisplay(root, "windows", EngineWine, "1440x900", ""); err != nil {
+		t.Fatal(err)
+	}
+	if iniValue(ini, "SYSTEM", "SCREENWIDTH") != "1024" || iniValue(ini, "SYSTEM", "SCREENHEIGHT") != "768" {
+		b, _ := os.ReadFile(ini)
+		t.Fatalf("config.ini must start 1024x768: %q", b)
+	}
+	if iniValue(ds, "Display", "Width") != "1440" || iniValue(ds, "Display", "Height") != "900" || iniValue(ds, "Display", "Saved") != "5" {
+		b, _ := os.ReadFile(ds)
+		t.Fatalf("Display.ini: %q", b)
+	}
+	if s, _ := installedDisplay(State{ClientRoot: root}, "windows", EngineWine); s != "1440x900" {
+		t.Fatalf("read-back %s", s)
+	}
+	// full screen still goes into config.ini (resize does not run there)
+	applyDisplay(root, "windows", EngineWine, "full", "")
+	if iniValue(ini, "SYSTEM", "FULL_WINDOWS") != "1" {
+		t.Fatal("full screen")
+	}
+	// Resize off (the Windows default): the size goes into config.ini as before
+	os.WriteFile(ds, []byte("[Display]\r\nResize=0\r\n"), 0o644)
+	applyDisplay(root, "windows", EngineWine, "1440x900", "")
+	if iniValue(ini, "SYSTEM", "SCREENWIDTH") != "1440" {
+		t.Fatal("resize off")
+	}
+}
