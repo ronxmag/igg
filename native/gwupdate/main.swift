@@ -2,7 +2,10 @@
 // Trust comes from the Ed25519 key passed in by the signed app bundle, never from the channel. latest.json is only a hint.
 // Same manifest rules as Launcher/patcher.py. Files come out of the zip only by names the signed manifest lists,
 // so a tampered zip cannot write anywhere else. curl does the download (bounded, resumable).
-// Exit: 0 up to date or updated, 1 could not update (the folder keeps every file it had, or a valid mix that the next run finishes).
+// Exit: 0 up to date or updated, 1 could not update (the folder keeps every file it had).
+// Put-back (same journal as gwlauncher/putback.go): before the first change every old file is kept in WORK/undo (a hard link, or
+// a copy) and undo.json is written last. A file that cannot be replaced puts all changed files back. A run that was killed or lost
+// power is undone by the next start, before it asks the channel, so also without internet.
 import CryptoKit
 import Foundation
 
@@ -177,6 +180,78 @@ func checkBaseline(_ m: Manifest, client: URL) throws {
     }
 }
 
+nonisolated(unsafe) var stopAsked: sig_atomic_t = 0
+
+struct Undo {
+    let client: URL, dir: URL, version: Int, files: [(path: String, had: Bool)]
+    var note: URL { dir.appendingPathComponent("undo.json") }
+    func kept(_ i: Int) -> URL { dir.appendingPathComponent(String(i)) }
+
+    init(client: URL, work: URL, version: Int, paths: [String]) throws {
+        let fm = FileManager.default, d = work.appendingPathComponent("undo")
+        if fm.fileExists(atPath: d.path) { try fm.removeItem(at: d) }
+        try fm.createDirectory(at: d, withIntermediateDirectories: true)
+        var list: [(path: String, had: Bool)] = []
+        for (i, p) in paths.enumerated() {
+            let target = client.appendingPathComponent(p), had = isPlainFile(target)
+            let to = d.appendingPathComponent(String(i))
+            if had && link(target.path, to.path) != 0 {
+                try fm.copyItem(at: target, to: to)
+                chflags(to.path, 0)  // a locked file's copy is locked too and could not be removed
+            }
+            list.append((p, had))
+        }
+        self.client = client; dir = d; self.version = version; files = list
+        let object: [String: Any] = ["client": client.path, "version": version, "files": list.map { ["path": $0.path, "had": $0.had] as [String: Any] }]
+        try JSONSerialization.data(withJSONObject: object).write(to: note, options: .atomic)
+    }
+
+    /// nil: no stopped update of this client is noted.
+    init?(client: URL, work: URL) throws {
+        dir = work.appendingPathComponent("undo"); self.client = client
+        guard let raw = try? Data(contentsOf: dir.appendingPathComponent("undo.json")),
+              let o = try? JSONSerialization.jsonObject(with: raw) as? [String: Any], o["client"] as? String == client.path,
+              let v = o["version"] as? Int, let list = o["files"] as? [[String: Any]] else { return nil }
+        version = v
+        files = list.compactMap { f in (f["path"] as? String).map { ($0, f["had"] as? Bool ?? true) } }
+        for f in files { try safePath(f.path); try noLinks(client, f.path) }
+    }
+
+    /// Last changed first, so the lists go back before the pictures they name disappear. False: some files could not go back.
+    func putBack() -> Bool {
+        var whole = true
+        for (i, f) in files.enumerated().reversed() {
+            let target = client.appendingPathComponent(f.path)
+            if !f.had {
+                if unlink(target.path) != 0 && errno != ENOENT { whole = false }
+                continue
+            }
+            var old = stat(), now = stat()
+            guard stat(kept(i).path, &old) == 0 else { continue }  // already put back by an earlier try
+            if stat(target.path, &now) == 0 && old.st_dev == now.st_dev && old.st_ino == now.st_ino { continue }  // never replaced
+            if old.st_size == now.st_size, let a = try? fileHash(kept(i)), let b = try? fileHash(target), a == b { continue }  // held, kept as a copy
+            do { try moveFile(kept(i), target) } catch { whole = false }
+        }
+        if whole { forget() }
+        return whole
+    }
+
+    /// The note goes first: without it the kept files mean nothing.
+    func forget() {
+        if unlink(note.path) == 0 || errno == ENOENT { try? FileManager.default.removeItem(at: dir) }
+    }
+}
+
+/// Renames, also over an existing file; on another volume it copies beside the target first.
+func moveFile(_ from: URL, _ target: URL) throws {
+    if rename(from.path, target.path) == 0 { return }
+    let fm = FileManager.default
+    let near = target.deletingLastPathComponent().appendingPathComponent(".gwupdate-\(UUID().uuidString)")
+    do { try fm.copyItem(at: from, to: near) } catch { try? fm.removeItem(at: near); throw error }
+    guard rename(near.path, target.path) == 0 else { try? fm.removeItem(at: near); throw Failure("could not replace \(target.lastPathComponent)") }
+    try? fm.removeItem(at: from)
+}
+
 func install(_ m: Manifest, payload: URL, client: URL, work: URL) throws {
     let fm = FileManager.default
     try checkBaseline(m, client: client)
@@ -197,20 +272,30 @@ func install(_ m: Manifest, payload: URL, client: URL, work: URL) throws {
         try body.write(to: url)
         staged.append((entry, url))
     }
-    for (entry, url) in staged {
-        let target = client.appendingPathComponent(entry.path)
-        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if rename(url.path, target.path) != 0 {
-            // Different volume: copy beside the target, then rename.
-            let near = target.deletingLastPathComponent().appendingPathComponent(".gwupdate-\(UUID().uuidString)")
-            try fm.copyItem(at: url, to: near)
-            guard rename(near.path, target.path) == 0 else { try? fm.removeItem(at: near); throw Failure("could not replace \(entry.path)") }
+    let undo = try Undo(client: client, work: work, version: m.version, paths: m.files.map(\.path) + m.deletes)
+    // GodsWar Native stops this helper after a minute. In the second in which the files change places the request is noted,
+    // and obeyed as soon as the client is whole again.
+    signal(SIGTERM) { _ in stopAsked = 1 }
+    defer { signal(SIGTERM, SIG_DFL); if stopAsked != 0 { print("stopped on request, the client is whole"); exit(1) } }
+    var at = ""
+    do {
+        for (entry, url) in staged {
+            at = entry.path
+            let target = client.appendingPathComponent(entry.path)
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try moveFile(url, target)
         }
+        for d in m.deletes {
+            at = d
+            let target = client.appendingPathComponent(d)
+            if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
+        }
+        at = ".client-release"
+        try writeAtomic("\(m.version)\n", client.appendingPathComponent(".client-release"))
+    } catch {
+        throw Failure("could not replace \(at); " + (undo.putBack() ? "the older files are back" : "some files are new and some old, the next start mends it"))
     }
-    for d in m.deletes {
-        let target = client.appendingPathComponent(d)
-        if fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-    }
+    undo.forget()
 }
 
 func installedVersion(_ url: URL) -> Int {
@@ -231,6 +316,12 @@ func run() throws {
     let fm = FileManager.default
     try fm.createDirectory(at: work, withIntermediateDirectories: true)
     let marker = client.appendingPathComponent(".client-release")
+    if let undo = try Undo(client: client, work: work) {
+        if installedVersion(marker) == undo.version { undo.forget() } else {
+            guard undo.putBack() else { throw Failure("an update was stopped half way and a file is in use") }
+            print("an update was stopped half way; the older files are back")
+        }
+    }
     var current = installedVersion(marker)
     let base = channelURL.hasSuffix("/") ? channelURL : channelURL + "/"
 
@@ -265,7 +356,6 @@ func run() throws {
             try? fm.removeItem(at: payload)
             throw f
         }
-        try writeAtomic("\(m.version)\n", marker)
         try? fm.removeItem(at: payload)
         print("installed release \(m.version)")
         current = m.version

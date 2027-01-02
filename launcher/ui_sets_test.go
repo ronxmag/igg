@@ -223,3 +223,66 @@ func TestStartSequenceWidescreen(t *testing.T) {
 		t.Fatalf("mode %q aspect %x", m, b[aspectOff:aspectOff+4])
 	}
 }
+
+// Launcher 1.2.5: the picture's shape follows the window for the original program and for ours (larger since client 1.5.39,
+// with sections named .gw...), any other program stays as it is, and the reset before an update gives back the same bytes.
+func TestAspectKnownPrograms(t *testing.T) {
+	prog := func(size int, section string) []byte {
+		b := make([]byte, size)
+		copy(b, "MZ")
+		copy(b[600:], section)
+		copy(b[aspectOff:], aspectStock)
+		return b
+	}
+	cases := []struct {
+		name    string
+		exe     []byte
+		touched bool
+	}{
+		{"original", prog(6676480, ".text"), true},
+		{"ours, camera", prog(6692864, ".gwcam"), true},
+		{"ours, dress", prog(6705152, ".gwdress"), true},
+		{"unknown, other size", prog(6705152, ".text"), false},
+		{"unknown, a .gw name of somebody else", prog(6705152, ".gwother"), false},
+		{"a section name past the header", append(prog(6705152, ".text"), ".gwcam"...), false},
+		{"no program", append([]byte("xx"), prog(6705152, ".gwcam")[2:]...), false},
+		{"too short", []byte("MZ .gwcam"), false},
+		{"known, but no shape at the place", func() []byte { b := prog(6705152, ".gwcam"); copy(b[aspectOff:], "\x00\x00\x00\x00"); return b }(), false},
+	}
+	if p := os.Getenv("GW_ASPECT_EXE"); p != "" { // the program of a release
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cases = append(cases, struct {
+			name    string
+			exe     []byte
+			touched bool
+		}{p, b, true})
+	}
+	for _, c := range cases {
+		root := t.TempDir()
+		exe := filepath.Join(root, "GodsWar.exe")
+		os.WriteFile(exe, c.exe, 0o755)
+		if err := setAspect(root, 1920, 1080); err != nil {
+			t.Fatal(c.name, err)
+		}
+		b, _ := os.ReadFile(exe)
+		want := bytes.Clone(c.exe)
+		if c.touched {
+			copy(want[aspectOff:], aspectFor(1920, 1080))
+		}
+		if !bytes.Equal(b, want) {
+			t.Errorf("%s: touched wrongly or not at all", c.name)
+		}
+		if err := setAspect(root, 0, 0); err != nil {
+			t.Fatal(c.name, err)
+		}
+		if b, _ = os.ReadFile(exe); !bytes.Equal(b, c.exe) {
+			t.Errorf("%s: the reset does not give the same bytes", c.name)
+		}
+	}
+	if err := setAspect(t.TempDir(), 1920, 1080); err != nil {
+		t.Error("no program at all:", err)
+	}
+}

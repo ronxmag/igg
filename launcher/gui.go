@@ -730,10 +730,19 @@ func (a *guiApp) runUpdate() {
 		if a.sel >= len(a.news) {
 			a.sel = 0
 		}
+		var busy *busyError
 		switch {
 		case err == nil:
 			a.root = root
 			a.status = "Ready to play. Press START."
+		case errors.As(err, &busy):
+			a.failed = true
+			a.root = "" // a mix of old and new files must not be started
+			if busy.Whole {
+				a.root = after.Root(a.cfg.Engine)
+			}
+			a.status = "A game file is in use. Close GodsWar and press Update."
+			a.detail = err.Error()
 		case after.Root(a.cfg.Engine) != "":
 			a.root = after.Root(a.cfg.Engine)
 			a.status = "Could not check for updates. You can still play."
